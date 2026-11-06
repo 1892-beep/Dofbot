@@ -22,7 +22,7 @@ X: 드라이브는 Jetson의 홈 폴더(`/home/ubuntu`)이고, 코드는 Jetson�
 ## 토크
 
 - `Arm_serial_set_torque(0)`을 보내면 모든 관절의 힘이 풀릴 수 있다. 팔을 받친 뒤 끈다.
-- 다시 켤 때는 현재 각도를 읽어 `write6`으로 위치를 먼저 지정한 뒤 켠다.
+- 다시 켤 때는 현재 각도를 읽어 관절마다 `Arm_serial_servo_write`로 그 위치를 먼저 지정한 뒤 켠다. 그래야 켜질 때 팔이 튀지 않는다.
 
 ## 각도 읽기
 
@@ -42,6 +42,21 @@ X: 드라이브는 Jetson의 홈 폴더(`/home/ubuntu`)이고, 코드는 Jetson�
 python3 ~/src/demo/arm_motion.py home             # 계획만 출력
 python3 ~/src/demo/arm_motion.py home --execute   # 실제 이동
 ```
+
+## Git 규칙
+
+- VS Code 작업 폴더는 X:\(홈)이고, Git 저장소는 그 안의 src다. 저장소 밖 파일(~/dofbot_ai, ~/CLAUDE.md 등)은 커밋하지 않는다.
+- git 명령은 항상 저장소 폴더에서 실행한다: ssh jetson "cd ~/src && git ...".
+- 저장소는 Jetson의 `~/src`이고, 원격은 `git@github.com:1892-beep/Dofbot.git`, 브랜치는 `main`이다.
+- git 명령은 Jetson에서 실행한다: `ssh jetson "cd ~/src && git ..."`. X: 드라이브에서 Windows의 git으로 다루지 않는다.
+- 작업 하나(기능 추가, 버그 수정, 문서 수정)를 마치고 동작을 확인하면 **바로 커밋하고 push한다.** 사용자가 따로 요청하지 않아도 된다.
+- 순서: `git status`로 바뀐 파일 확인 → CHANGELOG.md 갱신 → 이번 작업 파일만 `git add` → `git commit` → `git push`.
+- 이번 작업과 관계없는 변경이 섞여 있으면 커밋하기 전에 사용자에게 알린다.
+- 로봇팔을 움직여 시험했다면 결과(통과·실패, 각도 오차)를 CHANGELOG에 함께 적는다. 시험하지 못한 코드는 커밋 메시지와 CHANGELOG에 "미시험"이라고 적는다.
+- push 결과를 확인해 사용자에게 알린다. 실패하면 원인(네트워크, 인증, 원격과의 충돌)을 알리고, 강제로 덮어쓰지 않는다.
+- 다음 명령은 실행 전에 반드시 사용자에게 묻는다: `git push --force`, `git reset --hard`, `git clean`, `git checkout -- <파일>`, `git rebase`, 브랜치 삭제.
+- 비밀번호, 토큰, SSH 키, 개인정보는 커밋하지 않는다. 저장소가 공개 상태일 수 있다.
+- 실행 결과물(`__pycache__`, 카메라 스냅샷, 로그 파일)은 커밋하지 않는다.
 
 ## 변경 이력 규칙
 
