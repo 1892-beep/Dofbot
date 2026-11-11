@@ -9,6 +9,8 @@
 
 ### 변경
 - `CLAUDE.md` 각도 읽기 항목에 환산 범위와 `MARGIN` 설명 추가
+- `demo/home_pose.json`: 기본 자세 1~5번을 현재 자세 (90,149,6,3,90)로 변경(이전 92,142,5,57,90). 6번은 고장으로 응답하지 않아 이전 값 5° 유지. `CLAUDE.md` 기본 자세 표도 갱신
+  - 시험: `arm_torque.py on --skip 6 --execute` 통과(토크 켠 뒤 변화 최대 1°), `save-home --skip 6 --execute`로 저장. 새 기본 자세로의 이동은 미시험
 
 ### 추가
 - `demo/arm_motion.py`에 `--skip` 옵션 추가: 6번 서보가 응답하지 않아(`no_response`) 6번에 명령을 보내지 않고 나머지 관절만 옮기기 위해 추가. skip이 있으면 `write6` 대신 해당 단계 관절에만 단일 명령을 보냄
