@@ -37,9 +37,11 @@ def read_all(arm):
     return {j: read_joint(arm, j) for j in ALL}
 
 
-def check_goal(current, goal):
-    """위치와 목표가 안전하면 None, 아니면 거부 이유를 돌려준다."""
+def check_goal(current, goal, skip=()):
+    """위치와 목표가 안전하면 None, 아니면 거부 이유를 돌려준다. skip 관절은 검사하지 않는다."""
     for j in ALL:
+        if j in skip:
+            continue
         lo, hi = LIMITS[j]
         if not lo <= goal[j] <= hi:
             return "관절 {} 목표 {}°가 범위 {}~{}° 밖".format(j, goal[j], lo, hi)
@@ -50,15 +52,16 @@ def check_goal(current, goal):
     return None
 
 
-def plan_stages(current, goal, seconds=None):
-    """단계별 이동 계획. 변화가 없는 단계는 건너뛴다.
+def plan_stages(current, goal, seconds=None, skip=()):
+    """단계별 이동 계획. 변화가 없는 단계와 skip 관절은 건너뛴다.
 
     seconds를 주면 전체 시간을 단계별 이동량에 비례해 나눈다.
     """
     angles = {j: current[j]["angle"] for j in ALL}
     plan = []
     for stage in STAGES:
-        moves = {j: goal[j] for j in stage if abs(goal[j] - angles[j]) > SKIP}
+        moves = {j: goal[j] for j in stage
+                 if j not in skip and abs(goal[j] - angles[j]) > SKIP}
         if not moves:
             continue
         biggest = max(abs(goal[j] - angles[j]) for j in moves)
@@ -80,16 +83,36 @@ def fastest(plan):
     return max((s["biggest"] / (s["ms"] / 1000) for s in plan), default=0.0)
 
 
-def run_stage(arm, stage):
-    """한 단계를 실행한다. 멈춰야 하면 이유를 돌려준다."""
+def hold(arm, angles, joints, skip, ms=500):
+    """지정 관절을 현재 위치에 멈춘다. skip이 있으면 단일 명령만 쓴다."""
+    if skip:
+        for j in joints:
+            arm.Arm_serial_servo_write(j, angles[j], ms)
+            time.sleep(0.01)
+    else:
+        arm.Arm_serial_servo_write6(*[angles[j] for j in ALL], ms)
+
+
+def run_stage(arm, stage, skip=()):
+    """한 단계를 실행한다. 멈춰야 하면 이유를 돌려준다.
+
+    skip이 비어 있으면 write6으로 보낸다. skip이 있으면 skip 관절에 명령이 가지 않도록
+    이 단계 관절에만 단일 명령(Arm_serial_servo_write)을 보낸다.
+    """
+    known = [j for j in ALL if j not in skip]
     before = read_all(arm)
     base = {j: before[j]["angle"] for j in ALL}
-    if None in base.values():
+    if any(base[j] is None for j in known):
         return "읽지 못한 관절이 있어 명령을 보내지 않음"
-    command = dict(base)
-    command.update(stage["goal"])
     log("stage {}: {} ({}ms)".format(stage["joints"], stage["goal"], stage["ms"]))
-    arm.Arm_serial_servo_write6(*[command[j] for j in ALL], stage["ms"])
+    if skip:
+        for j in stage["joints"]:
+            arm.Arm_serial_servo_write(j, stage["goal"][j], stage["ms"])
+            time.sleep(0.01)
+    else:
+        command = dict(base)
+        command.update(stage["goal"])
+        arm.Arm_serial_servo_write6(*[command[j] for j in ALL], stage["ms"])
     started = time.time()
     duration = stage["ms"] / 1000
     while time.time() - started < duration + stage["settle"]:
@@ -99,7 +122,7 @@ def run_stage(arm, stage):
         log("  {:5.1f}s {}".format(time.time() - started, [angles[j] for j in ALL]))
         frac = min(1.0, (time.time() - started) / duration)
         reason = None
-        for j in ALL:
+        for j in known:
             if angles[j] is None:
                 reason = "관절 {} 읽기 실패".format(j)
             elif j in stage["goal"]:
@@ -111,18 +134,25 @@ def run_stage(arm, stage):
             if reason:
                 break
         if reason:
-            if None not in angles.values():
-                arm.Arm_serial_servo_write6(*[angles[j] for j in ALL], 500)
+            if all(angles[j] is not None for j in known):
+                hold(arm, angles, stage["joints"], skip)
             return reason
     return None
 
 
-def move_pose(arm, goal, seconds=None):
-    """goal = {관절: 각도}. 1,2 -> 3,4 -> 5,6 순서로 이동하고 결과를 돌려준다."""
+def move_pose(arm, goal, seconds=None, skip=()):
+    """goal = {관절: 각도}. 1,2 -> 3,4 -> 5,6 순서로 이동하고 결과를 돌려준다.
+
+    skip 관절은 명령도 검사도 하지 않는다(응답하지 않는 관절을 그대로 둘 때).
+    """
+    skip = tuple(skip)
+    goal = {j: a for j, a in goal.items() if j not in skip}
+    known = [j for j in ALL if j not in skip]
     current = read_all(arm)
-    result = {"start": {j: current[j]["angle"] for j in ALL}, "goal": goal, "passed": False}
-    refused = check_goal(current, goal)
-    plan = [] if refused else plan_stages(current, goal, seconds)
+    result = {"start": {j: current[j]["angle"] for j in ALL}, "goal": goal,
+              "skip": list(skip), "passed": False}
+    refused = check_goal(current, goal, skip)
+    plan = [] if refused else plan_stages(current, goal, seconds, skip)
     if not refused and fastest(plan) > MAX_SPEED:
         refused = "속도 {:.1f}°/초가 제한 {}°/초를 넘음. 시간을 늘리세요.".format(fastest(plan), MAX_SPEED)
     if refused:
@@ -130,7 +160,7 @@ def move_pose(arm, goal, seconds=None):
         return result, 2
     started = time.time()
     for stage in plan:
-        stopped = run_stage(arm, stage)
+        stopped = run_stage(arm, stage, skip)
         if stopped:
             result.update(stopped_stage=stage["joints"], reason=stopped,
                           end={j: read_joint(arm, j)["angle"] for j in ALL})
@@ -139,7 +169,7 @@ def move_pose(arm, goal, seconds=None):
     result["seconds"] = round(time.time() - started, 1)
     result["end"] = {j: end[j]["angle"] for j in ALL}
     result["passed"] = all(end[j]["status"] == "ok" and
-                           abs(end[j]["angle"] - goal[j]) <= TOLERANCE for j in ALL)
+                           abs(end[j]["angle"] - goal[j]) <= TOLERANCE for j in known)
     return result, 0 if result["passed"] else 1
 
 
@@ -161,23 +191,29 @@ def main():
     parser.add_argument("target", choices=("home", "upright", "pose"))
     parser.add_argument("angles", nargs="*", help="pose일 때 각도 6개")
     parser.add_argument("--seconds", type=float, help="전체 이동 시간(초). 없으면 약 5°/초")
+    parser.add_argument("--skip", type=int, nargs="+", default=[], choices=ALL, metavar="J",
+                        help="명령하지 않고 그대로 둘 관절(예: --skip 6). 단일 명령으로 이동한다")
     parser.add_argument("--execute", action="store_true", help="실제로 움직인다")
     args = parser.parse_args()
+    skip = tuple(args.skip)
 
     arm = Arm_Device()
     time.sleep(0.1)
     current = read_all(arm)
-    goal = resolve_goal(args, current)
+    if args.target == "pose" and skip:
+        args.angles = [("-" if j in skip else v) for j, v in zip(ALL, args.angles)]
+    goal = {j: a for j, a in resolve_goal(args, current).items() if j not in skip}
 
     if not args.execute:
-        refused = check_goal(current, goal)
-        plan = [] if refused else plan_stages(current, goal, args.seconds)
+        refused = check_goal(current, goal, skip)
+        plan = [] if refused else plan_stages(current, goal, args.seconds, skip)
         if not refused and fastest(plan) > MAX_SPEED:
             refused = "속도 {:.1f}°/초가 제한 {}°/초를 넘음. 시간을 늘리세요.".format(fastest(plan), MAX_SPEED)
         emit({"dry_run": True, "moved": False, "start": {j: current[j]["angle"] for j in ALL},
-              "goal": goal, "refused": refused, "stages": plan}, 2 if refused else 0)
+              "goal": goal, "skip": list(skip), "refused": refused, "stages": plan},
+             2 if refused else 0)
     try:
-        result, code = move_pose(arm, goal, args.seconds)
+        result, code = move_pose(arm, goal, args.seconds, skip)
     except KeyboardInterrupt:
         log("중단됨. 추가 명령 없음.")
         emit({"aborted": True, "end": {j: read_joint(arm, j)["angle"] for j in ALL}}, 130)
