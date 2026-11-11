@@ -25,6 +25,9 @@ DEFAULT_RAW = (900, 3100)
 INVERTED = (2, 3, 4)             # Arm_Lib과 같은 각도 반전
 ORDER = [6, 5, 1, 4, 3, 2]       # 팔 끝의 작은 관절부터 (휘두름이 작은 순)
 
+MARGIN = 5         # LIMITS 밖이라도 이만큼 이내면 실제로 갈 수 있는 자세로 본다(도).
+                   # 서보는 Arm_Lib 환산 끝값(raw 900/3100)보다 조금 더 간다.
+                   # 예: 3·4번이 raw 3131/3126(-3°/-2°)에서 정상 자세였음
 MAX_DELTA = 45     # 한 번에 허용하는 최대 이동량(도)
 FAR_OUT = 10       # 범위 밖으로 이만큼 넘으면 값을 믿지 않고 거부(도)
 TOLERANCE = 3      # 읽은 각도와 목표의 허용 오차(도)
@@ -66,7 +69,7 @@ def read_joint(arm, joint):
             angle = hi - angle
         angle = int(round(angle))
         result = {"joint": joint, "angle": angle, "raw": raw,
-                  "status": "ok" if lo <= angle <= hi else "out_of_range"}
+                  "status": "ok" if lo - MARGIN <= angle <= hi + MARGIN else "out_of_range"}
         break
     return result
 

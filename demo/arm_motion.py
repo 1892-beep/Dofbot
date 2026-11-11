@@ -17,7 +17,7 @@ import time
 
 from Arm_Lib import Arm_Device
 
-from arm_demo import LIMITS, TOLERANCE, emit, log, read_joint
+from arm_demo import LIMITS, MARGIN, TOLERANCE, emit, log, read_joint
 
 STAGES = ((1, 2), (3, 4), (5, 6))
 ALL = (1, 2, 3, 4, 5, 6)
@@ -38,13 +38,17 @@ def read_all(arm):
 
 
 def check_goal(current, goal, skip=()):
-    """위치와 목표가 안전하면 None, 아니면 거부 이유를 돌려준다. skip 관절은 검사하지 않는다."""
+    """위치와 목표가 안전하면 None, 아니면 거부 이유를 돌려준다. skip 관절은 검사하지 않는다.
+
+    목표는 하한 쪽으로 MARGIN까지 허용한다. 상한을 넘는 값은 Arm_Lib의 write6이
+    명령 전체를 무시하므로 허용하지 않는다.
+    """
     for j in ALL:
         if j in skip:
             continue
         lo, hi = LIMITS[j]
-        if not lo <= goal[j] <= hi:
-            return "관절 {} 목표 {}°가 범위 {}~{}° 밖".format(j, goal[j], lo, hi)
+        if not lo - MARGIN <= goal[j] <= hi:
+            return "관절 {} 목표 {}°가 범위 {}~{}° 밖".format(j, goal[j], lo - MARGIN, hi)
         if current[j]["angle"] is None:
             return "관절 {} 위치를 모름 ({})".format(j, current[j]["status"])
         if current[j]["angle"] > hi:
