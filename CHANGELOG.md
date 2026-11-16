@@ -3,6 +3,9 @@
 ## 2026-11-16
 
 ### 추가
+- `dataset_tools/`: 7클래스 YOLO 데이터셋 수집·처리 도구를 추가했다. 라벨은 11클래스(`classes.yaml`)로 하고 학습 전에 7클래스로 합친다. `teach_poses.py`(토크를 끄고 손으로 6개 촬영 자세 티칭, 미리보기 저장, `goto`로 jitter 없이 단독 이동), `collect.py`(schedule.csv 장면별 배치 지시 → `move_pose()`로 자세 순회, jitter, 버퍼 비우기, 흐림 검사, metadata.csv 기록, Ctrl+C → home), `check_labels.py`·`split_by_session.py`·`merge_labels.py`·`stats.py`(라벨 검수, 세션 단위 분할, 11→7 합치기, 장수 집계).
+  - 시험: Jetson Python 3.6.9. `selftest_dataset.py`(가짜 이미지·라벨) 33/33 통과: 정상·불량 혼동 오류, 형식 오류, 세션 분할, 원본 dataset11 불변, 11→7 변환. 카메라만 쓰는 시험(`collect.py --camera-only`, `teach_poses.py snap`)에서 640×480 JPEG 저장, metadata 기록, `--resume` 건너뛰기, 재촬영 시 행 교체를 확인했다. 흐림 점수는 선명 약 250, 5px 움직임 흐림 약 64.
+  - 미시험: 팔 이동(`teach --execute`, `goto --execute`, `collect --execute`), 토크 끄기·켜기, Ctrl+C home 복귀, 20°/초 이동.
 - `demo/gripper_range.py`: 교체한 6번 서보(그리퍼)의 양쪽 한계와 중간값을 측정한다. raw 24(약 2°)씩 움직이며 읽은 값이 명령보다 raw 40 넘게 뒤처지면(2회 연속) 걸림으로 보고 즉시 읽은 위치로 명령해 미는 힘을 끊고 물러난다. 이전 서보가 한계에서 계속 밀다가 과전류로 고장 나서 추가했다.
   - 시험: raw 900~3100 전 구간에서 걸림 없음. 끝 위치 raw 923(1.9°) / 3079(178.3°), 명령 대비 지연 23 / 21. 중간 raw 2001로 복귀(읽은 값 2004). 사람이 눈으로 본 가동 범위도 적절했다.
 
