@@ -72,6 +72,7 @@ python3 ~/src/dataset_tools/stats.py                                         # �
 | 그리퍼(6번) 각도 | 티칭 때 손으로 맞춤. 항상 5~175°로 제한, jitter 없음 | |
 | 이동 속도 | `collect.py --speed` (°/초, 최대 30) | 20 |
 | 단계 사이 대기 | `--stage-settle` (초) | 1.5 |
+| 이동 방식 | `collect.py`·`teach_poses.py goto`의 `--simultaneous` (시험용: 1~6번 동시) | 꺼짐 = 1·2 → 3·4 → 5·6 단계 |
 | 도착 후 촬영 전 정지 대기 | `--settle` (초) | 0.5 |
 | 버릴 버퍼 프레임 수 | `--flush` | 6 |
 | 흐림 임계값(Laplacian 분산) | `--blur` | 60 (첫 장면 점수를 보고 조정) |

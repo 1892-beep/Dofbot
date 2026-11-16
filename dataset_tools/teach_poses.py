@@ -178,12 +178,13 @@ def cmd_goto(args):
     idx, pose = found[0]
     rng = rc.new_rng()
     goal = rc.jittered(pose, rng, use_jitter=args.jitter)
-    say("pose{} {} 목표 {}{}  속도 {}°/초".format(idx, pose["name"], rc.fmt_angles(goal),
-                                             " (jitter 적용)" if args.jitter else " (jitter 없음)", args.speed))
+    say("pose{} {} 목표 {}{}  속도 {}°/초  이동 {}".format(
+        idx, pose["name"], rc.fmt_angles(goal), " (jitter 적용)" if args.jitter else " (jitter 없음)",
+        args.speed, "1~6 동시(시험용)" if args.simultaneous else "1·2 → 3·4 → 5·6 단계"))
     if not args.execute:
         say("계획만 출력했습니다. 팔 주변을 확인한 뒤 --execute")
         return
-    arm = rc.connect_arm(args.speed, args.stage_settle, args.verbose)
+    arm = rc.connect_arm(args.speed, args.stage_settle, args.verbose, args.simultaneous)
     cam = rc.Camera(args.device)
     cam.open()
     try:
@@ -224,6 +225,8 @@ def main():
     g.add_argument("--home", action="store_true", help="미리보기 후 home으로 복귀")
     g.add_argument("--speed", type=float, default=20, help="이동 속도 °/초 (기본 20, 최대 30)")
     g.add_argument("--stage-settle", type=float, default=1.5, help="단계 사이 대기(초)")
+    g.add_argument("--simultaneous", action="store_true",
+                   help="시험용: 1~6번을 한 번에 이동 (기본은 1·2 → 3·4 → 5·6 단계 이동)")
     g.add_argument("--settle", type=float, default=0.5, help="도착 후 촬영 전 대기(초)")
     g.add_argument("--verbose", action="store_true", help="이동 중 각도 로그 출력")
     g.add_argument("--execute", action="store_true")

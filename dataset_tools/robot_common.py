@@ -176,12 +176,20 @@ def jittered(pose, rng, use_jitter=True):
 
 # ---------------------------------------------------------------- 팔
 
-def connect_arm(speed, stage_settle, verbose=False):
-    """Arm_Device를 만들고 arm_motion 속도 설정을 바꾼다. Arm_Lib은 여기서만 import한다."""
+def connect_arm(speed, stage_settle, verbose=False, simultaneous=False):
+    """Arm_Device를 만들고 arm_motion 속도 설정을 바꾼다. Arm_Lib은 여기서만 import한다.
+
+    simultaneous=True면 1~6번을 한 단계로 묶어 동시에 움직인다(시험용 옵션).
+    기본 규칙은 1·2 → 3·4 → 5·6 단계 이동이다. 동시 이동은 모터 부하가 커지는 것이 관찰되어
+    규칙에서 제외했던 방식이므로 지켜보면서만 쓴다. 이동 중 각도 감시·범위 검사는 그대로 적용된다.
+    """
     from Arm_Lib import Arm_Device
     import arm_motion
     if not 0 < speed <= arm_motion.MAX_SPEED:
         raise SystemExit("--speed는 0~{}°/초".format(arm_motion.MAX_SPEED))
+    if simultaneous:
+        arm_motion.STAGES = (JOINTS,)
+        say("⚠ 동시 이동 모드: 1~6번을 한 번에 움직입니다 (저장소 기본 규칙과 다름, 시험용).")
     arm_motion.SPEED = float(speed)          # 단계별 이동 속도(도/초). 최소 1000ms는 그대로
     arm_motion.SETTLE = float(stage_settle)  # 단계 사이 대기(초)
     if not verbose:

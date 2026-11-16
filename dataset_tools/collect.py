@@ -180,6 +180,8 @@ def main():
     ap.add_argument("--stay", action="store_true", help="장면 사이에 home으로 가지 않음")
     ap.add_argument("--speed", type=float, default=20, help="이동 속도 °/초 (기본 20, 최대 30)")
     ap.add_argument("--stage-settle", type=float, default=1.5, help="단계(1·2/3·4/5·6) 사이 대기 초")
+    ap.add_argument("--simultaneous", action="store_true",
+                    help="시험용: 1~6번을 한 번에 이동 (기본은 1·2 → 3·4 → 5·6 단계 이동)")
     ap.add_argument("--settle", type=float, default=0.5, help="도착 후 촬영 전 대기 초")
     ap.add_argument("--flush", type=int, default=6, help="촬영 전에 버릴 프레임 수")
     ap.add_argument("--blur", type=float, default=60, help="흐림 임계값 (Laplacian 분산)")
@@ -229,8 +231,9 @@ def main():
     n_poses = len(poses)
     mode = "camera_only" if args.camera_only else ("dry_run" if args.dry_run else
                                                    ("collect" if args.execute else "plan"))
-    say("세션 {} · 장면 {}개 · 자세 {}개 · 모드 {} · 속도 {}°/초".format(
-        args.session, len(scenes), n_poses, mode, args.speed))
+    say("세션 {} · 장면 {}개 · 자세 {}개 · 모드 {} · 속도 {}°/초 · 이동 {}".format(
+        args.session, len(scenes), n_poses, mode, args.speed,
+        "1~6 동시(시험용)" if args.simultaneous else "1·2 → 3·4 → 5·6 단계"))
     say("자세: " + ", ".join("pose{} {}".format(i, p["name"]) for i, p in enumerate(poses, 1)))
     say("저장: {}".format(os.path.join(raw_dir, folder_name(next(iter(scenes.values()))["meta"]))))
 
@@ -250,7 +253,7 @@ def main():
     shot_scenes = skipped = 0
     try:
         if mode != "camera_only":
-            arm = rc.connect_arm(args.speed, args.stage_settle, args.verbose)
+            arm = rc.connect_arm(args.speed, args.stage_settle, args.verbose, args.simultaneous)
             mean, _s, bad = rc.read_status(arm)
             if bad:
                 sys.exit("읽지 못했거나 범위 밖인 관절이 있어 시작하지 않음: {}".format(bad))
