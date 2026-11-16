@@ -83,6 +83,37 @@ def capture_preview(cam, prev, idx, name, flush):
     return out, rc.blur_score(frame)
 
 
+def open_camera_or_none(args):
+    """카메라를 연다. --no-camera이거나 열지 못하면 None (팔 동작은 카메라와 상관없이 진행)."""
+    if args.no_camera:
+        say("카메라 사용 안 함(--no-camera): 미리보기 없이 진행")
+        return None
+    cam = rc.Camera(args.device)
+    try:
+        cam.open()
+        return cam
+    except RuntimeError as exc:
+        cam.close()
+        say("⚠ 카메라를 열지 못함({}) - 미리보기 없이 진행".format(exc))
+        return None
+
+
+def torque_on_loop(arm):
+    """토크가 켜질 때까지 묻는다. 토크가 꺼진 채 끝나지 않게 하기 위해서다."""
+    while True:
+        try:
+            a = ask("팔을 원하는 위치에 받친 채 Enter (Ctrl+C도 같음, q=토크 끈 채 종료): ")
+        except KeyboardInterrupt:
+            a = ""
+            say("")
+        if a == "q":
+            say("⚠ 토크가 꺼진 채 종료합니다. 팔을 받친 채 'python3 ~/src/demo/arm_torque.py on --execute'로 켜세요.")
+            return False
+        if rc.torque_on_here(arm):
+            return True
+        say("  토크를 켜지 못했습니다. 위 안내대로 고친 뒤 다시 Enter.")
+
+
 def cmd_teach(args):
     yaml_path, prev = paths(args.root)
     names = [n for n, _l, _j, _c in rc.DEFAULT_POSES]
@@ -102,14 +133,14 @@ def cmd_teach(args):
     arm = rc.connect_arm(speed=5, stage_settle=1.5)
     mean, _s, bad = rc.read_status(arm)
     if bad:
-        sys.exit("읽지 못했거나 범위 밖인 관절이 있어 시작하지 않음: {}".format(bad))
+        sys.exit("읽지 못했거나 범위 밖인 관절이 있어 시작하지 않음: {}".format(rc.explain(arm, bad)))
     say("현재 각도 {}".format(rc.fmt_angles(mean)))
-    cam = rc.Camera(args.device)
-    cam.open()
+    cam = open_camera_or_none(args)
 
     say("\n토크를 끄면 1~6번 모든 관절의 힘이 풀립니다. 3번 관절이 떨어질 수 있습니다.")
     if ask("팔을 손으로 받친 뒤 Enter (q=취소): ") == "q":
-        cam.close()
+        if cam:
+            cam.close()
         return
     from arm_torque import set_torque
     set_torque(arm, False)
@@ -136,18 +167,26 @@ def cmd_teach(args):
                     break
                 mean, spread, bad = rc.read_status(arm, samples=3)
                 if bad:
-                    say("  읽기 문제 {} - 자세를 조금 바꿔 다시 시도".format(bad))
+                    say("  읽기 문제: {} - 그 관절을 범위 안으로 조금 옮겨 다시 시도".format(rc.explain(arm, bad)))
                     continue
                 angles = rc.clamp_goal(mean)
-                out, blur = capture_preview(cam, prev, idx, name, args.flush)
                 say("  읽은 각도 {}".format(rc.fmt_angles(mean)))
                 if angles != mean:
                     say("  ⚠ 범위 제한 적용 → {} (그리퍼 {}~{}°)".format(rc.fmt_angles(angles), *rc.GRIPPER_RANGE))
-                say("  미리보기 {} (흐림 점수 {:.0f}) - VS Code의 X: 드라이브에서 열어 확인".format(out, blur))
+                preview = ""
+                if cam is not None:
+                    try:
+                        out, blur = capture_preview(cam, prev, idx, name, args.flush)
+                        preview = os.path.relpath(out, args.root)
+                        say("  미리보기 {} (흐림 점수 {:.0f}) - VS Code의 X: 드라이브에서 열어 확인".format(out, blur))
+                    except RuntimeError as exc:
+                        say("  ⚠ 카메라 오류({}) - 이후 미리보기 없이 진행".format(exc))
+                        cam.close()
+                        cam = None
                 b = ask("  Enter=저장, r=다시 잡기: ")
                 if b == "r":
                     continue
-                poses = merge_pose(poses, name, angles, os.path.relpath(out, args.root))
+                poses = merge_pose(poses, name, angles, preview)
                 rc.save_poses(yaml_path, poses)
                 say("  저장함")
                 break
@@ -156,14 +195,10 @@ def cmd_teach(args):
     except KeyboardInterrupt:
         say("\n티칭 중단.")
     finally:
-        cam.close()
+        if cam is not None:
+            cam.close()
         say("\n토크를 다시 켭니다. 현재 위치를 그대로 유지합니다(팔이 움직이지 않음).")
-        try:
-            ask("팔을 원하는 위치에 받친 채 Enter: ")
-        except KeyboardInterrupt:
-            pass
-        if not rc.torque_on_here(arm):
-            say("⚠ 토크를 켜는 데 문제가 있었습니다. 팔을 받친 채 arm_torque.py on --execute로 다시 켜세요.")
+        torque_on_loop(arm)
     say("")
     print_poses(poses)
     say("\n다음: 각 자세를 'goto <이름> --execute'로 jitter 없이 하나씩 시험하세요.")
@@ -185,8 +220,10 @@ def cmd_goto(args):
         say("계획만 출력했습니다. 팔 주변을 확인한 뒤 --execute")
         return
     arm = rc.connect_arm(args.speed, args.stage_settle, args.verbose, args.simultaneous)
-    cam = rc.Camera(args.device)
-    cam.open()
+    mean, _s, bad = rc.read_status(arm)
+    if bad:
+        sys.exit("읽지 못했거나 범위 밖인 관절이 있어 움직이지 않음: {}".format(rc.explain(arm, bad)))
+    cam = open_camera_or_none(args)
     try:
         ok, result = rc.go(arm, goal)
         if not ok:
@@ -194,18 +231,24 @@ def cmd_goto(args):
             return
         time.sleep(args.settle)
         mean, spread, bad = rc.read_status(arm, samples=5)
-        frame = cam.fresh(args.flush)
-        out = os.path.join(prev, "goto_{}.jpg".format(pose["name"]))
-        rc.save_jpeg(out, frame)
-        say("도착 {}  raw 흔들림 {}{}".format(rc.fmt_angles(mean), spread,
-                                         "  ⚠ 떨림" if spread > rc.SPREAD_WARN_RAW else ""))
-        say("미리보기 {} (흐림 점수 {:.0f})".format(out, rc.blur_score(frame)))
+        say("도착 {}  목표와 차이 {}  raw 흔들림 {}{}".format(
+            rc.fmt_angles(mean), {j: mean[j] - goal[j] for j in rc.JOINTS if mean[j] is not None and mean[j] != goal[j]},
+            spread, "  ⚠ 떨림" if spread > rc.SPREAD_WARN_RAW else ""))
+        if cam is not None:
+            try:
+                frame = cam.fresh(args.flush)
+                out = os.path.join(prev, "goto_{}.jpg".format(pose["name"]))
+                rc.save_jpeg(out, frame)
+                say("미리보기 {} (흐림 점수 {:.0f})".format(out, rc.blur_score(frame)))
+            except RuntimeError as exc:
+                say("⚠ 카메라 오류({}) - 미리보기 없음".format(exc))
         if args.home:
             rc.go_home(arm)
     except KeyboardInterrupt:
         rc.go_home(arm, "Ctrl+C")
     finally:
-        cam.close()
+        if cam is not None:
+            cam.close()
 
 
 def main():
@@ -218,6 +261,7 @@ def main():
     sub.add_parser("show", help="poses.yaml 출력")
     t = sub.add_parser("teach", help="토크를 끄고 손으로 자세 티칭")
     t.add_argument("--only", nargs="+", metavar="NAME", help="이 자세만 (기본: 6개 모두)")
+    t.add_argument("--no-camera", action="store_true", help="카메라 없이 (각도만 저장)")
     t.add_argument("--execute", action="store_true")
     g = sub.add_parser("goto", help="저장된 자세로 단독 이동 + 미리보기")
     g.add_argument("name")
@@ -229,6 +273,7 @@ def main():
                    help="시험용: 1~6번을 한 번에 이동 (기본은 1·2 → 3·4 → 5·6 단계 이동)")
     g.add_argument("--settle", type=float, default=0.5, help="도착 후 촬영 전 대기(초)")
     g.add_argument("--verbose", action="store_true", help="이동 중 각도 로그 출력")
+    g.add_argument("--no-camera", action="store_true", help="카메라 없이 (이동만)")
     g.add_argument("--execute", action="store_true")
     args = ap.parse_args()
     if args.cmd is None:

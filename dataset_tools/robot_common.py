@@ -218,6 +218,16 @@ def read_status(arm, samples=1):
     return mean, spread, bad
 
 
+def explain(arm, joints):
+    """문제 관절의 각도·raw·상태를 사람이 읽을 문장으로. 예: '4번 -9° (raw 3170, out_of_range)'."""
+    from arm_demo import read_joint
+    parts = []
+    for j in sorted(joints):
+        r = read_joint(arm, j)
+        parts.append("{}번 {}° (raw {}, {})".format(j, r["angle"], r["raw"], r["status"]))
+    return ", ".join(parts)
+
+
 def go(arm, goal):
     """move_pose로 단계 이동. (성공 여부, 결과 dict)."""
     from arm_motion import move_pose
@@ -267,7 +277,8 @@ def torque_on_here(arm):
     from arm_torque import set_torque
     mean, _s, bad = read_status(arm)
     if bad:
-        say("  읽지 못했거나 범위 밖인 관절이 있어 토크를 켜지 않음: {}".format(bad))
+        say("  읽지 못했거나 범위 밖인 관절이 있어 토크를 켜지 않음: {}".format(explain(arm, bad)))
+        say("  그 관절을 손으로 범위 안(1~4·6번 0~180°, 5번 0~270°)으로 옮긴 뒤 다시 시도하세요.")
         return False
     # 하한 쪽 MARGIN 이내 값은 읽은 그대로 보낸다(arm_torque.py와 같음). 상한을 넘으면 write6이
     # 명령 전체를 무시하므로 상한으로 자른다.
