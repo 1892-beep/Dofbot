@@ -1,0 +1,8 @@
+DOFBOT_PublicData_Colab_Package.zip
+DOFBOT_PublicData_Colab_Package.zip.restoring
+DOFBOT_PublicData_Kit/
+backups/
+checks/actual_cells_*/
+checks/actual_audit/
+checks/*.log
+checks/local_data/

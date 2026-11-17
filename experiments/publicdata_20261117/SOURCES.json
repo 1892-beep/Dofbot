@@ -1,0 +1,34 @@
+{
+  "dofbot": {
+    "title": "My First Project",
+    "author": "dofbot",
+    "version": 1,
+    "license": "CC BY 4.0",
+    "url": "https://universe.roboflow.com/dofbot-9olbh/my-first-project-avqri",
+    "input_zip_sha256": "ed89f0b8e2d91c69f48295e329d7f788fe39877408d42fcdd643878b1081a942"
+  },
+  "paper_cup": {
+    "title": "paper_cup",
+    "author": "mbc",
+    "version": 2,
+    "license": "CC BY 4.0",
+    "url": "https://universe.roboflow.com/mbc-fhvr9/paper_cup-xqejh",
+    "input_zip_sha256": "788f0687ad07a223f000cc201ea321ace078cfa697a25b527e5be72645fe138e"
+  },
+  "vita500": {
+    "title": "vita500",
+    "author": "MJs workspace",
+    "version": 3,
+    "license": "CC BY 4.0",
+    "url": "https://universe.roboflow.com/mjs-workspace/vita500-rozgj",
+    "input_zip_sha256": "3dc5ec56db0edd0d8b6cbba86e7542bbba01667e571e951f528f66416691200e"
+  },
+  "pingpong": {
+    "title": "ping-pong detection",
+    "author": "Max Baron",
+    "version": 1,
+    "license": "Public Domain",
+    "url": "https://universe.roboflow.com/max-baron/ping-pong-detection",
+    "input_zip_sha256": "7be79344578650b33d18ed3e78cce7418c420969fb0c6862260b94ce31623015"
+  }
+}

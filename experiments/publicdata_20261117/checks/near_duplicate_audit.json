@@ -1,0 +1,144 @@
+{
+  "method": "OpenCV INTER_AREA grayscale; 64-bit dHash <= 8 OR aHash <= 6; all train vs val/test",
+  "candidate_count": 7,
+  "candidates": [
+    {
+      "train_id": "02_S01_sc01_p2",
+      "heldout_id": "28_S01_sc14_p2",
+      "public": false,
+      "dhash_distance": 7,
+      "ahash_distance": 8
+    },
+    {
+      "train_id": "12_S01_sc06_p2",
+      "heldout_id": "09_S01_sc05_p1",
+      "public": false,
+      "dhash_distance": 15,
+      "ahash_distance": 4
+    },
+    {
+      "train_id": "12_S01_sc06_p2",
+      "heldout_id": "23_S01_sc12_p1",
+      "public": false,
+      "dhash_distance": 8,
+      "ahash_distance": 11
+    },
+    {
+      "train_id": "19_S01_sc10_p1",
+      "heldout_id": "23_S01_sc12_p1",
+      "public": false,
+      "dhash_distance": 8,
+      "ahash_distance": 7
+    },
+    {
+      "train_id": "38_S01_sc19_p2",
+      "heldout_id": "23_S01_sc12_p1",
+      "public": false,
+      "dhash_distance": 7,
+      "ahash_distance": 7
+    },
+    {
+      "train_id": "40_S01_sc20_p2",
+      "heldout_id": "09_S01_sc05_p1",
+      "public": false,
+      "dhash_distance": 11,
+      "ahash_distance": 4
+    },
+    {
+      "train_id": "48_S01_sc24_p2",
+      "heldout_id": "10_S01_sc05_p2",
+      "public": false,
+      "dhash_distance": 7,
+      "ahash_distance": 11
+    }
+  ],
+  "nearest_public_pairs": [
+    {
+      "train_id": "pub_pingpong_bac6bb4ffa601bed",
+      "heldout_id": "07_S01_sc04_p1",
+      "public": true,
+      "dhash_distance": 18,
+      "ahash_distance": 28
+    },
+    {
+      "train_id": "pub_pingpong_642530d1bf9c5d07",
+      "heldout_id": "07_S01_sc04_p1",
+      "public": true,
+      "dhash_distance": 18,
+      "ahash_distance": 37
+    },
+    {
+      "train_id": "pub_pingpong_7c3fc21e517b52e1",
+      "heldout_id": "27_S01_sc14_p1",
+      "public": true,
+      "dhash_distance": 19,
+      "ahash_distance": 30
+    },
+    {
+      "train_id": "pub_pingpong_b2e1a73aabaee29c",
+      "heldout_id": "09_S01_sc05_p1",
+      "public": true,
+      "dhash_distance": 19,
+      "ahash_distance": 33
+    },
+    {
+      "train_id": "pub_paper_cup_0db2bd8604be4c29",
+      "heldout_id": "09_S01_sc05_p1",
+      "public": true,
+      "dhash_distance": 19,
+      "ahash_distance": 39
+    },
+    {
+      "train_id": "pub_paper_cup_e303a100f94a7999",
+      "heldout_id": "28_S01_sc14_p2",
+      "public": true,
+      "dhash_distance": 20,
+      "ahash_distance": 17
+    },
+    {
+      "train_id": "pub_paper_cup_d84a2adf5394061c",
+      "heldout_id": "14_S01_sc07_p2",
+      "public": true,
+      "dhash_distance": 20,
+      "ahash_distance": 19
+    },
+    {
+      "train_id": "pub_pingpong_28e63693e299d09f",
+      "heldout_id": "13_S01_sc07_p1",
+      "public": true,
+      "dhash_distance": 20,
+      "ahash_distance": 22
+    },
+    {
+      "train_id": "pub_paper_cup_178c1552aa965aab",
+      "heldout_id": "28_S01_sc14_p2",
+      "public": true,
+      "dhash_distance": 20,
+      "ahash_distance": 26
+    },
+    {
+      "train_id": "pub_pingpong_809a8c06ba57b3e9",
+      "heldout_id": "09_S01_sc05_p1",
+      "public": true,
+      "dhash_distance": 20,
+      "ahash_distance": 27
+    },
+    {
+      "train_id": "pub_pingpong_d2db749913d5fcd9",
+      "heldout_id": "08_S01_sc04_p2",
+      "public": true,
+      "dhash_distance": 20,
+      "ahash_distance": 29
+    },
+    {
+      "train_id": "pub_paper_cup_0a3807e882e6d867",
+      "heldout_id": "13_S01_sc07_p1",
+      "public": true,
+      "dhash_distance": 20,
+      "ahash_distance": 31
+    }
+  ],
+  "scene_independence_established": false,
+  "filename_family_is_scene_proof": false,
+  "note": "Candidate retrieval only. No candidates does not establish capture-session independence."
+}

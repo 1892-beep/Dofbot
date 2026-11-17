@@ -1,0 +1,23 @@
+{
+  "status": "prepared_not_trained",
+  "baseline_train_images": 244,
+  "public_train_images": 1389,
+  "public_added_images": 1145,
+  "public_added_boxes": 1613,
+  "counts": {
+    "train": 1389,
+    "val": 10,
+    "test": 0,
+    "background_diagnostic": 2
+  },
+  "near_duplicate_candidates": 7,
+  "preservation": {
+    "original_files_checked": 520,
+    "preserved_except_training_lists": true,
+    "validation_list_sha256": "e842247f120d63d5c2fd8b3a5ffd1ba3438fbfa6954ea42809a965ce9eca75f9",
+    "test_list_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "human_review_completed": false,
+  "gpu_training_executed": false,
+  "mAP50": null
+}

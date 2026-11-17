@@ -1,0 +1,142 @@
+{
+  "sampling": "uniform_without_replacement",
+  "unique_train_images": 1389,
+  "source_images": {
+    "own_pilot50": 38,
+    "own_add206": 206,
+    "public_dofbot": 161,
+    "public_paper_cup": 380,
+    "public_vita500": 5,
+    "public_pingpong": 599
+  },
+  "source_fraction_per_epoch": {
+    "own_pilot50": 0.027357811375089993,
+    "own_add206": 0.14830813534917206,
+    "public_dofbot": 0.11591072714182865,
+    "public_paper_cup": 0.2735781137508999,
+    "public_vita500": 0.003599712023038157,
+    "public_pingpong": 0.4312455003599712
+  },
+  "source_class_boxes": {
+    "own_pilot50": {
+      "paper_cup": 14,
+      "defect": 52,
+      "pingpong_ball": 18,
+      "wood_cube": 12,
+      "eraser": 12,
+      "battery": 12,
+      "vita500": 18
+    },
+    "own_add206": {
+      "defect": 68,
+      "wood_cube": 56,
+      "battery": 20,
+      "vita500": 19,
+      "paper_cup": 22,
+      "eraser": 18,
+      "pingpong_ball": 9
+    },
+    "public_dofbot": {
+      "wood_cube": 150,
+      "paper_cup": 154,
+      "vita500": 161,
+      "battery": 158
+    },
+    "public_paper_cup": {
+      "defect": 315,
+      "paper_cup": 65
+    },
+    "public_vita500": {
+      "vita500": 10
+    },
+    "public_pingpong": {
+      "pingpong_ball": 600
+    }
+  },
+  "class_image_counts": {
+    "train": {
+      "battery": 189,
+      "wood_cube": 218,
+      "eraser": 30,
+      "vita500": 202,
+      "pingpong_ball": 626,
+      "paper_cup": 255,
+      "defect": 419
+    },
+    "val": {
+      "battery": 2,
+      "wood_cube": 8,
+      "eraser": 4,
+      "vita500": 4,
+      "pingpong_ball": 3,
+      "paper_cup": 2,
+      "defect": 10
+    },
+    "test": {
+      "battery": 0,
+      "wood_cube": 0,
+      "eraser": 0,
+      "vita500": 0,
+      "pingpong_ball": 0,
+      "paper_cup": 0,
+      "defect": 0
+    },
+    "background_diagnostic": {
+      "battery": 0,
+      "wood_cube": 0,
+      "eraser": 0,
+      "vita500": 0,
+      "pingpong_ball": 0,
+      "paper_cup": 0,
+      "defect": 0
+    }
+  },
+  "class_object_counts": {
+    "train": {
+      "battery": 190,
+      "wood_cube": 218,
+      "eraser": 30,
+      "vita500": 208,
+      "pingpong_ball": 627,
+      "paper_cup": 255,
+      "defect": 435
+    },
+    "val": {
+      "battery": 2,
+      "wood_cube": 8,
+      "eraser": 4,
+      "vita500": 4,
+      "pingpong_ball": 3,
+      "paper_cup": 2,
+      "defect": 13
+    },
+    "test": {
+      "battery": 0,
+      "wood_cube": 0,
+      "eraser": 0,
+      "vita500": 0,
+      "pingpong_ball": 0,
+      "paper_cup": 0,
+      "defect": 0
+    },
+    "background_diagnostic": {
+      "battery": 0,
+      "wood_cube": 0,
+      "eraser": 0,
+      "vita500": 0,
+      "pingpong_ball": 0,
+      "paper_cup": 0,
+      "defect": 0
+    }
+  },
+  "class_presence_per_draw": {
+    "battery": 0.13606911447084233,
+    "wood_cube": 0.15694744420446363,
+    "eraser": 0.02159827213822894,
+    "vita500": 0.14542836573074155,
+    "pingpong_ball": 0.4506839452843773,
+    "paper_cup": 0.183585313174946,
+    "defect": 0.30165586753059753
+  },
+  "note": "Multi-object class presence overlaps. One copy and one uniform draw per image per epoch."
+}

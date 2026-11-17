@@ -1,0 +1,22 @@
+DOFBOT Public Data supplementary package
+Source licenses and credits (checked 2026-11-17)
+
+My First Project — dofbot — v1
+https://universe.roboflow.com/dofbot-9olbh/my-first-project-avqri
+License: CC BY 4.0
+
+paper_cup — mbc — v2
+https://universe.roboflow.com/mbc-fhvr9/paper_cup-xqejh
+License: CC BY 4.0
+
+vita500 — MJs workspace — v3
+https://universe.roboflow.com/mjs-workspace/vita500-rozgj
+License: CC BY 4.0
+
+ping-pong detection — Max Baron — v1
+https://universe.roboflow.com/max-baron/ping-pong-detection
+License: Public Domain
+
+Changes: 7-class remapping, COCO xywh to VOC boxes, selection, filename changes. Image bytes unchanged.
+CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+Do not imply source creators endorse this derivative package.

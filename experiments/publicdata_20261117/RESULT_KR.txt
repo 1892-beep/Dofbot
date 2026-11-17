@@ -1,0 +1,101 @@
+공개 자료 추가 Colab 준비 결과 — 2026-11-17
+
+상태: 학습 준비 완료 / 실제 GPU 학습 미실행 / 새 AP·mAP 없음.
+
+바로 사용할 파일
+- DOFBOT_PublicData_DRAFT.ipynb
+- DOFBOT_PublicData_Colab_Package.zip (약 111 MB, 첫 코드 셀에서 이것 하나만 업로드)
+- 실행 순서와 클릭 안내: README_KR.txt
+
+실제 데이터 준비 결과
+- 공개 원본 2,162장 중 KIT 선별본 1,145장, 박스 1,613개.
+- 실제 병합: 직접 촬영 train 244장 + 공개 train 1,145장 = train 1,389장.
+- 학습 박스: 직접 촬영 350개 + 공개 1,613개 = 1,963개.
+- 기존 개발 val 10장 / 36개 박스, test 0장, 배경 진단 2장 보존.
+- 전체 보존/준비 사진 1,401장. 배경 2장은 학습에 넣지 않음.
+- 이번 실제 자료에서는 새로 제거된 정확한 중복 0장. 바이트·RGB 픽셀 검사 통과.
+- 중복 제거 기능은 메타데이터만 다른 JPEG를 사용한 별도 검사에서 실제로 확인.
+- 기존 데이터 파일 520개를 대조하여 train/trainval 목록 확장 외 바이트 보존 확인.
+
+학습 클래스                  사진    박스
+battery                       189     190
+wood_cube                     218     218
+eraser                         30      30
+vita500                       202     208
+pingpong_ball                 626     627
+paper_cup                     255     255
+defect                        419     435
+다중 객체 사진이 있으므로 클래스별 사진 수는 서로 겹침.
+
+학습 출처 비중
+- 직접 촬영: 244장 / 17.57%
+- 공개 dofbot: 161장 / 11.59%
+- 공개 paper_cup: 380장 / 27.36%
+- 공개 vita500: 5장 / 0.36%
+- 공개 pingpong: 599장 / 43.12%
+- uniform은 복사본 없이 사진당 epoch마다 한 번 사용.
+
+모델·검증
+- 기존 SSD-MobileNet v1, 300x300, BACKGROUND + 7클래스, uniform/seed 42/40 epochs 유지.
+- 새로 만든 baseline과 공개 추가 실험을 같은 사전학습 가중치·설정·Colab 환경에서 각각 실행.
+- 실제 로더의 is_test=True는 val.txt를 읽음. 주석의 test.txt 표현과 실제 코드를 구분해 검사.
+- 두 실험 완료 뒤 선택 checkpoint의 실제 7클래스 AP·mAP만 비교하도록 구성.
+- 사진 수 증가로 공개 실험의 전체 optimizer 업데이트가 늘어남. 동일 연산량 비교는 아님.
+- 기존 val/test 재분할 없음. 독립 시험과 최종 8:1:1은 미완료 상태 유지.
+
+이미지·라벨 검사
+- 모든 실제 이미지 디코딩, 공개 이미지의 원본 바이트/픽셀 해시, 크기·클래스·박스 검사 통과.
+- 원본 COCO의 대상 클래스별 박스 수가 변환본에서 누락되지 않았음을 1,145장 전부 확인.
+- plasticcup는 대상 밖 배경으로 유지. 공개 defect의 cup_crushed 세부 유형을 XML에도 보존.
+- 유사 장면 검색: 전체 train 대 val/test에서 후보 7쌍, 모두 기존 직접 촬영 자료끼리의 후보.
+  공개 자료와 val/test 사이의 임계값 이내 후보는 0쌍. 세션 독립성을 증명하지는 않음.
+- 공개 자료 23장(혼합 물체 6, 컵 6, 비타500 5, 탁구공 6)을 박스 오버레이로 표본 확인.
+  일부 컵의 불량 정도·가려짐과 멀리 있는 공은 원본 크기 검수가 더 필요함.
+  제공자가 처음부터 누락한 배경 물체의 전체 검수는 미완료. 사람 검수 완료로 표시하지 않음.
+- 전체 라벨/유사 장면 HTML은 Colab 데이터 준비 후 결과 ZIP에서 확인 가능.
+
+실제 실행 검사
+- Jetson Python 3.6.9 / Linux aarch64에서 12/12 통과, 건너뜀 0.
+- 실제 업로드 ZIP과 첫 두 코드 셀 실행: Colab 업로드 UI와 /content 경로만 모의 처리.
+  실제 원본 준비, 공개 병합, 샘플링 계획, 해시/박스/중복/분할 보존과 학습 전 내보내기 실행.
+- 검수 JSON 없는 DRAFT 준비, 출력 덮어쓰기 거부, 위험 ZIP 경로 거부,
+  잘못된 클래스·박스 거부, 검증 파일 변경 거부, GPU 결과 없는 AP 비교 거부 확인.
+- 로그: checks/remote_integration_initial.log
+- 수량: checks/actual_preparation_summary.json
+- 출처·클래스 비중: checks/training_shares.json
+- 원본 보존: checks/preservation_final.json, checks/local_preservation_final.json
+
+실패와 수정·재검사
+1. 로컬 최초 검사: 생성된 노트북 문자열의 줄바꿈 오류 1건.
+   해당 줄만 수정 후 같은 검사에서 실행 가능한 7개 통과; 이미지 환경 필요 5개는 건너뜀.
+2. Windows에서 기존 baseline 준비를 시도했으나 기존 도구가 .jpg/.JPG를 같은 파일로 세어 중단.
+   기존 도구를 바꾸지 않고 대상 환경인 Linux에서 동일 원본 준비를 확인해 통과.
+3. Jetson Python3에는 Pillow가 없어, 이미 설치된 OpenCV/numpy RGB 디코딩을 지원하도록
+   새 공개 병합 도구 사본을 보완. 원본의 픽셀 해시 비교와 모든 기준을 그대로 유지.
+   최종 원격 검사 12개 전부 최초 통과. 성공 후 기능 검사를 반복하지 않음.
+- 구현 수정 후 검사 사이클 2회(노트북 줄바꿈, 기존 OpenCV 지원), 3회 이내.
+- SSH 별명은 예전 IP를 가리켜 실패했으며 사용자가 확인한 192.168.0.70으로 접속.
+  전역 SSH 설정은 변경하지 않음.
+
+변경·추가 파일
+- DOFBOT_PublicData_DRAFT.ipynb: 실제 기존 데이터 경로로 공개 병합, 별도 두 학습·AP 비교·내보내기.
+- DOFBOT_PublicData_Colab_Package.zip: 원본 ZIP 두 개와 새 통합 도구를 포함한 단일 업로드 꾸러미.
+- tools/public_workflow.py: 원본 보존, 학습 전 감사, 공개 샘플링 반영, 실제 결과 비교와 내보내기.
+- tools/merge_public.py: 제공된 도구 사본에 defect subtype 보존 및 기존 OpenCV 지원 추가.
+- build_delivery.py, checks/test_public_workflow.py: 재현 가능한 생성·검사 도구.
+- README_KR.txt, CHANGELOG.md, DELIVERY_HASHES.json 및 검사 기록.
+- 기존 노트북·데이터 ZIP·직접 촬영 사진·라벨·모델은 수정하지 않음.
+
+백업과 원격 위치
+- 원격 백업: /home/ubuntu/dofbot_backups/publicdata-20261117-ooz2sbhc
+- 로컬 백업: backups/local_originals/
+- 원격 새 작업: /home/ubuntu/dofbot_workspaces/codex_week12_20261116_aooc4w11/experiments/publicdata_20261117
+- 원격 원본 3,836개와 로컬 기존 원본 1,400개의 변경 전후 해시를 별도 대조.
+- 최종 대조에서 원본 변경 0개. Git 상태 차이는 다른 작업의 새 미추적 offset_state_read.py
+  1개뿐이며 기존 상태가 제거되거나 기존 파일이 변경된 항목은 없음. 이 파일도 건드리지 않음.
+
+미시험
+- 실제 Colab 웹 업로드 UI, Colab PyTorch/GPU 로더·forward/loss·40 epochs 학습.
+- 두 실제 학습 결과의 수치 비교, 독립 시험, 최종 8:1:1, ONNX/TensorRT/FPS.
+- 사람의 전체 라벨 검수와 제공자가 누락한 배경 객체 검수.
+- 카메라·로봇팔·I2C·토크 접근, 설치·업그레이드·재부팅·커밋·push는 실행하지 않음.

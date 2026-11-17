@@ -1,0 +1,9 @@
+{
+  "images_checked": 1145,
+  "provider_target_class_counts_preserved": true,
+  "intentionally_ignored_out_of_scope_objects": {
+    "plasticcup": 135
+  },
+  "provider_unlabelled_background_objects": "not_established; inspect ANNOTATION_REVIEW.html",
+  "human_review_completed": false
+}
