@@ -1,0 +1,53 @@
+{
+  "levels": {
+    "L2": [],
+    "L3": [],
+    "L4": [],
+    "L5": [],
+    "team60": []
+  },
+  "excluded": [],
+  "internal_target": {
+    "battery": {
+      "success": 0,
+      "attempted": 0,
+      "target": 10
+    },
+    "wood_cube": {
+      "success": 0,
+      "attempted": 0,
+      "target": 10
+    },
+    "eraser": {
+      "success": 0,
+      "attempted": 0,
+      "target": 10
+    },
+    "vita500": {
+      "success": 0,
+      "attempted": 0,
+      "target": 10
+    },
+    "pingpong_ball": {
+      "success": 0,
+      "attempted": 0,
+      "target": 10
+    },
+    "paper_cup": {
+      "success": 0,
+      "attempted": 0,
+      "target": 10
+    }
+  },
+  "team_overall": {
+    "success": 0,
+    "attempted": 0,
+    "success_rate": null,
+    "target_attempts": 60,
+    "target_success_rate": 0.8
+  },
+  "official_L2_coverage": [],
+  "L3_commands": 0,
+  "L4_commands": 0,
+  "correct_unseen_commands_target_each": 2
+}

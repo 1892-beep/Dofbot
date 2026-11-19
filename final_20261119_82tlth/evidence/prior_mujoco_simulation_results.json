@@ -1,0 +1,291 @@
+{
+  "mujoco": "3.3.7",
+  "results": [
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "retreat",
+      "bin": "left",
+      "both_pads_contact": true,
+      "test_lift_mm": 11.48,
+      "peak_lift_mm": 49.57,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.0,
+      "placed": true,
+      "final_xy_mm": [
+        -110.22,
+        158.79
+      ],
+      "object": "wood_cube",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 139
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "retreat",
+      "bin": "left",
+      "both_pads_contact": true,
+      "test_lift_mm": 11.48,
+      "peak_lift_mm": 50.07,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.0,
+      "placed": true,
+      "final_xy_mm": [
+        -111.02,
+        159.22
+      ],
+      "object": "eraser",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 168
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "retreat",
+      "bin": "left",
+      "both_pads_contact": true,
+      "test_lift_mm": 10.14,
+      "peak_lift_mm": 45.88,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.733,
+      "placed": true,
+      "final_xy_mm": [
+        -95.08,
+        165.0
+      ],
+      "object": "battery",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 168
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "retreat",
+      "bin": "left",
+      "both_pads_contact": true,
+      "test_lift_mm": 10.94,
+      "peak_lift_mm": 47.9,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 7.711,
+      "placed": true,
+      "final_xy_mm": [
+        -97.36,
+        173.92
+      ],
+      "object": "pingpong_ball",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 122
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "retreat",
+      "bin": "right",
+      "both_pads_contact": true,
+      "test_lift_mm": 9.15,
+      "peak_lift_mm": 48.36,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.0,
+      "placed": true,
+      "final_xy_mm": [
+        115.92,
+        156.33
+      ],
+      "object": "vita500",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 150
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "reopen",
+      "bin": "right",
+      "both_pads_contact": true,
+      "test_lift_mm": 11.56,
+      "peak_lift_mm": 51.87,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.0,
+      "placed": true,
+      "final_xy_mm": [
+        125.9,
+        148.91
+      ],
+      "object": "paper_cup",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 180
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "retreat",
+      "bin": "center",
+      "both_pads_contact": true,
+      "test_lift_mm": 8.28,
+      "peak_lift_mm": 37.96,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.0,
+      "placed": true,
+      "final_xy_mm": [
+        -6.35,
+        155.34
+      ],
+      "object": "bottle_no_cap",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 150
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "retreat",
+      "bin": "center",
+      "both_pads_contact": true,
+      "test_lift_mm": 9.15,
+      "peak_lift_mm": 50.46,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.0,
+      "placed": true,
+      "final_xy_mm": [
+        5.25,
+        156.19
+      ],
+      "object": "bottle_label_damaged",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 150
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "retreat",
+      "bin": "center",
+      "both_pads_contact": true,
+      "test_lift_mm": 10.81,
+      "peak_lift_mm": 48.06,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 1.552,
+      "placed": true,
+      "final_xy_mm": [
+        -1.89,
+        144.52
+      ],
+      "object": "ball_dented",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 122
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "reopen",
+      "bin": "center",
+      "both_pads_contact": true,
+      "test_lift_mm": 9.16,
+      "peak_lift_mm": 50.98,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.0,
+      "placed": true,
+      "final_xy_mm": [
+        13.74,
+        123.95
+      ],
+      "object": "cup_crushed",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 180
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "retreat",
+      "bin": "center",
+      "both_pads_contact": true,
+      "test_lift_mm": 11.48,
+      "peak_lift_mm": 50.24,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.0,
+      "placed": true,
+      "final_xy_mm": [
+        0.91,
+        152.96
+      ],
+      "object": "wood_stained",
+      "cup_mode": "vendor",
+      "j5_deg": 265,
+      "j6_deg": 139
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "reopen",
+      "bin": "right",
+      "both_pads_contact": true,
+      "test_lift_mm": 20.5,
+      "peak_lift_mm": 61.51,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.0,
+      "placed": true,
+      "final_xy_mm": [
+        126.22,
+        153.46
+      ],
+      "object": "paper_cup",
+      "cup_mode": "rim180",
+      "j5_deg": 180,
+      "j6_deg": 180
+    },
+    {
+      "passed": true,
+      "carried_to_bin": true,
+      "stage": "reopen",
+      "bin": "center",
+      "both_pads_contact": true,
+      "test_lift_mm": 15.51,
+      "peak_lift_mm": 54.88,
+      "released": true,
+      "in_bin": true,
+      "resting_on_table": true,
+      "settled_speed_mm_s": 0.108,
+      "placed": true,
+      "final_xy_mm": [
+        0.19,
+        179.65
+      ],
+      "object": "cup_crushed",
+      "cup_mode": "rim180",
+      "j5_deg": 180,
+      "j6_deg": 180
+    }
+  ]
+}

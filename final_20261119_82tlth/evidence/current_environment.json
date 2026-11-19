@@ -1,0 +1,22 @@
+{
+  "host": "ubuntu-desktop",
+  "python": "3.6.9",
+  "platform": "aarch64",
+  "camera_opened": false,
+  "module_available": {
+    "cv2": true,
+    "numpy": true,
+    "torch": false,
+    "tensorrt": true,
+    "mujoco": false,
+    "onnx": false,
+    "onnxruntime": false
+  },
+  "cv2": "4.1.1",
+  "tensorrt": "8.2.1.8",
+  "packages": {
+    "code": 0,
+    "stdout": "cuda-cudart-10-2\t10.2.300-1\nlibnvinfer8\t8.2.1-1+cuda10.2\nnvidia-l4t-core\t32.7.1-20220219090432",
+    "stderr": ""
+  }
+}

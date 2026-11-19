@@ -1,0 +1,15 @@
+{
+  "records": 1401,
+  "http_served": true,
+  "photo_hash_ok": true,
+  "review_write": "isolated temporary file",
+  "classes": [
+    "battery",
+    "wood_cube",
+    "eraser",
+    "vita500",
+    "pingpong_ball",
+    "paper_cup",
+    "defect"
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "team": [
+    "김건우",
+    "이혜성"
+  ],
+  "school_wrapper_confirmed": true,
+  "official_metrics": {
+    "yolo_test_map50": null,
+    "jetson_live_detection_fps": null,
+    "physical_commands": 0,
+    "official_commands": 0,
+    "physical_success": 0,
+    "physical_success_rate": null,
+    "elapsed_per_physical_command_s": []
+  },
+  "L1": {
+    "코드 구현": "검수·데이터 변환·Colab·ONNX·TensorRT·검출 UI",
+    "저장 영상·시뮬 검사": {
+      "unique": 1401,
+      "saved_frames": 24,
+      "numeric_fp16": true
+    },
+    "실물 확인": {
+      "map50": null,
+      "fps": null
+    },
+    "대기": "사람 검수, 독립 카메라 test, GPU 실학습, PC/Jetson 정식 모델 비교 및 카메라 측정",
+    "근거 파일": [
+      "evidence/data_audit.json",
+      "evidence/saved_video.json",
+      "evidence/tensorrt_smoke.json",
+      "colab/DOFBOT_YOLOv5n.ipynb"
+    ]
+  },
+  "L2": {
+    "코드 구현": "제자리 실습·6종·컵 rim180·불량 유형별 IK·단계 제어",
+    "저장 영상·시뮬 검사": {
+      "urdf_scene_cases": 10,
+      "taught_cad_mm": 9.6592
+    },
+    "실물 확인": [],
+    "대기": "작업대·TCP·함 실측, 정상 6종 실물 시험",
+    "근거 파일": [
+      "evidence/simulation.json",
+      "evidence/servo_cache.json",
+      "evidence/safety_candidates.json",
+      "evidence/tests_jetson.json"
+    ]
+  },
+  "L3": {
+    "코드 구현": "한국어 모델 API·수량·ID·목적지 검증·SSH 중복 방지",
+    "저장 영상·시뮬 검사": "모의 JSON과 부족·거부·중복 사례 통과",
+    "실물 확인": [],
+    "대기": "실제 모델 연결 및 미공개 단일 지시 2개",
+    "근거 파일": [
+      "language.py",
+      "evidence/tests_jetson.json"
+    ]
+  },
+  "L4": {
+    "코드 구현": "조건·순서·수량·매 단계 새 장면과 ID 대조",
+    "저장 영상·시뮬 검사": {
+      "completed_replay_subtasks": 3
+    },
+    "실물 확인": [],
+    "대기": "미공개 복합 지시 2개와 실물 하위 작업별 평가",
+    "근거 파일": [
+      "evidence/replay.json",
+      "evidence/saved_video.avi"
+    ]
+  },
+  "L5": {
+    "코드 구현": "원위치/함 비교·재관찰·1회 재시도·시간 제한·부분 점수",
+    "저장 영상·시뮬 검사": "놓기·유실·재시도·시간 초과·사람 개입 모의 검사",
+    "실물 확인": [],
+    "대기": "실물 전후 관측 및 학교 승인 무개입 들기 판별",
+    "근거 파일": [
+      "executor.py",
+      "evaluation.py",
+      "evidence/tests_jetson.json"
+    ]
+  },
+  "sim2real_bonus": {
+    "learned_pick_policy": null,
+    "physical_comparison": null
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "mode": "annotation_replay_mock_motion",
+  "language": "mock",
+  "instruction": "지우개와 원목을 가운데에 놓고, 뚜껑 없는 병만 왼쪽에 놓아줘",
+  "status": "passed",
+  "completed": 3,
+  "retried": false,
+  "human_intervention": false,
+  "elapsed_s": 0.003,
+  "credit": 1,
+  "official_credit": null,
+  "frame_sha256": "c5c72993d4d15a3b474f04f3c74e400078292ac69a4066d140e547351a46a927",
+  "image": "scene.jpg",
+  "steps": [
+    {
+      "class": "eraser",
+      "destination": "center",
+      "status": "placed",
+      "credit": 1
+    },
+    {
+      "class": "wood_cube",
+      "destination": "center",
+      "status": "placed",
+      "credit": 1
+    },
+    {
+      "class": "defect",
+      "destination": "left",
+      "status": "placed",
+      "credit": 1
+    }
+  ]
+}

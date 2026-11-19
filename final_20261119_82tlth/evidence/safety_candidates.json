@@ -1,0 +1,46 @@
+{
+  "candidates": [
+    {
+      "path": "/home/ubuntu/src/servo_ui/arm_io.py",
+      "first_team_commit": "8bef411024b6d407a654a2a129254e244ac22161",
+      "first_team_commit_subject": "서보 슬라이더 조정 화면 servo_ui 추가 (왼쪽 카메라)",
+      "working_tree_sha256": "64a0b63fe3914b0cda7af3020a7b43ef366fe486048b5ac27802d449e3467397",
+      "cache_evidence": "servo_cache.json",
+      "finding": "팀 서보 조정 도구가 사용하는 파일이며 현장 작업자가 학교 지정 래퍼라고 확인해 주었다."
+    },
+    {
+      "path": "/home/ubuntu/src/dataset_tools/robot_common.py",
+      "finding": "팀 촬영·티칭 도구. 각도·지터와 move_pose 재사용. 초기 Git 변경 abbde8b. 학교 배포 출처 및 중간 공간 경로 API 미확인."
+    },
+    {
+      "path": "/home/ubuntu/src/demo/arm_motion.py",
+      "finding": "기존 팀의 단계·각도·속도·피드백 제어기로 실제 연결."
+    },
+    {
+      "path": "/home/ubuntu/dofbot_ai/week12_vision/pose_teach.py",
+      "finding": "자세 티칭 스크립트. 공식 안전 래퍼임을 확인할 근거 없음."
+    }
+  ],
+  "remote": {
+    "source": 1401,
+    "archives": 62,
+    "inaccessible": 1
+  },
+  "unreadable": "기존 add206 checks의 draft_zip_only 시험 ZIP 한 개는 ZIP 형식이 아님.",
+  "windows": "archives 22 explicit [] candidate limits ['Dofbot-main.zip!Dofbot-main/demo/arm_motion.py']",
+  "course_assignment": {
+    "file": "임베디드멀티모달AI_텀프로젝트_2026.pdf",
+    "sha256": "e98fd6798f6abdffc1624c6181b3c7745657ee5a614453768e00458e02eab12a",
+    "page": 3,
+    "requirement": "제공된 safety wrapper 사용 필수",
+    "distributed_filename": null
+  },
+  "verified_school_wrapper": {
+    "path": "/home/ubuntu/src/servo_ui/arm_io.py",
+    "sha256": "64a0b63fe3914b0cda7af3020a7b43ef366fe486048b5ac27802d449e3467397",
+    "confirmation_source": "operator_report",
+    "confirmed_on": "2026-11-19",
+    "adapter_path": "/home/ubuntu/src/final_20261119_82tlth/servo_safety.py",
+    "adapter_sha256": "fc05b79982408be1aa2ba3e1d07a54dfbc17f83f74c4da07e0f44fa1d62ee644"
+  }
+}

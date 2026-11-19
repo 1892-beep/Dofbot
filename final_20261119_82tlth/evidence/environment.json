@@ -1,0 +1,24 @@
+{
+  "hostname": "ubuntu-desktop",
+  "python": "3.6.9",
+  "machine": "aarch64",
+  "os": "NAME=\"Ubuntu\"\nVERSION=\"18.04.6 LTS (Bionic Beaver)\"\nID=ubuntu\nID_LIKE=debian\nPRETTY_NAME=\"Ubuntu 18.04.6 LTS\"\nVERSION_ID=\"18.04\"\nHOME_URL=\"https://www.ubuntu.com/\"\nSUPPORT_URL=\"https://help.ubuntu.com/\"\nBUG_REPORT_URL=\"https://bugs.launchpad.net/ubuntu/\"\nPRIVACY_POLICY_URL=\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"\nVERSION_CODENAME=bionic\nUBUNTU_CODENAME=bionic\n",
+  "l4t": "# R32 (release), REVISION: 7.1, GCID: 29818004, BOARD: t210ref, EABI: aarch64, DATE: Sat Feb 19 17:05:08 UTC 2022\n",
+  "packages": "Command '['dpkg-query', '-W', 'nvidia-jetpack', 'nvidia-l4t-core', 'libnvinfer8', 'python3-libnvinfer', 'libopencv-core*', 'cuda-cudart-10-2']' returned non-zero exit status 1.",
+  "cv": "4.1.1",
+  "trt": "8.2.1.8",
+  "modules": {
+    "mujoco": false,
+    "onnx": false,
+    "onnxruntime": false,
+    "pycuda": false,
+    "numpy": true,
+    "cv2": true,
+    "torch": false,
+    "tensorrt": true,
+    "PIL": false,
+    "scipy": true,
+    "yaml": true,
+    "docx": false
+  }
+}

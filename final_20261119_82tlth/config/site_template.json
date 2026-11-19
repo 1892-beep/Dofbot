@@ -1,0 +1,106 @@
+{
+  "measured": false,
+  "resolution": [
+    640,
+    480
+  ],
+  "observation_pose": null,
+  "tcp_measured": false,
+  "tcp_link5_mm": null,
+  "work_xy": [],
+  "z_limits_mm": null,
+  "table_z_mm": null,
+  "max_deg_s": null,
+  "max_holdout_mm": null,
+  "clearance_mm": null,
+  "fit": [],
+  "held_out": [],
+  "bins": {
+    "left": {
+      "corners_xy": [],
+      "floor_z_mm": null
+    },
+    "center": {
+      "corners_xy": [],
+      "floor_z_mm": null
+    },
+    "right": {
+      "corners_xy": [],
+      "floor_z_mm": null
+    }
+  },
+  "grasp": {
+    "battery": {
+      "measured": false,
+      "height_mm": null,
+      "anchor_uv_fraction": null,
+      "direction_required": true,
+      "axis_base_relative_deg": null,
+      "tolerance_deg": null,
+      "wrist_gain": null,
+      "validated_wrist_range": null
+    },
+    "wood_cube": {
+      "measured": false,
+      "height_mm": null,
+      "anchor_uv_fraction": null,
+      "direction_required": true,
+      "axis_base_relative_deg": null,
+      "tolerance_deg": null,
+      "wrist_gain": null,
+      "validated_wrist_range": null
+    },
+    "eraser": {
+      "measured": false,
+      "height_mm": null,
+      "anchor_uv_fraction": null,
+      "direction_required": true,
+      "axis_base_relative_deg": null,
+      "tolerance_deg": null,
+      "wrist_gain": null,
+      "validated_wrist_range": null
+    },
+    "vita500": {
+      "measured": false,
+      "height_mm": null,
+      "anchor_uv_fraction": null,
+      "direction_required": true,
+      "axis_base_relative_deg": null,
+      "tolerance_deg": null,
+      "wrist_gain": null,
+      "validated_wrist_range": null
+    },
+    "pingpong_ball": {
+      "measured": false,
+      "height_mm": null,
+      "anchor_uv_fraction": null,
+      "direction_required": false,
+      "axis_base_relative_deg": null,
+      "tolerance_deg": null,
+      "wrist_gain": null,
+      "validated_wrist_range": null
+    },
+    "paper_cup": {
+      "measured": false,
+      "height_mm": null,
+      "anchor_uv_fraction": null,
+      "direction_required": true,
+      "axis_base_relative_deg": null,
+      "tolerance_deg": null,
+      "wrist_gain": null,
+      "validated_wrist_range": null
+    }
+  },
+  "school_wrapper": {
+    "original_path": "/home/ubuntu/src/servo_ui/arm_io.py",
+    "original_sha256": "64a0b63fe3914b0cda7af3020a7b43ef366fe486048b5ac27802d449e3467397",
+    "adapter_path": "/home/ubuntu/src/final_20261119_82tlth/servo_safety.py",
+    "adapter_sha256": "fc05b79982408be1aa2ba3e1d07a54dfbc17f83f74c4da07e0f44fa1d62ee644",
+    "school_source_confirmed": true
+  },
+  "windows_vlm": false,
+  "school_evaluation": {
+    "path": null,
+    "sha256": null
+  }
+}

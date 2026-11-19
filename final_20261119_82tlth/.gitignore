@@ -1,0 +1,14 @@
+/inputs/
+/state/
+/fixtures/*.jpg
+/exchange/*
+!/exchange/colab_tools.zip
+/evidence/*.avi
+/evidence/*.sqlite3*
+/evidence/physical/
+/evidence/frames/
+*.log
+.env
+.env.*
+__pycache__/
+*.py[cod]

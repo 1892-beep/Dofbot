@@ -1,0 +1,25 @@
+{
+  "files": [
+    {
+      "path": "/home/ubuntu/src/servo_ui/__pycache__/arm_io.cpython-36.pyc",
+      "sha256": "4cbf7ce2750155aaf9314fea362e634f3575b2cb7913bf0bd3dc6a6d46a80507",
+      "code_source": "/home/ubuntu/src/servo_ui/arm_io.py",
+      "source_sha256": "64a0b63fe3914b0cda7af3020a7b43ef366fe486048b5ac27802d449e3467397",
+      "source_semantically_matches_cache": true
+    },
+    {
+      "path": "/home/ubuntu/src/servo_ui/__pycache__/camera_view.cpython-36.pyc",
+      "sha256": "d35ae110195e9eb68545ec98ff4743fbca203bf8f205a090d8ef1689ad7b5696",
+      "code_source": "/home/ubuntu/src/servo_ui/camera_view.py",
+      "source_sha256": "847ee2a4e5d3501076290fb33885c37cad8d998e6977c1f80fb72089f93d4ac7",
+      "source_semantically_matches_cache": true
+    },
+    {
+      "path": "/home/ubuntu/src/servo_ui/__pycache__/servo_worker.cpython-36.pyc",
+      "sha256": "2f736cd1412223bb3b378c1c038e4cb049c8a4daa579e686185c913b156f6c73",
+      "code_source": "/home/ubuntu/src/servo_ui/servo_worker.py",
+      "source_sha256": "25e8f0f6d226fefa95aa5d3156c0c92f96a57296766d4347b76db8ae31c2ada8",
+      "source_semantically_matches_cache": true
+    }
+  ]
+}
