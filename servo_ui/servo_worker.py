@@ -14,12 +14,16 @@
 - 명령하지 않은 관절이 MAX_OTHER° 넘게 바뀌거나, 움직이는 관절이 예상 위치와 MAX_LAG° 넘게
   다르거나, 읽기에 실패하면 경고를 걸고 움직이던 관절을 읽은 위치에 멈춘다.
   경고가 걸리면 사용자가 '다시 읽기'로 풀 때까지 이동 명령을 보내지 않는다.
+- 토크 끄기: 진행 중 이동과 대기 요청을 지우고 Arm_serial_set_torque(0). 꺼져 있는 동안은 이동 명령을
+  보내지 않고, 손으로 옮기는 변화는 경고 대신 슬라이더에 그대로 반영한다.
+- 토크 켜기: 1~6번을 모두 읽어 현재 위치를 write6으로 지정한 뒤 켠다(켜질 때 튀지 않게).
+  읽지 못한 관절이나 범위 밖 관절이 있으면 켜지 않는다. 켠 뒤 MAX_OTHER° 넘게 움직인 관절이 있으면 경고.
 """
 import os
 import threading
 import time
 
-from arm_io import JOINTS, LIMITS, ServoBus, make_arm
+from arm_io import JOINTS, LIMITS, MARGIN, ServoBus, make_arm
 
 HARDWARE_LOCK = os.path.expanduser("~/dofbot_coordination/hardware.lock")
 LOOP = 0.02            # 작업 주기(초)
@@ -33,6 +37,8 @@ SETTLE = 1.5           # 이동 시간이 지난 뒤 도달을 기다리는 시�
 MAX_LAG = 20           # 움직이는 관절이 예상 위치와 이만큼 다르면 경고(도)
 MAX_OTHER = 5          # 명령하지 않은 관절이 이만큼 바뀌면 경고(도)
 HOLD_MS = 300          # 정지 명령 이동 시간(ms)
+TORQUE_SET_MS = 500    # 토크 켜기 전 현재 위치 지정 시간(ms)
+TORQUE_CHECK = 0.6     # 토크를 켠 뒤 움직임을 확인하기까지 기다리는 시간(초)
 
 
 class ServoWorker(threading.Thread):
@@ -51,7 +57,9 @@ class ServoWorker(threading.Thread):
         self._want_connect = False
         self._want_stop = False
         self._want_reset = False
+        self._want_torque = None     # True/False = 켜기/끄기 요청
         self._quit = threading.Event()
+        self.torque = True           # 보드가 토크 상태를 알려 주지 않으므로 켜져 있다고 가정
         self.bus = None
         self.lock_file = None
         self.readings = {}
@@ -67,8 +75,15 @@ class ServoWorker(threading.Thread):
         with self._mutex:
             self._want_connect = True
 
+    def request_torque(self, on):
+        if not self.execute:
+            return False
+        with self._mutex:
+            self._want_torque = bool(on)
+        return True
+
     def request_target(self, joint, angle):
-        if not self.execute or joint not in LIMITS:
+        if not self.execute or not self.torque or joint not in LIMITS:
             return False
         angle = int(angle)
         lo, hi = LIMITS[joint]
@@ -103,7 +118,7 @@ class ServoWorker(threading.Thread):
             waiting = [j for j in self._order if j in self._pending and j != self.active]
         self.emit("state", {
             "connected": self.bus is not None, "execute": self.execute,
-            "speed": self.speed, "fault": self.fault, "active": self.active,
+            "speed": self.speed, "fault": self.fault, "active": self.active, "torque": self.torque,
             "target": self.cmd["to"] if self.cmd else None, "waiting": waiting,
             "usable": [j for j in JOINTS if self.baseline[j] is not None]})
 
@@ -184,8 +199,24 @@ class ServoWorker(threading.Thread):
     def step(self):
         now = time.monotonic()
         with self._mutex:
-            stop, reset = self._want_stop, self._want_reset
+            stop, reset, torque = self._want_stop, self._want_reset, self._want_torque
             self._want_stop = self._want_reset = False
+            self._want_torque = None
+        if torque is False:
+            self._torque_off()
+            return
+        if torque is True:
+            self._torque_on()
+            return
+        if not self.torque:
+            # 토크가 꺼져 있으면 명령은 보내지 않고, 손으로 옮긴 자세를 슬라이더에 반영만 한다
+            if reset or stop:
+                self._clear_pending()
+            if now - self.last_read_at >= READ_INTERVAL:
+                self._read_all()
+                self.emit("sync", {j: r["angle"] for j, r in self.readings.items()
+                                   if r["angle"] is not None and r["status"] == "ok"})
+            return
         if reset:
             self.log("다시 읽기: 기준 위치를 새로 잡았습니다.")
             self._resync()
@@ -201,6 +232,43 @@ class ServoWorker(threading.Thread):
             self._check(time.monotonic())
         if self.active is not None and self.fault is None:
             self._maybe_finish(time.monotonic())
+
+    def _torque_off(self):
+        self._clear_pending()
+        self.active, self.cmd = None, None
+        self.bus.set_torque(False)
+        self.torque = False
+        self.log("토크 끔: 모든 관절의 힘이 풀렸습니다. 손으로 자세를 잡을 수 있고, 이동 명령은 보내지 않습니다.")
+        self.publish_state()
+
+    def _torque_on(self):
+        self._read_all()
+        bad = []
+        for j in JOINTS:
+            r = self.readings[j]
+            lo, hi = LIMITS[j]
+            if r["angle"] is None:
+                bad.append("{}번 읽기 실패({})".format(j, r["status"]))
+            elif not lo - MARGIN <= r["angle"] <= hi:
+                bad.append("{}번 {}° 범위 밖".format(j, r["angle"]))
+        if bad:
+            self.log("토크 켜기 거부: {}. 팔을 받친 채 손으로 범위 안에 옮기거나 연결을 확인한 뒤 다시 누르세요."
+                     .format(", ".join(bad)))
+            self.publish_state()
+            return
+        before = {j: self.readings[j]["angle"] for j in JOINTS}
+        again = self.bus.write6(before, TORQUE_SET_MS)   # 현재 위치를 목표로 지정
+        time.sleep(0.1)
+        self.bus.set_torque(True)
+        self.torque = True
+        time.sleep(TORQUE_CHECK)
+        self.log("토크 켬: 현재 위치 {}를 지정한 뒤 켰습니다(write6 뒤 {}번 재전송)."
+                 .format([before[j] for j in JOINTS], again))
+        self._resync()
+        moved = ["{}번 {}° → {}°".format(j, before[j], self.readings[j]["angle"]) for j in JOINTS
+                 if self.readings[j]["angle"] is None or abs(self.readings[j]["angle"] - before[j]) > MAX_OTHER]
+        if moved:
+            self._raise_fault("토크를 켤 때 관절이 움직임: " + ", ".join(moved))
 
     def _hold(self, joint):
         """joint를 마지막으로 읽은 위치에 멈춘다."""

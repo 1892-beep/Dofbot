@@ -13,8 +13,10 @@
    한 번에 한 관절씩, 최대 30°/초로 따라간다. 다른 관절 요청은 앞 관절이 끝난 뒤 실행된다.
 4. Space 또는 [정지]: 움직이던 관절을 읽은 위치에 멈추고 대기 요청을 지운다.
 5. 경고가 뜨면 이동 명령을 보내지 않는다. 팔을 확인하고 [다시 읽기]로 푼다.
+6. [토크 끄기]: 팔을 받친 뒤 누른다. 모든 관절 힘이 풀려 손으로 자세를 잡을 수 있고, 슬라이더는
+   현재 각도를 따라간다. [토크 켜기]는 현재 위치를 지정한 뒤 켜서 팔이 튀지 않게 한다.
 
-창을 닫아도 토크는 끄지 않는다(팔은 마지막 위치를 유지).
+창을 닫을 때 토크 상태는 바꾸지 않는다(켜져 있으면 마지막 위치 유지, 꺼져 있으면 꺼진 채로 둠).
 SSH에서 실행해도 Jetson 모니터(DISPLAY=:1)에 창이 뜬다.
 """
 import argparse
@@ -24,6 +26,7 @@ import queue
 import sys
 import time
 import tkinter as tk
+from tkinter import messagebox
 
 from arm_io import JOINTS, LIMITS
 from servo_worker import DEFAULT_SPEED, MAX_SPEED, ServoWorker
@@ -50,7 +53,9 @@ class ServoUI(object):
         self.root, self.worker, self.events, self.camera = root, worker, events, camera
         self.view_fps = max(1, min(30, view_fps))
         self.state = {"connected": False, "fault": None, "active": None, "target": None,
-                      "waiting": [], "usable": [], "execute": worker.execute, "speed": worker.speed}
+                      "waiting": [], "usable": [], "execute": worker.execute, "speed": worker.speed,
+                      "torque": True}
+        self.confirm = lambda title, text: messagebox.askokcancel(title, text, parent=root, icon="warning")
         self.readings = {}
         self.ui_target = {}          # 슬라이더에 마지막으로 반영한 값(동기화/요청)
         self.allow = tk.BooleanVar(value=False)
@@ -110,6 +115,10 @@ class ServoUI(object):
         self.stop_btn.pack(side="left")
         self.reset_btn = tk.Button(bar, text="다시 읽기", command=self.reset, **button)
         self.reset_btn.pack(side="left", padx=10)
+        self.torque_off_btn = tk.Button(bar, text="토크 끄기", command=self.torque_off, **button)
+        self.torque_off_btn.pack(side="left")
+        self.torque_on_btn = tk.Button(bar, text="토크 켜기", command=self.torque_on, **button)
+        self.torque_on_btn.pack(side="left", padx=(6, 0))
 
         for j in JOINTS:
             lo, hi = LIMITS[j]
@@ -154,6 +163,20 @@ class ServoUI(object):
     def reset(self):
         self.worker.request_reset()
 
+    def torque_off(self):
+        if not self.confirm("토크 끄기", "모든 관절의 힘이 풀려 팔이 떨어질 수 있습니다.\n"
+                                         "팔을 손으로 받쳤나요?"):
+            return
+        self.add_log("토크 끄기 요청")
+        self.worker.request_torque(False)
+
+    def torque_on(self):
+        if not self.confirm("토크 켜기", "현재 각도를 목표로 지정한 뒤 토크를 켭니다.\n"
+                                         "손을 링크 사이에서 빼고 팔 주변을 비웠나요?"):
+            return
+        self.add_log("토크 켜기 요청: 현재 각도를 읽습니다.")
+        self.worker.request_torque(True)
+
     def on_allow(self):
         if not self.allow.get():
             self.worker.request_stop()
@@ -162,7 +185,7 @@ class ServoUI(object):
     def can_move(self, j):
         s = self.state
         return (s["execute"] and self.allow.get() and s["connected"] and not s["fault"]
-                and j in s["usable"])
+                and s["torque"] and j in s["usable"])
 
     def on_slide(self, j, value):
         value = int(float(value))
@@ -201,10 +224,15 @@ class ServoUI(object):
         self.allow_chk.configure(state="normal" if moving else "disabled")
         self.stop_btn.configure(state="normal" if moving else "disabled")
         self.reset_btn.configure(state="normal" if s["connected"] else "disabled")
+        self.torque_off_btn.configure(state="normal" if moving else "disabled")
+        self.torque_on_btn.configure(state="normal" if moving else "disabled")
         if not s["connected"] and self.worker.is_alive():
             self.connect_btn.configure(state="normal")
 
-        if s["fault"]:
+        if s["connected"] and not s["torque"]:
+            text, color = ("토크 꺼짐 · 관절 힘이 풀려 있습니다. 손으로 자세를 잡을 수 있고 슬라이더는 현재 각도를 따라갑니다.\n"
+                           "[토크 켜기]를 누르면 현재 위치에서 다시 켭니다."), AMBER
+        elif s["fault"]:
             text, color = "경고: {}\n이동 명령을 보내지 않습니다. 팔을 확인하고 [다시 읽기]를 누르세요.".format(s["fault"]), RED
         elif not s["connected"]:
             text, color = "연결 안 됨. 팔 주변과 아래를 비운 뒤 [연결]을 누르세요.\n(재부팅 직후 첫 통신 때는 읽기만 해도 팔이 움직일 수 있습니다)", AMBER
