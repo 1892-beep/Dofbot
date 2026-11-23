@@ -5,6 +5,8 @@
     python3 import_photos.py <사진 폴더 또는 zip> --item 원목큐브_얼룩 --name wood_stain
       → ~/dofbot_dataset/v2/extra/wood_stain/{images,labels}/{train,val}/WOOD_STAIN_000.jpg|txt + review.jpg
     python3 export_dataset.py --copy --out ~/dofbot_dataset/v2/colab --extra ~/dofbot_dataset/v2/extra/wood_stain
+    python3 import_photos.py ~/Downloads/attachments.zip --item 원목큐브 --name wood_clean --boxes boxes.json --crops 4
+      → 사진이 적고 다른 물체(병 등)가 같이 찍혔을 때: 손으로 친 박스 JSON 을 주고 사진마다 창을 4개 잘라낸다
 
 하는 일 (사진마다):
   1. 바닥 색(아래 75% 의 Lab 중앙값)과 색 차이가 큰 가장 큰 덩어리를 물체 박스로 잡는다 (물체 하나, 단색 바닥 전제).
@@ -60,31 +62,47 @@ def find_object(im, skip_top=0.17, chroma_thresh=28, light_thresh=70):
     return None if best is None else list(best[1:])
 
 
-def crop_resize(im, box, rng, skip_top=0.17):
-    """물체를 가운데 두고 4:3 으로 잘라 640x480. 돌려주는 값: (이미지, 새 박스)"""
+def crop_resize(im, boxes, rng, skip_top=0.17, tries=40):
+    """boxes[0](주 물체)을 가운데 두고 4:3 으로 잘라 640x480. 다른 박스는 잘라낸 영역에 거의 다 들어오면 라벨로 남기고,
+    걸치면(5~95% 만 들어옴) 다른 창을 다시 뽑는다. 돌려주는 값: (이미지, [(cls, 새 박스)...]) 또는 (None, None)"""
     H, W = im.shape[:2]
-    x0, y0, x1, y1 = box
+    cls0, (x0, y0, x1, y1) = boxes[0][0], boxes[0][1:]
     bw, bh = x1 - x0, y1 - y0
-    # 잘라낼 폭: 물체가 640 기준 약 120~220 px 이 되게, 사진 크기 안에서
-    cw = int(min(W, max(bw * rng.uniform(2.9, 5.3), bh * 4 / 3.0 * 1.3)))
-    ch = int(cw * 3 / 4)
-    if ch > H:
-        ch = H
-        cw = int(ch * 4 / 3)
-    cx = (x0 + x1) / 2.0 + rng.uniform(-0.15, 0.15) * cw
-    cy = (y0 + y1) / 2.0 + rng.uniform(-0.15, 0.15) * ch
-    cx0 = int(min(max(0, cx - cw / 2.0), W - cw))
-    cy0 = int(min(max(0, cy - ch / 2.0), H - ch))
-    crop = im[cy0:cy0 + ch, cx0:cx0 + cw].copy()
-    top = int(H * skip_top) - cy0
-    if top > 0:
-        strip = crop[:top]
-        crop[:top] = cv2.GaussianBlur(strip, (0, 0), 25) if strip.shape[0] > 2 else strip
-    s = IMG_W / float(cw)
-    out = cv2.resize(crop, (IMG_W, IMG_H), interpolation=cv2.INTER_AREA)
-    nb = [(x0 - cx0) * s, (y0 - cy0) * s, (x1 - cx0) * s, (y1 - cy0) * s]
-    nb = [min(max(0.0, nb[0]), IMG_W), min(max(0.0, nb[1]), IMG_H), min(max(0.0, nb[2]), IMG_W), min(max(0.0, nb[3]), IMG_H)]
-    return out, nb
+    for _ in range(tries):
+        cw = int(min(W, max(bw * rng.uniform(3.2, 5.8), bh * 4 / 3.0 * 1.3)))
+        ch = int(cw * 3 / 4)
+        if ch > H:
+            ch = H
+            cw = int(ch * 4 / 3)
+        cx = (x0 + x1) / 2.0 + rng.uniform(-0.2, 0.2) * cw
+        cy = (y0 + y1) / 2.0 + rng.uniform(-0.2, 0.2) * ch
+        cx0 = int(min(max(0, cx - cw / 2.0), W - cw))
+        cy0 = int(min(max(0, cy - ch / 2.0), H - ch))
+        kept, reject = [], False
+        for cls, bx0, by0, bx1, by1 in boxes:
+            ix = max(0, min(bx1, cx0 + cw) - max(bx0, cx0))
+            iy = max(0, min(by1, cy0 + ch) - max(by0, cy0))
+            frac = ix * iy / float(max(1, (bx1 - bx0) * (by1 - by0)))
+            if frac >= 0.95:
+                kept.append((cls, bx0, by0, bx1, by1))
+            elif frac > 0.05:
+                reject = True
+                break
+        if reject or not kept or kept[0][0] != cls0:
+            continue
+        crop = im[cy0:cy0 + ch, cx0:cx0 + cw].copy()
+        top = int(H * skip_top) - cy0
+        if top > 2:
+            crop[:top] = cv2.GaussianBlur(crop[:top], (0, 0), 25)
+        s = IMG_W / float(cw)
+        out = cv2.resize(crop, (IMG_W, IMG_H), interpolation=cv2.INTER_AREA)
+        labels = []
+        for cls, bx0, by0, bx1, by1 in kept:
+            nb = [(bx0 - cx0) * s, (by0 - cy0) * s, (bx1 - cx0) * s, (by1 - cy0) * s]
+            nb = [min(max(0.0, nb[0]), IMG_W), min(max(0.0, nb[1]), IMG_H), min(max(0.0, nb[2]), IMG_W), min(max(0.0, nb[3]), IMG_H)]
+            labels.append((cls, nb))
+        return out, labels
+    return None, None
 
 
 def main():
@@ -96,6 +114,8 @@ def main():
     p.add_argument("--val", type=float, default=0.2)
     p.add_argument("--seed", type=int, default=3)
     p.add_argument("--skip-top", type=float, default=0.17, help="사진 위쪽 이 비율은 물체 탐색에서 빼고 흐리게 한다")
+    p.add_argument("--boxes", default=None, help="손으로 친 박스 JSON {파일이름: [[실물이름 또는 class11, x0, y0, x1, y1], ...]} (첫 박스가 주 물체). 없으면 자동 탐색")
+    p.add_argument("--crops", type=int, default=1, help="사진 한 장에서 만들 잘라낸 장면 수 (사진이 적을 때 2~4)")
     p.add_argument("--force", action="store_true")
     args = p.parse_args()
     cfg = load_config()
@@ -122,6 +142,11 @@ def main():
     files = sorted(f for f in glob.glob(os.path.join(src, "**", "*"), recursive=True) if f.lower().endswith(EXTS))
     if not files:
         sys.exit("사진 없음: " + src)
+    manual = None
+    if args.boxes:
+        import json
+        with open(os.path.expanduser(args.boxes), encoding="utf-8") as f:
+            manual = json.load(f)
     rng = random.Random(args.seed)
     order = list(range(len(files)))
     rng.shuffle(order)
@@ -134,27 +159,45 @@ def main():
         if im is None:
             skipped.append((path, "읽기 실패"))
             continue
-        box = find_object(im, args.skip_top)
-        if box is None:
-            skipped.append((path, "물체 못 찾음"))
-            continue
-        out, nb = crop_resize(im, box, rng, args.skip_top)
-        if nb[2] - nb[0] < 20 or nb[3] - nb[1] < 20:
-            skipped.append((path, "박스가 너무 작음"))
-            continue
+        if manual is not None:
+            raw = manual.get(os.path.basename(path))
+            if not raw:
+                skipped.append((path, "--boxes 에 없음"))
+                continue
+            boxes = []
+            for b in raw:
+                c = int(cl.items[b[0]]) if isinstance(b[0], str) else int(b[0])
+                boxes.append((c, int(b[1]), int(b[2]), int(b[3]), int(b[4])))
+        else:
+            box = find_object(im, args.skip_top)
+            if box is None:
+                skipped.append((path, "물체 못 찾음"))
+                continue
+            boxes = [(cls, box[0], box[1], box[2], box[3])]
         split = "val" if i in val_idx else "train"
-        stem = "{}_{:03d}".format(prefix, i)
-        for sub in ("images", "labels"):
-            os.makedirs(os.path.join(dest, sub, split), exist_ok=True)
-        cv2.imwrite(os.path.join(dest, "images", split, stem + ".jpg"), out, [cv2.IMWRITE_JPEG_QUALITY, 92])
-        cx, cy, w, h = (nb[0] + nb[2]) / 2.0 / IMG_W, (nb[1] + nb[3]) / 2.0 / IMG_H, (nb[2] - nb[0]) / IMG_W, (nb[3] - nb[1]) / IMG_H
-        with open(os.path.join(dest, "labels", split, stem + ".txt"), "w") as f:
-            f.write("{} {:.6f} {:.6f} {:.6f} {:.6f}\n".format(cls, cx, cy, w, h))
-        counts[split] += 1
-        vis = out.copy()
-        cv2.rectangle(vis, (int(nb[0]), int(nb[1])), (int(nb[2]), int(nb[3])), (60, 220, 60), 2)
-        cv2.putText(vis, "{} {}".format(stem, split), (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
-        tiles.append(cv2.resize(vis, (320, 240)))
+        for k in range(args.crops):
+            out, labels = crop_resize(im, boxes, rng, args.skip_top)
+            if out is None:
+                skipped.append((path, "다른 물체가 걸치지 않는 창을 못 찾음 (crop %d)" % k))
+                continue
+            if any(nb[2] - nb[0] < 20 or nb[3] - nb[1] < 20 for _c, nb in labels):
+                skipped.append((path, "박스가 너무 작음"))
+                continue
+            stem = "{}_{:03d}".format(prefix, i) + ("" if args.crops == 1 else "_{}".format(k))
+            for sub in ("images", "labels"):
+                os.makedirs(os.path.join(dest, sub, split), exist_ok=True)
+            cv2.imwrite(os.path.join(dest, "images", split, stem + ".jpg"), out, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            with open(os.path.join(dest, "labels", split, stem + ".txt"), "w") as f:
+                for c, nb in labels:
+                    cx, cy, w, h = (nb[0] + nb[2]) / 2.0 / IMG_W, (nb[1] + nb[3]) / 2.0 / IMG_H, (nb[2] - nb[0]) / IMG_W, (nb[3] - nb[1]) / IMG_H
+                    f.write("{} {:.6f} {:.6f} {:.6f} {:.6f}\n".format(c, cx, cy, w, h))
+            counts[split] += 1
+            vis = out.copy()
+            for c, nb in labels:
+                cv2.rectangle(vis, (int(nb[0]), int(nb[1])), (int(nb[2]), int(nb[3])), (60, 220, 60), 2)
+                cv2.putText(vis, cl.names11[c], (int(nb[0]), max(12, int(nb[1]) - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (60, 220, 60), 1)
+            cv2.putText(vis, "{} {}".format(stem, split), (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
+            tiles.append(cv2.resize(vis, (320, 240)))
     if tiles:
         while len(tiles) % 6:
             tiles.append(np.zeros((240, 320, 3), np.uint8))

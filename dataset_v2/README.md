@@ -92,9 +92,12 @@ python3 import_photos.py "~/Downloads/얼룩 불량 원목.zip" --item 원목큐
 python3 export_dataset.py --copy --out ~/dofbot_dataset/v2/colab --extra ~/dofbot_dataset/v2/extra/wood_stain
 ```
 
+사진이 적고 다른 물체가 같이 찍혔으면 손으로 친 박스 JSON(`--boxes`, `{파일: [[실물이름, x0, y0, x1, y1], ...]}`, 첫 박스가 주 물체)을 주고
+`--crops 4` 로 사진마다 창을 여러 개 잘라낸다. 다른 박스가 창에 걸치면(5~95%) 그 창은 버리고 다시 뽑으므로 라벨 없는 물체가 남지 않는다.
+2026-11-24 정상 원목 큐브 6장(`attachments.zip`, 휴대폰 4000×3000, 책상 위, 배경에 비타500)을 이렇게 넣어 24장(train 20 / val 4)을 만들었다.
+
 한계: 카메라·배경·거리가 본편과 달라 보조일 뿐이다. 2026-11-23 원목 얼룩 큐브 148장이 이렇게 들어갔고(정상 큐브 사진은 없음),
-실제 작업대에서 큐브가 잡히는지는 모델 설치 후 `yolo_check.py` 로 확인해야 한다. 정상 큐브(`wood_cube`)는 여전히 0장이라
-모델은 큐브를 보면 `defect_stain` 으로만 낼 수 있다. 집기는 `contract.base_class()` 로 품목(wood_cube)을 얻으면 된다.
+실제 작업대에서 큐브가 잡히는지는 모델 설치 후 `yolo_check.py` 로 확인해야 한다. 정상 큐브(`wood_cube`)는 6장(24창)뿐이라 얼룩 유무 판정은 믿기 어렵다. 집기는 `contract.base_class()` 로 품목(wood_cube)을 얻으면 된다.
 
 ## 계획 바꾸기 (`plan_config.yaml`)
 
