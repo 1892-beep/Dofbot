@@ -6,7 +6,7 @@
     python3 install_model.py results.zip --name yolo_v5n_v2_try2
     python3 install_model.py results.zip --no-build                  # ONNX 만 풀고 엔진은 안 만듦
 
-하는 일: zip 안의 best.onnx / best.onnx.json / classes.txt 를 꺼내 해시·클래스표·입력 크기를 확인하고,
+하는 일: zip 안의 best.onnx / best.onnx.json / classes.txt 를 꺼내 해시·클래스표(7종 또는 11종)·입력 크기를 확인하고,
 `final_20261119_82tlth/vision.py build` 와 같은 함수로 FP16 엔진을 만든다(Jetson Nano 에서 약 9분). 끝나면 쓰는 법을 출력한다.
 로봇팔·카메라는 쓰지 않는다.
 """
@@ -44,7 +44,7 @@ def main():
 
     if FINAL not in sys.path:
         sys.path.insert(0, FINAL)
-    from contract import CLASSES  # noqa: E402
+    from contract import MODEL_CLASS_SETS  # noqa: E402
 
     name = args.name or "yolo_v5n_v2_" + datetime.datetime.now().strftime("%Y%m%d")
     dest = os.path.join(AI_DIR, name)
@@ -67,8 +67,8 @@ def main():
     with open(meta_path, encoding="utf-8-sig") as f:
         meta = json.load(f)
     problems = []
-    if tuple(meta.get("classes", ())) != CLASSES:
-        problems.append("클래스표가 vision.py 의 CLASSES 와 다름: {}".format(meta.get("classes")))
+    if tuple(meta.get("classes", ())) not in MODEL_CLASS_SETS:
+        problems.append("클래스표가 contract.py 의 CLASSES(7종)/CLASSES11(11종) 과 다름: {}".format(meta.get("classes")))
     if meta.get("size") != 416:
         problems.append("입력 크기가 416 이 아님: {}".format(meta.get("size")))
     actual = sha256(onnx)

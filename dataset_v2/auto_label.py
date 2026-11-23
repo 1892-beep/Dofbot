@@ -129,7 +129,8 @@ def split_blobs(cands, mask, expected_boxes, min_area=MIN_AREA):
 
 
 # ----------------------------------------------------------------- 짝짓기
-NAME7_ALIAS = {"pingpong_ball": "pingpong"}
+NAME7_ALIAS = {"pingpong_ball": "pingpong", "defect_cap": "defect", "defect_label": "defect", "defect_dent": "defect",
+               "defect_stain": "defect", "defect_crush": "defect"}   # 모델 클래스 이름(7종/11종) → classes.yaml names7
 
 
 def label_scene(frame, items, geom, classes, bg=None, yolo=None):

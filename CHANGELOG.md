@@ -16,6 +16,9 @@
 - `dataset_v2/colab/DOFBOT_v2_YOLOv5n.ipynb`: Colab GPU 에서 dataset_v2(7클래스)로 YOLOv5n 416 을 학습하고 Jetson `vision.py` 형식(ONNX opset 12, 1×3×416×416 → 1×10647×12, `contract.CLASSES` 순서 클래스표, sha256 든 `best.onnx.json`)으로 내보내 `dofbot_v2_results.zip` 을 내려받는 노트북. 설정(EPOCHS 100, BATCH 16, 커밋 고정)·데이터셋 확인·학습·val 평가·ONNX 검사(onnxruntime 추론)·묶기 셀로 나뉜다. 미시험: Colab 실제 실행(셀 문법 검사만 통과).
 - `dataset_v2/install_model.py`: Colab 결과 zip 을 `~/dofbot_ai/yolo_v5n_v2_날짜/` 에 풀고 해시·클래스표·입력 크기를 확인한 뒤 `vision.build` 로 FP16 엔진을 만든다. 시험: 초기 모델 ONNX 를 결과 zip 모양으로 묶어 설치 → 엔진 생성 8분 41초 → `vision.Detector` 로 v2 사진 추론 38 ms, 검출 정상. 시험 설치 폴더는 지웠다.
 - `dataset_v2/export_dataset.py --copy --out ~/dofbot_dataset/v2/colab` 로 사용자가 편집기로 검수한 라벨을 다시 내보내 `dataset_v2_7cls.zip`(train 140장·424박스, val 35장·110박스, 라벨 범위·클래스 오류 0)을 만들었다. README 에 Colab 학습 → Jetson 설치 순서를 적었다.
+- 11클래스 모델 지원(불량 5종을 따로 둠. 집기 방식은 품목으로 정해지므로 7클래스 `defect` 로는 부족): `final_20261119_82tlth/contract.py` 에 `CLASSES11`·`DEFECT_BASE`·`base_class()` 추가, `vision.py` 의 `decode`·`TensorRT`·`Detector`·`build` 가 설정 파일 클래스표(7종 또는 11종)로 출력 폭(5+클래스 수)을 정하게 했다. `calib/homography/pick_yolo.py` 는 불량 5종을 같은 품목의 집기 값으로 `OBJ` 에 넣고 `DEFECT_BOX`(center, 좌표 미측정이면 건너뜀)·`--defect-box` 추가, `PRIORITY` 에 불량 포함. `yolo_check.py` 에 불량 높이·색 추가. `dataset_v2/auto_label.py` 는 11종 모델 이름을 names7 로 받고, `install_model.py` 는 두 클래스표를 받는다. 노트북은 `NUM_CLASSES`(기본 11) 로 `dataset_v2_11cls.zip`(train 424박스: 불량 36~38개씩, val 110박스) 을 쓴다.
+  - 시험: 11종 합성 출력 decode 정상·7종 decode 는 16폭 거부, 기존 7종 엔진 `Detector` 추론 회귀 통과(67 ms), `pick_yolo.choose` 가짜 검출로 center 미측정 시 불량 건너뜀·상자 지정 시 경로 10경유점 생성, `yolo_check.annotate` 11종 이름 처리, `selftest_v2.py` 18/18, `final` `tests.Numeric` 8개 중 decode 포함 7개 통과(1개 오류는 `servo_safety` 의 ServoBus 원본 해시 검사로 이번 변경과 무관, 기존부터).
+  - 미시험: 11종 모델 실제 학습·엔진 생성, 불량품 실제 집기(뚜껑 없는 병목·찌그러진 컵 림). `final_20261119_82tlth/`·`calib/` 는 저장소에 추적되지 않은 폴더라 그 안의 변경(contract.py, vision.py, pick_yolo.py, yolo_check.py)은 이 커밋에 없다.
 
 ## 2026-11-19
 
