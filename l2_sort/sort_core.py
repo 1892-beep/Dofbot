@@ -477,6 +477,11 @@ class StepRunner(object):
         self.drain()
 
 
+GRIP_DPS = 150.0     # 집게(서보6) 이동 시간 계산용 속도 (deg/s). 실물은 0.4 초쯤에 약 120° 갔다 - 그보다 느리게 잡는다
+GRIP_WAIT_N = 5      # 집게가 목표에 못 미쳤을 때 다시 읽는 횟수
+GRIP_WAIT_S = 0.3    # 다시 읽기 전 기다리는 시간 (초)
+
+
 class FlowRunner(object):
     """--smooth: 경유점마다 1~6번을 ServoBus.write6 으로 함께 보낸다 (pick_yolo.SmoothRunner 와 같은 방식).
     src/CLAUDE.md 이동 규칙의 예외 모드. hardware.lock, 속도 상한, 경유점마다 읽어 어긋나면 정지는 유지한다."""
@@ -521,13 +526,24 @@ class FlowRunner(object):
         cur = self.angles()
         closing = s6[5] > prev[5]
         dmax = max(abs(int(s6[i]) - cur[i]) for i in range(5))
-        t_ms = int(max(self._min_ms, dmax / self.speed * 1000) / self.tscale)
+        # 집게만 움직이는 경유점(놓기)은 1~5번 변화가 0 이라 최소 시간(250 ms)만 기다렸고, 그 사이 집게는 약 120° 밖에
+        # 못 가서 "6번 목표 4° 인데 58°" 로 멈췄다(2026-11-24 실물). 집게가 가는 시간도 이동 시간에 넣는다.
+        d6 = abs(int(s6[5]) - cur[5])
+        t_ms = int(max(self._min_ms, dmax / self.speed * 1000, d6 / GRIP_DPS * 1000) / self.tscale)
         self.bus.write6({j: int(s6[j - 1]) for j in self.joints}, max(20, t_ms))
         time.sleep(t_ms / 1000.0 + (self._settle / self.tscale if closing else 0.0))
         self.readings = self.bus.read_all()
         now = self.angles()
         if any(v is None for v in now):
             raise RuntimeError("각도를 읽지 못한 관절이 있어 정지: %s" % now)
+        for _ in range(GRIP_WAIT_N):                                 # 집게가 아직 열리는 중이면 조금 더 기다려 다시 읽는다
+            if closing or carrying or abs(now[5] - int(s6[5])) <= self._tol:
+                break
+            time.sleep(GRIP_WAIT_S / self.tscale)
+            self.readings[6] = self.bus.read(6)
+            now = self.angles()
+            if now[5] is None:
+                raise RuntimeError("6번 각도를 읽지 못해 정지")
         for i in range(5 if (closing or carrying) else 6):
             if abs(now[i] - int(s6[i])) > self._tol:
                 self.bus.write6({j: int(now[j - 1]) for j in self.joints}, 300)      # 읽은 위치에 멈춤
