@@ -31,19 +31,19 @@ DEFAULT = {
 
 
 def _mask(frame, box, thr, dark):
-    """박스(조금 넓힘) 안에서 바탕색과 다른 가장 큰 덩어리. 반환: (마스크, (x0, y0)) 또는 None"""
+    """박스(조금 넓힘) 안에서 바탕색과 다른 가장 큰 덩어리. 반환: (마스크, (x0, y0)) 또는 None.
+    색 변환은 박스 영역과 8칸마다 뽑은 화면에만 한다 (전체 화면을 병마다 변환하면 화면이 끊겼다)."""
     h, w = frame.shape[:2]
-    lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB).astype(np.float32)
-    bg = np.median(lab[::8, ::8].reshape(-1, 3), axis=0)
+    bg = np.median(cv2.cvtColor(np.ascontiguousarray(frame[::8, ::8]), cv2.COLOR_BGR2LAB).reshape(-1, 3), axis=0).astype(np.float32)
     pad = 4
     x0, y0 = max(0, int(box[0]) - pad), max(0, int(box[1]) - pad)
     x1, y1 = min(w, int(box[2]) + pad + 1), min(h, int(box[3]) + pad + 1)
     if x1 - x0 < 12 or y1 - y0 < 12:
         return None
-    d = lab[y0:y1, x0:x1] - bg
+    roi = np.ascontiguousarray(frame[y0:y1, x0:x1])
+    d = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB).astype(np.float32) - bg
     # 병 = 바탕보다 훨씬 어둡거나(갈색 유리) 색이 진한(주황 라벨·뚜껑) 픽셀. 흰 물체(컵, 탁구공)와 옅은 그림자는 빠진다
-    chroma = np.sqrt(d[:, :, 1] ** 2 + d[:, :, 2] ** 2)
-    m = ((d[:, :, 0] < -dark) | (chroma > thr)).astype(np.uint8)
+    m = ((d[:, :, 0] < -dark) | (d[:, :, 1] ** 2 + d[:, :, 2] ** 2 > thr * thr)).astype(np.uint8)
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, k)                       # 라벨의 흰 부분 같은 구멍 메우기
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
@@ -53,7 +53,7 @@ def _mask(frame, box, thr, dark):
     best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
     if stats[best, cv2.CC_STAT_AREA] < 0.12 * (box[2] - box[0]) * (box[3] - box[1]):
         return None
-    return (lab_img == best).astype(np.uint8), (x0, y0)
+    return (lab_img == best), (x0, y0)
 
 
 def _to_px(mapper, X, Y, z):
@@ -84,7 +84,7 @@ def find(frame, box, mapper, cfg=None, dbg=None):
     ys, xs = np.nonzero(m)
     edge = dict(left=bool((xs + ox <= 1).any()), right=bool((xs + ox >= w - 2).any()),
                 top=bool((ys + oy <= 1).any()), bottom=bool((ys + oy >= h - 2).any()))
-    step = max(1, len(xs) // 1500)
+    step = max(1, len(xs) // 800)
     px = np.c_[xs[::step] + ox, ys[::step] + oy].astype(np.float32)
     r = float(c["radius_mm"])
     mm = np.array(mapper.to_mm_many(px, r), np.float32).reshape(-1, 2)                # 병 축 높이의 평면에 투영

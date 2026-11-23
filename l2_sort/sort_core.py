@@ -290,14 +290,20 @@ def guess_base(box):
     return best
 
 
-def analyse(dets, rules, cfg, frame=None):
+LYING_CACHE_PX = 8     # 화면 미리보기: 박스가 이 픽셀 안에서만 움직였으면 누운 병 판정·좌표 계산을 다시 하지 않는다
+
+
+def analyse(dets, rules, cfg, frame=None, cache=None):
     """검출 목록 -> 물체 목록. 물체마다 판정(정상/결함), 품목, 좌표, 목적 상자, 집는 점, 비용(순서 기준)을 붙인다.
-    frame 을 주면 병이 누웠는지 영상으로 판정해(lying.find) 누운 병은 몸통을 위에서 가로로 잡는 값으로 바꾼다."""
+    frame 을 주면 병이 누웠는지 영상으로 판정해(lying.find) 누운 병은 몸통을 위에서 가로로 잡는 값으로 바꾼다.
+    cache(list)를 주면 박스가 거의 그대로인 물체는 앞 프레임의 누운 병 판정과 좌표를 다시 쓴다
+    (화면 미리보기용: 매번 다시 계산하면 화면이 끊긴다. 옮기기 직전 검출에는 주지 않아 항상 새로 계산한다)."""
     P = load_pick()
     from calib_bridge import base_to_mat, mat_to_base
     import lying
     lcfg = dict(lying.DEFAULT)
     lcfg.update({k: v for k, v in (cfg.get("lying") or {}).items() if not k.startswith("_")})
+    fresh = []
     items = []
     for o in dets:
         cls = o["class"]
@@ -316,7 +322,13 @@ def analyse(dets, rules, cfg, frame=None):
             continue
         spec = dict(src, name=cls)
         it["spec"] = spec
-        ly = lying.find(frame, o["box"], P._mapper(), lcfg) if base == "vita500" else None
+        hit = [c for c in (cache or []) if c[0] == cls and max(abs(a - b) for a, b in zip(c[1], o["box"])) <= LYING_CACHE_PX]
+        if hit:
+            ly, xy = hit[0][2], hit[0][3]
+        else:
+            ly = lying.find(frame, o["box"], P._mapper(), lcfg) if base == "vita500" and frame is not None else None
+            xy = None if ly else P.object_xy(o["box"], spec)        # 원기둥 맞춤(병·컵)은 한 번에 수십 ms 걸린다
+        fresh.append((cls, list(o["box"]), ly, xy))
         if ly:
             # 누운 병: 몸통(Ø45) 가운데를 위에서 잡는다. 손가락이 병 축에 수직으로 닫히게 손목을 돌린다
             it["xy"] = mat_to_base(*ly["center"])
@@ -326,7 +338,7 @@ def analyse(dets, rules, cfg, frame=None):
                         roll=int(round(lying.wrist_roll(it["xy"], ly["axis_deg"], lcfg["roll_sign"]))))
             it.update(lying=ly, h=2 * lcfg["radius_mm"], cap_unknown=False)
         else:
-            it["xy"] = P.object_xy(o["box"], spec)
+            it["xy"] = xy
         it["mat"] = base_to_mat(*it["xy"])
         dest = rules.resolve(status, base, cls)
         it["dest"] = dest
@@ -351,6 +363,8 @@ def analyse(dets, rules, cfg, frame=None):
                 it["ok"] = True
     for n, it in enumerate(sorted([i for i in items if i["ok"]], key=lambda i: i["cost"])):
         it["rank"] = n + 1
+    if cache is not None:
+        cache[:] = fresh
     return items
 
 
@@ -642,6 +656,7 @@ class VisionThread(threading.Thread):
         self.rate = rate
         self.live = True
         self.items, self.items_count, self.ms = [], -1, 0.0
+        self._lying_cache = []
         self.ready = threading.Event()
         self.error = None
         self._req = queue.Queue()
@@ -711,7 +726,7 @@ class VisionThread(threading.Thread):
                         if f is not None and count != last:
                             last = count
                             found = merge([], det.infer(f), self.cfg["conf"], self.cfg["cap_edge_px"])
-                            self.items, self.items_count = analyse(found, self.get_rules(), self.cfg, f), count
+                            self.items, self.items_count = analyse(found, self.get_rules(), self.cfg, f, self._lying_cache), count
                             self.ms = (time.time() - t0) * 1000
                         self._quit.wait(max(0.0, 1.0 / self.rate - (time.time() - t0)))
                 except Exception as exc:
