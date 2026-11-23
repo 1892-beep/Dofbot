@@ -249,12 +249,28 @@ def dump_objects():
 
 
 # ------------------------------------------------------------------ 검출 정리
-def merge(found, objects, conf, cap_edge):
-    """프레임 하나의 검출을 found 에 합친다 (같은 물체는 겹침으로 판단해 신뢰도 높은 쪽)."""
+def merge(found, objects, conf, cap_edge, frame=None, cache=None):
+    """프레임 하나의 검출을 found 에 합친다 (같은 물체는 겹침으로 판단해 신뢰도 높은 쪽).
+    frame 을 주면 병(vita500 / defect_cap)의 뚜껑 유무를 YOLO 대신 dataset_v2/cap_check.py 로 정한다 (병 끝의 주황 비율과 폭):
+      cap -> vita500, open -> defect_cap, unknown(한쪽 끝이 화면 밖) -> vita500 + 판정 보류.
+    frame 이 없으면 이전 규칙(박스 윗변이 화면 위 cap_edge 픽셀 안이면 판정 보류)을 쓴다 (가상 장면).
+    cache(list)를 주면 박스가 거의 그대로인 병은 앞 프레임의 판정을 다시 쓴다 (화면 미리보기용. 판정 한 번에 약 50 ms)."""
     P = load_pick()
+    fresh = []
     for o in objects:
         o = dict(o)
-        if cap_edge and o["class"] in ("vita500", "defect_cap") and o["box"][1] <= cap_edge:
+        if frame is not None and o["class"] in P.cap_check.BOTTLE_CLASSES and o["score"] >= conf:
+            hit = [c for c in (cache or []) if max(abs(a - b) for a, b in zip(c[0], o["box"])) <= LYING_CACHE_PX]
+            if hit:
+                cap = hit[0][1]
+            else:
+                res = P.cap_check.check_cap(frame, o["box"])
+                cap = dict(verdict=res["verdict"], reason=res["reason"])
+            fresh.append((list(o["box"]), cap))
+            o["cap"] = cap
+            o["cap_unknown"] = cap["verdict"] == "unknown"
+            o["class"] = "defect_cap" if cap["verdict"] == "open" else "vita500"
+        elif frame is None and cap_edge and o["class"] in ("vita500", "defect_cap") and o["box"][1] <= cap_edge:
             o["cap_unknown"] = True                       # 병 윗부분이 화면 밖 -> 뚜껑 유무를 알 수 없다
             o["class"] = "vita500"
         if o["score"] < conf:
@@ -266,6 +282,8 @@ def merge(found, objects, conf, cap_edge):
                 dup[0].update(o)
         else:
             found.append(o)
+    if cache is not None:
+        cache[:] = fresh
     return found
 
 
@@ -315,7 +333,7 @@ def analyse(dets, rules, cfg, frame=None, cache=None):
         if cls == "defect":
             base, guessed = guess_base(o["box"]), True
         it = dict(cls=cls, score=float(o["score"]), box=[float(v) for v in o["box"]], status=status, base=base,
-                  guessed=guessed, cap_unknown=bool(o.get("cap_unknown")), xy=None, mat=None, gp=None, dest=None,
+                  guessed=guessed, cap_unknown=bool(o.get("cap_unknown")), cap=o.get("cap"), xy=None, mat=None, gp=None, dest=None,
                   ok=False, note="", cost=None, spec=None, h=DIM.get(base, (0, 0, 30))[2])
         items.append(it)
         src = P.OBJ.get(cls) or P.OBJ.get(base)
@@ -338,7 +356,7 @@ def analyse(dets, rules, cfg, frame=None, cache=None):
                 spec.pop(k, None)
             spec.update(z=lcfg["z"], close=int(lcfg["close"]), safe=lcfg["safe"], drop=lcfg["drop"], speed=lcfg["speed"], off=(0, 0),
                         roll=int(round(lying.wrist_roll(it["xy"], ly["axis_deg"], lcfg["roll_sign"]))))
-            it.update(lying=ly, h=2 * lcfg["radius_mm"], cap_unknown=False)
+            it.update(lying=ly, h=2 * lcfg["radius_mm"])
         else:
             it["xy"] = xy
         it["mat"] = base_to_mat(*it["xy"])
@@ -699,6 +717,7 @@ class VisionThread(threading.Thread):
         self.live = True
         self.items, self.items_count, self.ms = [], -1, 0.0
         self._lying_cache = []
+        self._cap_cache = []
         self.ready = threading.Event()
         self.error = None
         self._req = queue.Queue()
@@ -737,6 +756,8 @@ class VisionThread(threading.Thread):
             self.events.put(("log", "검출 모델을 열지 못했습니다: %s" % exc))
         self.ready.set()
         last = -1
+        # 뚜껑 색 판정은 실제 카메라 영상에만 쓴다 (가상 장면의 병은 색이 실제와 달라 검출기가 cap_check = False 로 끈다)
+        cap_on = bool(self.cfg.get("cap_check", True)) and getattr(det, "cap_check", True)
         try:
             while not self._quit.is_set():
                 try:
@@ -755,7 +776,7 @@ class VisionThread(threading.Thread):
                             if f is None:
                                 continue
                             frame = f
-                            merge(found, det.infer(f), self.cfg["conf"], self.cfg["cap_edge_px"])
+                            merge(found, det.infer(f), self.cfg["conf"], self.cfg["cap_edge_px"], f if cap_on else None)
                         if frame is None:
                             reply.put(RuntimeError("카메라 프레임 없음"))
                         else:
@@ -767,7 +788,7 @@ class VisionThread(threading.Thread):
                         f, count, _, _ = self.camera.latest()
                         if f is not None and count != last:
                             last = count
-                            found = merge([], det.infer(f), self.cfg["conf"], self.cfg["cap_edge_px"])
+                            found = merge([], det.infer(f), self.cfg["conf"], self.cfg["cap_edge_px"], f if cap_on else None, self._cap_cache)
                             self.items, self.items_count = analyse(found, self.get_rules(), self.cfg, f, self._lying_cache), count
                             self.ms = (time.time() - t0) * 1000
                         self._quit.wait(max(0.0, 1.0 / self.rate - (time.time() - t0)))
@@ -1009,7 +1030,9 @@ class SortWorker(threading.Thread):
             if it["guessed"]:
                 row["note"] = "품목 추정: %s" % KO.get(it["base"], it["base"])
             if it["cap_unknown"]:
-                row["note"] = "뚜껑 판정 보류(윗부분 화면 밖)"
+                row["note"] = "뚜껑 판정 보류(%s)" % ((it.get("cap") or {}).get("reason") or "윗부분 화면 밖")
+            elif it.get("cap"):
+                row["note"] = "뚜껑 %s: %s" % ("있음" if it["cap"]["verdict"] == "cap" else "없음", it["cap"]["reason"])
             self.rows.append(row)
             self.emit_row(row)
             gx, gy, where = it["gp"]

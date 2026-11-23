@@ -240,6 +240,7 @@ class SimDetector(object):
     def __init__(self, world):
         self.world = world
         self.label = "가상 장면 검출 (YOLO 아님)"
+        self.cap_check = False        # 가상 병은 색이 실제와 달라 뚜껑 색 판정(cap_check)을 쓰지 않는다
 
     def infer(self, frame):
         return self.world.detect()

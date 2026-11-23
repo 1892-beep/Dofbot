@@ -261,6 +261,36 @@ def test_grip_feel():
     check("막힐 때까지 닫기: close_max 없는 물체는 정한 각도 그대로", [s[5] for s in run.sent] == [30, 122, 122, 30])
 
 
+def test_cap(cfg):
+    """merge 가 병의 뚜껑 유무를 cap_check(색·형태)로 정하는지: 합성 영상의 갈색 병 + 주황 뚜껑"""
+    import cv2
+    import numpy as np
+
+    def scene(cap, x0=150):
+        f = np.full((480, 640, 3), (190, 205, 215), np.uint8)
+        cv2.rectangle(f, (x0, 200), (x0 + 220, 290), (10, 40, 90), -1)            # 몸통 (어두운 갈색 유리)
+        cv2.rectangle(f, (x0 + 220, 225), (x0 + 300, 265), (10, 40, 90), -1)      # 병목
+        if cap:
+            cv2.rectangle(f, (x0 + 300, 222), (x0 + 330, 268), (0, 110, 240), -1)  # 주황 뚜껑
+        return f, [x0, 200, min(639, x0 + (330 if cap else 300)), 290]
+
+    got = []
+    for cap, x0, yolo in ((True, 150, "defect_cap"), (False, 150, "vita500"), (True, 420, "defect_cap")):
+        f, box = scene(cap, x0)
+        o = C.merge([], [{"class": yolo, "score": 0.9, "box": box}], cfg["conf"], cfg["cap_edge_px"], f)[0]
+        got.append((o["class"], o["cap"]["verdict"], bool(o.get("cap_unknown"))))
+    check("뚜껑 판정(cap_check 연결): 뚜껑 있음 -> 정상, 없음 -> 결함, 끝이 화면 밖 -> 보류(정상)",
+          got == [("vita500", "cap", False), ("defect_cap", "open", False), ("vita500", "unknown", True)], got)
+    f, box = scene(False)
+    o = C.merge([], [{"class": "vita500", "score": 0.9, "box": box}], cfg["conf"], cfg["cap_edge_px"])[0]
+    check("뚜껑 판정: 영상을 안 주면 모델 판정 그대로 (가상 장면)", o["class"] == "vita500" and "cap" not in o)
+    cache = []
+    C.merge([], [{"class": "vita500", "score": 0.9, "box": box}], cfg["conf"], cfg["cap_edge_px"], f, cache)
+    f2, _ = scene(True)                                   # 박스가 그대로면 미리보기에서는 앞 판정을 다시 쓴다
+    o = C.merge([], [{"class": "vita500", "score": 0.9, "box": [b + 2 for b in box]}], cfg["conf"], cfg["cap_edge_px"], f2, cache)[0]
+    check("뚜껑 판정: 미리보기에서 박스가 그대로면 판정 재사용", o["cap"]["verdict"] == "open")
+
+
 def test_step(cfg):
     world, events, rules, vis, w = make(cfg, smooth=False, scene=[["wood_cube", 0, 215]])
     t0 = time.time()
@@ -305,6 +335,7 @@ def main():
     test_sim_full(cfg)
     test_lying(cfg)
     test_grip_feel()
+    test_cap(cfg)
     if a.step:
         test_step(cfg)
     if a.ui:
