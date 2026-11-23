@@ -42,7 +42,7 @@ python3 export_dataset.py              # → dataset7/ (학습용, 11→7 합침
 | `sessions` | 세션 = 조명 조건. `id` 는 S+숫자, `split` 은 train/val/test |
 | `grid` | 칸 중심의 매트 좌표(mm). 열 1~4 = 로봇 왼쪽→오른쪽, 행 A~C = 가까운 쪽→먼 쪽. 모두 관측 자세 화면 안에 있어야 함 |
 | `objects` | 자세 비율, 자세별 외형 치수(기대 박스용), 회전 주기(`angle_mod`, 0 이면 각도 없음) |
-| `scene_mix` | 세션당 장면 수: background 1, single(1개씩 11종), pair(정상+불량 쌍), mixed, defect_only, crowded |
+| `scene_mix` | 세션당 장면 수: background 1, single(물체 종류마다 1개씩), pair(정상+불량 쌍), mixed, defect_only, crowded |
 | `seed` | 같은 seed 는 같은 계획 |
 
 계획은 촬영을 시작하기 전에만 바꾼다. `make_plan.py --force` 는 이미 찍은 장면의 계획까지 바꾼다.

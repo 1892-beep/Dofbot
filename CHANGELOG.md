@@ -10,6 +10,7 @@
   - `export_dataset.py`: 세션 split 대로 dataset7(11→7 합침, data.yaml)·dataset11 생성, review·skipped 제외.
   - 시험: `selftest_v2.py` 18/18 통과(계획 생성·재현성, 합성 장면 자동 라벨 ok 34/37·IoU 0.90·클래스 오류 0, 일괄 라벨, 집계, 내보내기). 가짜 카메라로 UI 촬영→라벨→확정→건너뜀 흐름 확인. 실제 카메라(30 fps)+TensorRT 엔진(적재 6초, 추론 97 ms)으로 화면 표시·촬영·미리보기 확인, 종료 시 TensorRT 정리 abort 수정.
   - 미시험: 관측 자세에서 실물 자동 라벨 정확도(이번 시험은 팔이 관측 자세가 아니었고 배경도 합성이라 review 판정), `--check-pose` 실제 서보 읽기, 실제 조명 세션 촬영.
+- `dataset_v2/plan_config.yaml`: 원목큐브·원목큐브_얼룩은 실물이 없어 계획에서 뺐다(single 9, pair 4). `plan.csv`를 다시 만들어 세션당 35장, 전체 175장·박스 534개가 됐다. 실물이 생기면 보충 세션(S31~)으로 다른 물체와 섞어 같은 조명으로 찍어 합친다(classes.yaml 번호는 그대로). 시험: `selftest_v2.py` 18/18 통과.
 
 ## 2026-11-19
 
