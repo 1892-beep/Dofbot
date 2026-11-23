@@ -230,6 +230,37 @@ def test_lying(cfg):
         finish(vis, w)
 
 
+def test_grip_feel():
+    """막힐 때까지 닫기: 집게가 block 도에서 막히는 가짜 구동으로 유지 각도와 이후 단계의 서보6 을 확인"""
+    class Run(object):
+        def __init__(self, block):
+            self.block, self.sent, self.msgs = block, [], []
+
+        def log(self, t):
+            self.msgs.append(t)
+
+        def go(self, s6, order, prev, carrying):
+            self.sent.append(list(s6))
+            return list(s6[:5]) + [min(s6[5], self.block)]
+
+    look, down = [90, 130, 38, -39, 90], [90, 60, 40, 30, 90]
+    plan = [("내려가기", [(down + [30], (1, 2, 3), 20)]), ("집기 (서보6 122)", [(down + [122], (5,), 20)]),
+            ("들어올리기", [(look + [122], (1, 2, 3), 20)]), ("놓기", [(look + [30], (5,), 80)])]
+    run = Run(128)
+    C.run_plan(plan, look + [30], run, None, (122, 142, None))
+    grips = [s[5] for s in run.sent]
+    # 107 부터 3도씩: 128 에서 막힘 -> 134 명령 때 6도 뒤처져 감지 -> 128 + 3 = 131 로 유지
+    check("막힐 때까지 닫기: 막힌 곳 + 3도로 유지", grips == [30, 107, 110, 113, 116, 119, 122, 125, 128, 131, 134, 131, 131, 30], grips)
+    check("막힐 때까지 닫기: 막힌 뒤 명령이 읽은 값보다 6도 넘게 앞서지 않음", max(g for g in grips) - 128 <= 6)
+    run = Run(999)
+    C.run_plan(plan, look + [30], run, None, (122, 142, None))
+    check("막힐 때까지 닫기: 안 막히면 close_max 에서 멈춤", max(s[5] for s in run.sent) == 142 and run.sent[-2][5] == 142
+          and any("막히지 않음" in m for m in run.msgs), [s[5] for s in run.sent])
+    run = Run(999)
+    C.run_plan(plan, look + [30], run)
+    check("막힐 때까지 닫기: close_max 없는 물체는 정한 각도 그대로", [s[5] for s in run.sent] == [30, 122, 122, 30])
+
+
 def test_step(cfg):
     world, events, rules, vis, w = make(cfg, smooth=False, scene=[["wood_cube", 0, 215]])
     t0 = time.time()
@@ -273,6 +304,7 @@ def main():
     test_dry(cfg)
     test_sim_full(cfg)
     test_lying(cfg)
+    test_grip_feel()
     if a.step:
         test_step(cfg)
     if a.ui:

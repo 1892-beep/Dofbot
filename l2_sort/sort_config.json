@@ -64,8 +64,10 @@
       "off": [0, 10]
     },
     "pingpong_ball": {
+      "_설명": "close_max 가 있으면 정한 각도 대신 막힐 때까지 조금씩 닫는다(찌그러진 공은 들어간 깊이가 제각각). close 122 에서 20도(약 10 mm) 더 닫히는 것까지 허용. 찌그러진 탁구공에도 적용된다",
       "z": 20,
       "close": 122,
+      "close_max": 142,
       "roll": 0,
       "safe": 80,
       "drop": 95,
@@ -91,6 +93,13 @@
     "speed": 1.0,
     "body_mm": 48,
     "roll_sign": 1
+  },
+  "grip_feel": {
+    "_설명": "막힐 때까지 닫기(close_max 가 있는 물체): close - start_back 까지 한 번에 닫고 step 씩 닫으며 6번을 읽는다. 읽은 값이 명령보다 lag 이상 뒤처지면 멈추고 읽은 값 + squeeze 로 유지한다",
+    "start_back": 15,
+    "step": 3,
+    "lag": 4,
+    "squeeze": 3
   },
   "learned": null,
   "sim": {

@@ -61,7 +61,7 @@ DEFAULT_CONFIG = {
     "learned": None,             # 시뮬레이션 학습 정책 파일 (pick_yolo --learned 와 같음)
     "sim": {"tol_mm": 12, "jitter_px": 1.5, "on_table": 5, "scene": []},
 }
-OBJECT_KEYS = ("h", "z", "close", "roll", "safe", "drop", "off", "speed", "rim_r", "r", "r_top")
+OBJECT_KEYS = ("h", "z", "close", "close_max", "roll", "safe", "drop", "off", "speed", "rim_r", "r", "r_top")
 
 PY = None
 
@@ -214,6 +214,8 @@ def apply_config(cfg):
     for name, o in P.OBJ.items():
         if not 0 <= int(o["close"]) <= 180:
             raise ValueError("%s: 서보6 닫힘 %s 가 0~180 밖" % (name, o["close"]))
+        if o.get("close_max") is not None and not int(o["close"]) <= int(o["close_max"]) <= 180:
+            raise ValueError("%s: close_max %s 는 close(%s) 이상 180 이하여야 함" % (name, o["close_max"], o["close"]))
         if not (5 <= o["z"] <= o["safe"] and o["drop"] >= 5):
             raise ValueError("%s: 높이 값 오류 (5 <= z <= safe, drop >= 5 이어야 함): z %s, drop %s, safe %s"
                              % (name, o["z"], o["drop"], o["safe"]))
@@ -242,7 +244,7 @@ def dump_objects():
     out = {}
     for n in NORMAL:
         o = P.OBJ[n]
-        out[n] = {k: (list(o[k]) if k == "off" else o[k]) for k in ("z", "close", "roll", "safe", "drop", "off", "speed", "rim_r") if k in o}
+        out[n] = {k: (list(o[k]) if k == "off" else o[k]) for k in ("z", "close", "close_max", "roll", "safe", "drop", "off", "speed", "rim_r") if k in o}
     return out
 
 
@@ -602,19 +604,59 @@ class FlowRunner(object):
                 self.lock_file.close()
 
 
-def run_plan(plan, start, run, on_label=None):
-    """계획을 실행한다. on_label(설명, 'before'|'after') 로 단계 시작·끝을 알린다. 마지막 명령 자세를 돌려준다."""
+GRIP_FEEL = {"start_back": 15, "step": 3, "lag": 4, "squeeze": 3}    # 막힐 때까지 닫기 (deg). sort_config.json 의 grip_feel 로 바꾼다
+
+
+def close_until_blocked(run, s6, prev, close, close_max, opt=None):
+    """집게를 조금씩 닫다가 더 닫히지 않으면 멈춘다. 반환: 물체를 쥔 채 유지할 서보6 각도.
+    close - start_back 까지 한 번에 닫은 뒤 step 씩 닫으며 매번 6번을 읽는다. 읽은 값이 명령보다 lag 이상 뒤처지면 막힌 것으로 보고,
+    읽은 값 + squeeze 를 유지 각도로 한다 (막힌 채 큰 각도를 계속 명령하면 서보가 과전류로 상한다 - 이전 6번 서보).
+    close_max 까지 막히지 않으면 그 각도로 둔다 (물체가 없거나 아주 깊이 찌그러진 경우)."""
+    o = dict(GRIP_FEEL)
+    o.update(opt or {})
+    base, cur = list(s6[:5]), list(prev)
+    a = max(int(prev[5]), min(int(close_max), int(close) - int(o["start_back"])))
+    settle = getattr(run, "_settle", None)
+    try:
+        while True:
+            got = run.go(base + [a], (5,), cur, True)[5]
+            cur = base + [a]
+            if settle is not None:
+                run._settle = 0.1                              # 첫 닫기 뒤에는 한 걸음마다 짧게만 기다린다
+            if got is not None and a - got >= o["lag"]:
+                hold = min(int(close_max), int(round(got)) + int(o["squeeze"]))
+                run.go(base + [hold], (5,), cur, True)
+                run.log("  막힐 때까지 닫기: 명령 %d° 에서 %d° 로 읽힘 -> %d° 로 유지" % (a, got, hold))
+                return hold
+            if a >= int(close_max):
+                run.log("  막힐 때까지 닫기: 끝(%d°)까지 막히지 않음 (읽은 값 %s°) - 물체를 못 잡았을 수 있음" % (a, got))
+                return a
+            a = min(int(close_max), a + int(o["step"]))
+    finally:
+        if settle is not None:
+            run._settle = settle
+
+
+def run_plan(plan, start, run, on_label=None, feel=None):
+    """계획을 실행한다. on_label(설명, 'before'|'after') 로 단계 시작·끝을 알린다. 마지막 명령 자세를 돌려준다.
+    feel = (close, close_max, 설정) 을 주면 '집기' 단계를 정한 각도 대신 막힐 때까지 닫기로 하고,
+    그 뒤 물체를 쥔 단계의 서보6 은 그때 정해진 각도로 바꿔 보낸다."""
     prev = list(start)
-    carrying = False
+    carrying, hold = False, None
     for label, rows in plan:
         if on_label:
             on_label(label, "before")
         if label.startswith("집기"):
             carrying = True
         elif label.startswith("놓기"):
-            carrying = False
+            carrying, hold = False, None
         for s6, order, _ in rows:
-            run.go(s6, order, prev, carrying)
+            if feel and label.startswith("집기"):
+                hold = close_until_blocked(run, s6, prev, feel[0], feel[1], feel[2])
+            if hold is not None:
+                s6 = list(s6[:5]) + [hold]
+            if not (feel and label.startswith("집기")):
+                run.go(s6, order, prev, carrying)
             prev = list(s6)
         if on_label:
             on_label(label, "after")
@@ -998,7 +1040,8 @@ class SortWorker(threading.Thread):
                     self.world.release(row["sim_id"], it["dest"])
 
             try:
-                run_plan(plan, now, run, on_label)
+                feel = (spec["close"], spec["close_max"], self.cfg.get("grip_feel")) if spec.get("close_max") else None
+                run_plan(plan, now, run, on_label, feel)
             except Exception:
                 if not row["stages"]["이동"]:
                     row["stages"]["이동"] = "X"
