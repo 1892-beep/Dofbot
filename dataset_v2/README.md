@@ -32,8 +32,16 @@ python3 auto_label.py --rerun --model ~/dofbot_ai/yolo_v5n_initial/last.engine  
 python3 export_dataset.py              # → dataset7/ (학습용, 11→7 합침), dataset11/. review 장면은 기본 제외
 ```
 
-`review` 장면: `review/{세션}/{장면}.jpg` 를 보고 `labels/…txt` 를 고친다(CVAT 에 올리거나 손으로). 고친 뒤
-`captures.csv` 의 `label_status` 를 `ok` 로 바꾸면 export 에 들어간다 (`--include-review` 로 그냥 넣을 수도 있다).
+`review` 장면은 `label_editor.py` 로 고친다 (`--review` 면 review 장면만, `--session S21`, `--scene S21_sc07`, `--scale 2`).
+빈 곳 드래그 = 새 박스, 박스 안 드래그 = 이동, 테두리·모서리 드래그 = 크기, `0~9`/`-` = 클래스, Del = 삭제, z = 되돌리기,
+n/p = 다음/이전(바뀐 것은 저장), e = 계획 기대 박스 표시, q = 종료. 저장하면 라벨 파일·`review/` 그림을 다시 쓰고
+`captures.csv` 의 `label_status` 를 `ok`, `label_method` 에 `+manual` 을 붙인다. 손으로 고치지 않고 넣으려면 `export_dataset.py --include-review`.
+
+**2026-11-23 실제 촬영(175장)의 자동 라벨 결과**: 128/170 장면이 review 였다. 원인은 (1) 카메라 자동 노출·화이트밸런스가
+물체에 따라 바뀌어 배경 비교가 화면 전체에서 차이를 내고, (2) 그림자가 덩어리에 붙고, (3) S21 의 마커 종이 무늬가 차이로 잡히고,
+(4) 초기 YOLO 모델이 마커를 원목·지우개로 오검출해서다. 배경이 단색인 S22·S25 는 쓸 만했고 S21·S23·S24 는 대부분 틀렸다.
+그래서 170장 전부를 Claude Code 가 사진을 보고 좌표를 읽어 다시 라벨했다(`label_method` = `bg+yolo+claude`, 쓸 만한 자동 박스는 그대로 둠).
+다음 촬영부터는 자동 라벨을 초안으로만 보고 `label_editor.py` 로 넘기면서 확인하는 흐름을 전제로 한다.
 
 ## 계획 바꾸기 (`plan_config.yaml`)
 
