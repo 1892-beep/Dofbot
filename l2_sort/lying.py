@@ -26,11 +26,12 @@ DEFAULT = {
     "width_max_mm": 85, "width_min_mm": 38,
     "len_cut_min_mm": 80,    # 화면 가장자리에 걸린 병은 보이는 길이가 이만큼은 되어야 판정한다
     "color_thr": 20.0,       # 바탕색과의 색 차이 (Lab 의 a, b)
-    "dark_thr": 40.0,        # 바탕색보다 이만큼 넘게 어두우면 병 (Lab 의 L, 0~255)
+    "dark_thr": 40.0,        # 바탕색보다 이만큼 넘게 어둡고
+    "dark_sat": 100,         #   채도(HSV S, 0~255)가 이보다 높으면 병 (갈색 유리). 검은 마커·그림자는 채도가 낮다
 }
 
 
-def _mask(frame, box, thr, dark):
+def _mask(frame, box, thr, dark, sat):
     """박스(조금 넓힘) 안에서 바탕색과 다른 가장 큰 덩어리. 반환: (마스크, (x0, y0)) 또는 None.
     색 변환은 박스 영역과 8칸마다 뽑은 화면에만 한다 (전체 화면을 병마다 변환하면 화면이 끊겼다)."""
     h, w = frame.shape[:2]
@@ -43,7 +44,10 @@ def _mask(frame, box, thr, dark):
     roi = np.ascontiguousarray(frame[y0:y1, x0:x1])
     d = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB).astype(np.float32) - bg
     # 병 = 바탕보다 훨씬 어둡거나(갈색 유리) 색이 진한(주황 라벨·뚜껑) 픽셀. 흰 물체(컵, 탁구공)와 옅은 그림자는 빠진다
-    m = ((d[:, :, 0] < -dark) | (d[:, :, 1] ** 2 + d[:, :, 2] ** 2 > thr * thr)).astype(np.uint8)
+    # 어두운 픽셀은 채도도 높아야 한다: 갈색 유리는 어두워도 채도가 높고(실물 HSV S 160~250), 매트에 인쇄된 검은 마커는
+    # 무채색(S 40~70)이다. 마커가 병에 붙어 한 덩어리가 되면 폭이 넓어져 판정에서 빠졌다 (2026-11-24 실물).
+    sat_img = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)[:, :, 1]
+    m = (((d[:, :, 0] < -dark) & (sat_img > sat)) | (d[:, :, 1] ** 2 + d[:, :, 2] ** 2 > thr * thr)).astype(np.uint8)
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, k)                       # 라벨의 흰 부분 같은 구멍 메우기
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
@@ -76,7 +80,7 @@ def find(frame, box, mapper, cfg=None, dbg=None):
     c.update(cfg or {})
     if frame is None or not c["enable"]:
         return None
-    got = _mask(frame, box, c["color_thr"], c["dark_thr"])
+    got = _mask(frame, box, c["color_thr"], c["dark_thr"], c["dark_sat"])
     if got is None:
         return None
     m, (ox, oy) = got
