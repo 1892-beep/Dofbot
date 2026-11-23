@@ -219,6 +219,20 @@ def apply_config(cfg):
                              % (name, o["z"], o["drop"], o["safe"]))
     for k, v in cfg["boxes"].items():
         P.BOX[k] = tuple(v) if v else None
+    # 그리퍼 끝 높이 보정: 실물이 계획보다 높게(+) 또는 낮게(-) 오는 만큼을 반대로 넣는다 (-15 = 끝을 15 mm 더 내림).
+    # 처짐 보정(dofbot_arm.CORR_Z)의 상수항에 더하고, 기구학 높이를 쓰는 검사(작업 영역 하한, 경로 검사의 tip_z)는
+    # 같은 만큼 옮겨 보정 전과 같은 기준으로 판정하게 한다.
+    fix = float(cfg.get("tip_z_fix_mm") or 0.0)
+    if abs(fix) > 30:
+        raise ValueError("tip_z_fix_mm %s 가 -30 ~ 30 밖" % fix)
+    if not hasattr(P, "_z_base"):
+        P._z_base = (P.arm.CORR_Z, P.arm.WORKSPACE["z"], P.tip_z)
+    (c0, c1), (lo, hi), tip0 = P._z_base
+    P.arm.CORR_Z = (c0 - fix, c1)
+    P.arm.WORKSPACE["z"] = (lo + fix, hi)
+    P.tip_z = (lambda s6: tip0(s6) - fix) if fix else tip0
+    if fix:
+        changed.append("tip_z_fix_mm=%s" % fix)
     return changed
 
 
