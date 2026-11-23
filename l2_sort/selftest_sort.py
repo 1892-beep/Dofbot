@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""l2_sort 자체 시험. 실제 팔·카메라와 통신하지 않는다 (가짜 팔 + 가상 장면).
+
+    python3 ~/src/l2_sort/selftest_sort.py            # 규칙·설정·가상 장면 12개 분류(함께 이동, 시간 단축)·정지
+    python3 ~/src/l2_sort/selftest_sort.py --step     # 한 관절씩(ServoWorker) 방식으로 물체 하나도 옮겨 본다 (약 2분)
+    python3 ~/src/l2_sort/selftest_sort.py --ui       # 화면도 가상 장면으로 띄워 2개 옮기고 닫는다 (디스플레이 필요)
+"""
+from __future__ import print_function
+import argparse
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sort_core as C  # noqa: E402
+
+try:
+    import queue
+except ImportError:
+    import Queue as queue
+
+RESULTS = []
+
+
+def check(name, ok, detail=""):
+    RESULTS.append(bool(ok))
+    print("%s  %s%s" % ("통과" if ok else "실패", name, ("  - " + str(detail)) if detail else ""), flush=True)
+
+
+def test_rules():
+    r = C.Rules("정상 제품은 우측, 결함 제품은 좌측")
+    t = dict(r.table())
+    check("규칙: 기본 문장", not r.errors and all(t[c] == "right" for c in C.NORMAL) and all(t[d] == "left" for d in C.DEFECT_BASE), r.errors)
+    r = C.Rules("정상은 오른쪽 불량은 왼쪽\n결함 병은 가운데, 건전지는 제외")
+    t = dict(r.table())
+    check("규칙: 구체적인 규칙이 우선", not r.errors and t["vita500"] == "right" and t["defect_cap"] == "center"
+          and t["defect_label"] == "center" and t["defect_dent"] == "left" and t["battery"] == "skip", t)
+    r = C.Rules("찌그러진 공은 우측, 뚜껑 없는 병은 중앙, 나머지는 좌측")
+    t = dict(r.table())
+    check("규칙: 불량 세부 유형", not r.errors and t["defect_dent"] == "right" and t["defect_cap"] == "center"
+          and t["defect_label"] == "left" and t["wood_cube"] == "left", t)
+    check("규칙: 7클래스 defect (품목 추정값으로 판정)", C.Rules("결함 컵은 중앙, 결함은 좌측").resolve("defect", "paper_cup", "defect") == "center")
+    check("규칙: 비정상 = 결함", dict(C.Rules("비정상은 좌측").table())["defect_stain"] == "left")
+    check("규칙: 상자 없는 문장은 오류", bool(C.Rules("정상 제품은").errors))
+    check("규칙: 대상 없는 문장은 오류", bool(C.Rules("우측으로").errors))
+    check("규칙: 못 읽는 글은 오류", bool(C.Rules("안녕하세요").errors))
+
+
+def test_config():
+    P = C.load_pick()
+    cfg = C.load_config()
+    before = dict(P.OBJ["wood_cube"])
+    cfg2 = dict(cfg, objects={"wood_cube": {"z": 20, "close": 141}, "defect_stain": {"close": 137}})
+    ch = C.apply_config(cfg2)
+    check("설정: 정상 값이 같은 품목 불량에도 적용, 불량 값은 따로", P.OBJ["wood_cube"]["z"] == 20 and P.OBJ["defect_stain"]["z"] == 20
+          and P.OBJ["wood_cube"]["close"] == 141 and P.OBJ["defect_stain"]["close"] == 137, ch)
+    try:
+        C.apply_config(dict(cfg, objects={"wood_cube": {"zz": 1}}))
+        check("설정: 모르는 항목 거부", False)
+    except ValueError:
+        check("설정: 모르는 항목 거부", True)
+    try:
+        C.apply_config(dict(cfg, objects={"wood_cube": {"z": 120}}))
+        check("설정: 집는 높이가 이동 높이보다 높으면 거부", False)
+    except ValueError:
+        check("설정: 집는 높이가 이동 높이보다 높으면 거부", True)
+    P.OBJ["wood_cube"].update(before)
+    P.OBJ["defect_stain"].update(dict(before, box=P.OBJ["defect_stain"]["box"], name="defect_stain"))
+    C.apply_config(cfg)
+    return cfg
+
+
+def make(cfg, mode="sim", smooth=True, tscale=8.0, rules_text=None, scene=None, start_pose=None):
+    import sim_world
+    if scene is not None:
+        cfg = dict(cfg, sim=dict(cfg["sim"], scene=scene))
+    world = sim_world.SimWorld(cfg)
+    events = queue.Queue()
+    rules = C.Rules(rules_text or cfg["rule_text"])
+    vis = C.VisionThread(world, lambda: sim_world.SimDetector(world), lambda: rules, cfg, events)
+    vis.start()
+    w = C.SortWorker(events, vis, cfg, mode=mode, world=world, smooth=smooth, tscale=tscale, start_pose=start_pose)
+    w.start()
+    return world, events, rules, vis, w
+
+
+def wait_idle(w, events, timeout, show=True, until=None):
+    logs, t0 = [], time.time()
+    time.sleep(0.2)
+    while time.time() - t0 < timeout:
+        try:
+            ev = events.get(timeout=0.1)
+        except queue.Empty:
+            if w.busy is None and w.cmds.empty():
+                break
+            continue
+        if ev[0] == "log":
+            logs.append(ev[1])
+            if show:
+                print("      " + ev[1], flush=True)
+            if until and until in ev[1]:
+                break
+    return logs
+
+
+def finish(vis, w):
+    w.request("quit")
+    w.join(5)
+    vis.shutdown()
+    vis.join(5)
+
+
+def test_sim_full(cfg):
+    world, events, rules, vis, w = make(cfg)
+    t0 = time.time()
+    w.request("connect")
+    w.request("sort", 12)
+    wait_idle(w, events, 900)
+    wrong = [o["cls"] for o in world.objs if not world.truth_ok(o["id"], rules)]
+    # 세워 둔 뚜껑 없는 병은 윗부분이 화면 밖이라 뚜껑 판정을 보류하고 정상 병으로 처리한다 (cap_edge_px, 알려진 제한)
+    check("가상 장면: 12개 중 11개 규칙대로, 세운 뚜껑 없는 병만 판정 보류로 우측", wrong == ["defect_cap"],
+          "틀린 것 %s, %.0f초, %s" % (wrong, time.time() - t0, C.score_text(w.rows)))
+    check("가상 장면: 판정 보류가 비고에 표시됨", sum(1 for r in w.rows if "뚜껑 판정 보류" in r["note"]) == 2)
+    check("가상 장면: 결과 표 4단계 모두 O", len(w.rows) == 12 and all(r["stages"][s] == "O" for r in w.rows for s in C.STAGES))
+    check("가상 장면: 상자 개수", w.counts["right"] == 8 and w.counts["left"] == 4, w.counts)
+    finish(vis, w)
+
+
+def test_order(cfg):
+    """순서: 가까운 물체, 상자가 가까운 물체부터. 키 큰 물체가 길을 막으면 미룬다."""
+    P = C.load_pick()
+    from calib_bridge import mat_to_base
+    import sim_world
+    rules = C.Rules(cfg["rule_text"])
+
+    def items_of(scene):
+        world = sim_world.SimWorld(dict(cfg, sim=dict(cfg["sim"], scene=scene, jitter_px=0.0)))
+        return C.analyse(C.merge([], world.detect(), 0.5, 3), rules, cfg)
+
+    # 정상(우측 상자, 로봇 y -215 = 매트 X +215 쪽) 큐브 두 개: 오른쪽 가까운 것이 먼저
+    items = items_of([["wood_cube", 50, 225], ["wood_cube", -55, 275]])
+    nxt = C.plan_next(items, {}, [], cfg)
+    check("순서: 가깝고 상자 쪽인 물체 먼저", nxt is not None and nxt[0]["mat"][0] > 0, [(round(i["mat"][0]), round(i["cost"])) for i in items])
+    # 같은 자리 조건에서 결함(좌측 상자)이면 왼쪽 것이 유리
+    items = items_of([["defect_stain", 50, 225], ["defect_stain", -55, 225]])
+    nxt = C.plan_next(items, {}, [], cfg)
+    check("순서: 결함은 좌측 상자에 가까운 것 먼저", nxt is not None and nxt[0]["mat"][0] < 0, [(round(i["mat"][0]), round(i["cost"])) for i in items])
+    # 큐브 바로 옆에 병이 서 있으면 병부터
+    items = items_of([["wood_cube", 0, 215], ["vita500", 40, 230]])
+    nxt = C.plan_next(items, {}, [], cfg)
+    check("순서: 바로 옆 키 큰 물체부터", nxt is not None and nxt[0]["cls"] == "vita500", [(i["cls"], i["note"]) for i in items])
+    # 들고 가는 길(우측 상자 쪽)에 컵이 있으면 이동 높이를 올린다
+    items = items_of([["wood_cube", -60, 270], ["paper_cup", 60, 285]])
+    cube = [i for i in items if i["cls"] == "wood_cube"][0]
+    why, safe = C.clearance(cube, items, cfg)
+    check("순서: 길 위의 컵을 넘도록 이동 높이를 올림", why is None and safe >= 18 + 71 + 15, "safe %.0f" % safe)
+
+
+def test_guess(cfg):
+    import sim_world
+    world = sim_world.SimWorld(dict(cfg, sim=dict(cfg["sim"], jitter_px=0.0, scene=[
+        ["defect_dent", -55, 215], ["defect_crush", 5, 270], ["defect_stain", 50, 225], ["defect_label", -60, 275]])))
+    dets = [dict(d, **{"class": "defect"}) for d in world.detect()]
+    truth = [C.DEFECT_BASE[o["cls"]] for o in world.table()]
+    got = [C.guess_base(d["box"]) for d in dets]
+    check("7클래스 defect 품목 추정 (가상 박스)", got == truth, "%s / 정답 %s" % (got, truth))
+
+
+def test_stop_and_look(cfg):
+    P = C.load_pick()
+    world, events, rules, vis, w = make(cfg, tscale=2.0, start_pose=[90, 90, 90, 90, 90, 90])
+    w.request("connect")
+    w.request("sort", 1)
+    logs = wait_idle(w, events, 20, show=False)
+    check("관측 자세가 아니면 분류를 시작하지 않음", any("관측 자세가 아닙니다" in l for l in logs) and not w.rows)
+    w.request("look")
+    logs = wait_idle(w, events, 60, show=False)
+    check("수직 자세 -> 관측 자세 이동", any("관측 자세 도착" in l for l in logs), logs[-1:])
+    w.request("sort", 12)
+    wait_idle(w, events, 60, show=False, until="집게 닫음")
+    w.request("stop")
+    logs = wait_idle(w, events, 20, show=False)
+    moved = sum(1 for o in world.objs if o["state"].startswith("box"))
+    check("정지: 경유점 사이에서 멈추고 더 옮기지 않음", any("정지 요청" in l for l in logs) and moved == 0 and w.busy is None, logs[-1:])
+    time.sleep(1.0)
+    check("정지 뒤 결과 표에 중단 표시", w.rows and "중단됨" in w.rows[-1]["note"])
+    finish(vis, w)
+
+
+def test_step(cfg):
+    world, events, rules, vis, w = make(cfg, smooth=False, scene=[["wood_cube", 0, 215]])
+    t0 = time.time()
+    w.request("connect")
+    w.request("sort", 1)
+    logs = wait_idle(w, events, 400, show=False)
+    arm = w.run_obj.w.bus.arm
+    check("한 관절씩(ServoWorker): 큐브 하나 우측 상자", world.truth_ok(0, rules) and not arm.ignored,
+          "%.0f초, 쓰기 %d회, 무시된 쓰기 %d회, %s" % (time.time() - t0, len(arm.writes), len(arm.ignored), logs[-1:]))
+    finish(vis, w)
+
+
+def test_dry(cfg):
+    """실제 카메라 대신 가상 장면을 쓰되 mode=dry: 하나만 가상 구동하고 판정은 '-'"""
+    world, events, rules, vis, w = make(cfg, mode="dry", scene=[["wood_cube", 0, 215], ["eraser", 50, 225]])
+    w.world = None
+    w.request("connect")
+    w.request("sort", 12)
+    wait_idle(w, events, 120, show=False)
+    check("계획·가상 구동 모드: 하나만 돌리고 판정 보류", len(w.rows) == 1 and w.rows[0]["stages"]["분류"] == "-", w.rows and w.rows[0]["stages"])
+    finish(vis, w)
+
+
+def test_ui():
+    import subprocess
+    r = subprocess.call([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "sort_ui.py"),
+                         "--sim", "--smooth", "--autotest", "2"])
+    check("화면: 가상 장면으로 2개 옮기고 닫힘", r == 0, "종료 코드 %d" % r)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--step", action="store_true")
+    p.add_argument("--ui", action="store_true")
+    a = p.parse_args()
+    test_rules()
+    cfg = test_config()
+    test_order(cfg)
+    test_guess(cfg)
+    test_stop_and_look(cfg)
+    test_dry(cfg)
+    test_sim_full(cfg)
+    if a.step:
+        test_step(cfg)
+    if a.ui:
+        test_ui()
+    print("\n%d/%d 통과" % (sum(RESULTS), len(RESULTS)))
+    sys.exit(0 if all(RESULTS) else 1)
+
+
+if __name__ == "__main__":
+    main()

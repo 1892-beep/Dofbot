@@ -1,0 +1,86 @@
+{
+  "_설명": "L2 분류 설정. 밑줄(_)로 시작하는 항목은 설명이라 무시된다. 바꾼 뒤 프로그램을 다시 시작한다. 항목 뜻은 README.md 참고.",
+  "rule_text": "정상 제품은 우측, 결함 제품은 좌측",
+  "boxes": {
+    "_설명": "상자 중심의 로봇 좌표 [x 정면, y 왼쪽] mm. null 이면 그 상자로 가는 물체는 건너뛴다",
+    "right": [45, -215],
+    "left": [45, 215],
+    "center": null
+  },
+  "conf": 0.6,
+  "cap_edge_px": 3,
+  "order": {
+    "_설명": "순서 비용 = w_near x (1번 축에서 물체까지 mm) + w_box x (물체에서 목적 상자까지 mm). 작은 것부터",
+    "w_near": 1.0,
+    "w_box": 1.0
+  },
+  "retries": 1,
+  "max_items": 12,
+  "clearance": {
+    "_설명": "track_mm: 들고 가는 길에서 이 거리 안의 물체는 넘어간다(이동 높이 = 집는 높이 + 그 물체 높이 + margin_mm). neighbor_mm: 집는 점에서 이 거리 안에 더 키 큰 물체가 있으면 그것부터",
+    "track_mm": 50,
+    "margin_mm": 15,
+    "neighbor_mm": 55
+  },
+  "objects": {
+    "_설명": "물체별 집기·놓기 값 (pick_yolo.OBJ 를 덮어씀). z 집는 높이(그리퍼 끝 mm), close 서보6 닫힘 각도, roll 손목 회전(서보5 = 90 + roll), safe 들고 이동하는 높이, drop 놓는 높이, off 집는 점 보정 [매트 X 오른쪽, Y 정면] mm, speed 속도 배율, rim_r 컵 테두리 반지름(있으면 중심이 아니라 테두리 벽을 집음). 정상 품목 값은 같은 품목의 불량에도 적용되고, defect_cap 처럼 불량 이름으로 따로 적으면 그 값이 우선한다.",
+    "battery": {
+      "z": 10,
+      "close": 168,
+      "roll": 0,
+      "safe": 80,
+      "drop": 95,
+      "speed": 1.0
+    },
+    "wood_cube": {
+      "z": 18,
+      "close": 139,
+      "roll": 0,
+      "safe": 80,
+      "drop": 95,
+      "speed": 1.0
+    },
+    "eraser": {
+      "z": 9,
+      "close": 168,
+      "roll": 0,
+      "safe": 80,
+      "drop": 95,
+      "speed": 1.0
+    },
+    "vita500": {
+      "z": 112,
+      "close": 156,
+      "roll": 0,
+      "safe": 185,
+      "drop": 160,
+      "off": [0, 18],
+      "speed": 1.0
+    },
+    "pingpong_ball": {
+      "z": 20,
+      "close": 122,
+      "roll": 0,
+      "safe": 80,
+      "drop": 95,
+      "speed": 1.0
+    },
+    "paper_cup": {
+      "z": 60,
+      "close": 180,
+      "roll": 90,
+      "safe": 135,
+      "drop": 120,
+      "speed": 1.0,
+      "rim_r": 35
+    }
+  },
+  "learned": null,
+  "sim": {
+    "_설명": "--sim 가상 장면. tol_mm: 추정 중심이 실제 중심에서 이 안이면 잡은 것으로 봄. on_table: 한 번에 올려 두는 개수. scene: 물체 이름 목록(자리는 자동) 또는 [이름, 매트 X, 매트 Y]. 비우면 기본 12개",
+    "tol_mm": 12,
+    "jitter_px": 1.5,
+    "on_table": 5,
+    "scene": []
+  }
+}
