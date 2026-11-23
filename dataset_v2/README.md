@@ -100,6 +100,28 @@ python3 export_dataset.py --copy --out ~/dofbot_dataset/v2/colab --extra ~/dofbo
 한계: 카메라·배경·거리가 본편과 달라 보조일 뿐이다. 2026-11-23 원목 얼룩 큐브 148장이 이렇게 들어갔고(정상 큐브 사진은 없음),
 실제 작업대에서 큐브가 잡히는지는 모델 설치 후 `yolo_check.py` 로 확인해야 한다. 정상 큐브(`wood_cube`)는 6장(24창)뿐이라 얼룩 유무 판정은 믿기 어렵다. 집기는 `contract.base_class()` 로 품목(wood_cube)을 얻으면 된다.
 
+## 병 뚜껑 판정 (`cap_check.py`, YOLO 밖의 2단계)
+
+11클래스 모델은 정상 병(vita500)과 뚜껑 없는 병(defect_cap)을 가르지 못했다(2026-11-24: 병목이 보이는 누운 병 10개 중 1개만 defect_cap).
+뚜껑은 병목 끝의 작은 주황 고리이고 뚜껑 없는 병은 같은 자리가 어두운 유리라서, 모델에 맡기지 않고 병 박스 안에서 색·형태로 판정한다.
+
+- 병 박스 안의 전경(주황 + 어두운 유리, `masks()`)에서 가장 큰 덩어리를 잡고 주축(PCA)으로 병의 길이 방향을 구한다.
+- 양 끝에서 18 px 안의 주황 비율과 10 px 안의 폭(몸통 폭 대비)을 잰다. 주황 ≥ 78 % 이고 폭 ≤ 0.65 인 끝이 있으면 `cap`.
+  라벨(몸통, 넓다)과 빛이 비친 호박색 병목(주황 40~76 %)은 여기서 걸러진다. 거의 세로로 선 병의 아래쪽 끝이 좁고 주황이면 원근으로 작아진 바닥 쪽 라벨로 본다.
+- 양 끝이 다 화면 안인데 `cap` 끝이 없으면 `open`. 한쪽 끝이라도 화면 밖이면 `unknown`(보류).
+- `apply(frame, objects)` 가 검출 목록의 병 클래스를 판정대로 덮어쓴다: cap → vita500, open → defect_cap, unknown → vita500 + `cap_unknown=True`.
+  `calib/homography/pick_yolo.py detect_all` 과 `yolo_check.py` 가 이것을 쓴다. `l2_sort/sort_core.py merge()` 는 아직 이전 규칙(윗변이 화면 위에 걸리면 보류)이다.
+
+```bash
+python3 cap_check.py                 # 저장 데이터셋의 병 라벨로 채점 (정답: vita500=cap, defect_cap=open, 잘린 병=unknown)
+python3 cap_check.py --save-fail DIR # 틀린 것 그림 저장
+python3 cap_check.py --image a.jpg --box x0 y0 x1 y1 --out r.jpg
+```
+
+채점(2026-11-24, 라벨 박스 기준): 뚜껑 유무를 아는 병 60개 중 35개 맞음, 1개 반대(S23_sc29, 뚜껑이 어두워 주황으로 안 잡힘), 24개 보류.
+보류는 거의 한쪽 끝이 화면 밖인 병이다. 양 끝이 보이는 병은 35/36. 색 기준은 S21~S33 조명에서 잰 값이므로 조명이 크게 다르면 `ORANGE_*`, `GLASS_*` 를 다시 잰다.
+YOLO 박스로 돌릴 때는 박스가 라벨보다 느슨해도 `MARGIN` 안이면 같은 결과가 나오지만, 실물 카메라 확인은 아직이다(`yolo_check.py --model` 로 확인).
+
 ## 계획 바꾸기 (`plan_config.yaml`)
 
 | 항목 | 뜻 |
