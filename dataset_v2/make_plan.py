@@ -7,6 +7,7 @@ plan_config.yaml 의 세션(조명)·격자·물체·장면 비율대로 장면�
 
     python3 make_plan.py                # plan.csv 가 이미 있으면 덮어쓰지 않는다
     python3 make_plan.py --force        # 다시 만든다 (이미 찍은 장면의 계획이 바뀔 수 있으니 촬영 전에만)
+    python3 make_plan.py --config plan_config_supp.yaml --append   # 보충 세션(S31~)을 기존 계획 뒤에 보탠다
     python3 make_plan.py --root 폴더    # 설정의 root 대신
 """
 from __future__ import print_function
@@ -69,10 +70,11 @@ class Planner(object):
         if kind == "mixed":
             defects = rng.sample(self.defect, rng.choice([1, 2]))
             bases = set(self.base[d] for d in defects)
-            normals = rng.sample([n for n in self.normal if n not in bases], rng.choice([2, 3]))
+            pool = [n for n in self.normal if n not in bases]
+            normals = rng.sample(pool, min(rng.choice([2, 3]), len(pool)))   # 물체 종류가 적은 보충 설정에서도 동작
             return defects + normals
         if kind == "defect_only":
-            return rng.sample(self.defect, rng.choice([2, 3]))
+            return rng.sample(self.defect, min(rng.choice([2, 3]), len(self.defect)))
         if kind == "crowded":
             k = rng.choice([5, 6])
             items = rng.sample(self.normal, min(k, len(self.normal)))
@@ -106,7 +108,8 @@ class Planner(object):
                 mod = int(spec.get("angle_mod", {}).get(pose, 360))
                 angle = "" if mod == 0 else rng.choice([a for a in self.angles if a < mod] or [0])
                 tall = spec["dims"][pose][2] >= 60
-                pool = [c for c in (rows_far if tall and rng.random() < 0.75 else self.cells) if c not in taken]
+                far_prob = float(self.cfg.get("tall_far_prob", 0.75))      # 키 큰 물체를 B·C 행에 둘 확률 (1.0 이면 항상)
+                pool = [c for c in (rows_far if tall and rng.random() < far_prob else self.cells) if c not in taken]
                 if not pool:
                     ok = False
                     break
@@ -182,15 +185,24 @@ def main():
     p.add_argument("--config", default=None)
     p.add_argument("--root", default=None)
     p.add_argument("--force", action="store_true", help="이미 있는 plan.csv 를 덮어쓴다")
+    p.add_argument("--append", action="store_true", help="이미 있는 plan.csv 뒤에 이 설정의 세션을 보탠다 (보충 촬영용, 세션 id 가 겹치면 안 됨)")
     args = p.parse_args()
     cfg = load_config(args.config) if args.config else load_config()
     store = Store(args.root or cfg["root"])
-    if os.path.exists(store.plan_path) and not args.force:
-        sys.exit("이미 있음: {}\n다시 만들려면 --force (촬영을 시작한 뒤에는 계획을 바꾸지 말 것)".format(store.plan_path))
+    if os.path.exists(store.plan_path) and not (args.force or args.append):
+        sys.exit("이미 있음: {}\n다시 만들려면 --force, 세션을 보태려면 --append (촬영을 시작한 뒤에는 기존 계획을 바꾸지 말 것)".format(store.plan_path))
     classes = load_classes()
     rng = random.Random(int(cfg.get("seed", 0)))
     planner = Planner(cfg, classes, rng)
     rows = []
+    if args.append and os.path.exists(store.plan_path):
+        rows = store.load_plan()
+        have = {r["session"] for r in rows}
+        dup = [s["id"] for s in cfg["sessions"] if s["id"] in have]
+        if dup:
+            sys.exit("이미 계획에 있는 세션: {} (보충 설정의 세션 id 를 바꾸세요)".format(dup))
+        for r in rows:
+            r["class11"] = "" if r["class11"] is None else r["class11"]
     for sess in cfg["sessions"]:
         rows += planner.session(sess)
     os.makedirs(store.root, exist_ok=True)

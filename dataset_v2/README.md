@@ -61,6 +61,26 @@ cd ~/dofbot_dataset/v2/colab && zip -qr dataset_v2_11cls.zip dataset11 && zip -q
 - v2 에는 `wood_cube` 박스가 0개라 이 모델은 원목을 못 찾는다. 원목을 보충 촬영해 합친 뒤 다시 학습한다.
 - val 은 S25(시연 조명) 35장이다. 독립 test 는 없으므로 val mAP 는 참고값이다.
 
+## 보충 촬영 (`plan_config_supp.yaml`, S31~S33)
+
+1차 175장으로 학습한 11클래스 모델(val mAP50 0.93)은 정상 5종·찌그러진 컵은 100%, 라벨 손상 91%, 찌그러진 공 77%였지만
+**정상 병 ↔ 뚜껑 없는 병**은 서로 27~37% 뒤바뀌거나 놓쳤다. 관측 자세에서 세운 병은 윗부분이 거의 항상 화면 밖이라
+뚜껑·병목이 화면 가장자리의 작은 단서로만 보인다. 1차 라벨은 보이는 근거(뚜껑 보임 / 열린 병목 보임)와 일치하는 것을 확인했다
+(병 박스 100개 중 윗변이 화면에 닿는 62개와 옆이 잘린 29개를 모두 눈으로 검토).
+
+보충 세션은 병·공·컵과 그 불량 7종만, 병은 누운 자세 70%(병목이 화면 안에 들어오게), 세운 병·컵은 B·C 행만(`tall_far_prob: 1.0`),
+결함면은 카메라 쪽 90%로 세션당 19장 × 3 조명 = 57장이다. 기존 `plan.csv` 뒤에 보태져 있으므로 촬영 UI 에서 `--session S31` 로 가면 된다.
+
+```bash
+python3 make_plan.py --config plan_config_supp.yaml --append   # 이미 적용됨 (2026-11-23). 다시 돌리면 세션 중복으로 거부
+python3 capture_ui.py --session S31 --check-pose               # 세션마다 배경(b) 먼저
+python3 export_dataset.py --copy --out ~/dofbot_dataset/v2/colab && cd ~/dofbot_dataset/v2/colab && zip -qr dataset_v2_11cls.zip dataset11
+```
+
+라벨 규칙(병): 뚜껑이 보이면 `비타500`, 열린 병목이 보이면 `비타500_뚜껑없음`, 둘 다 화면 밖이면 `비타500`(정상으로 간주).
+실행 쪽(`pick_yolo.py`)도 같은 규칙으로, 병 박스 윗변이 화면 위에 닿으면 뚜껑 판정을 보류하고 정상으로 집는다(`CAP_EDGE_PX`).
+그래도 안 되면 입력 크기를 416→640 으로 올리는 방법이 남아 있다(`vision.py` 의 SIZE 와 출력 행 수 10647→25200 을 함께 바꿔야 함).
+
 ## 계획 바꾸기 (`plan_config.yaml`)
 
 | 항목 | 뜻 |
