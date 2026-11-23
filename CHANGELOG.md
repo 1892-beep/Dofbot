@@ -13,6 +13,9 @@
 - `dataset_v2/plan_config.yaml`: 원목큐브·원목큐브_얼룩은 실물이 없어 계획에서 뺐다(single 9, pair 4). `plan.csv`를 다시 만들어 세션당 35장, 전체 175장·박스 534개가 됐다. 실물이 생기면 보충 세션(S31~)으로 다른 물체와 섞어 같은 조명으로 찍어 합친다(classes.yaml 번호는 그대로). 시험: `selftest_v2.py` 18/18 통과.
 - `dataset_v2/label_editor.py`: 저장된 사진의 라벨 박스를 드래그로 고치는 Tk 편집 화면(새 박스·이동·크기·클래스·삭제·되돌리기, review 장면만 보기, 계획 기대 박스 표시, 배율). 저장하면 라벨·review 그림·`captures.csv`(ok, `+manual`)를 갱신한다. 시험: 가짜 마우스·키 이벤트로 생성→클래스 변경→크기 조절→이동→되돌리기→저장→삭제→다음 장면 자동 저장→review 필터→배율 변경 통과, 실제 화면(DISPLAY=:1)에서 창 표시 확인.
 - 실제 촬영 175장(S21~S25)의 자동 라벨은 128/170 장면이 review 였다(자동 노출 변화로 배경 비교가 전체에서 차이, 그림자, S21 마커 무늬, 초기 YOLO 오검출). 170장 전부를 Claude Code 가 사진을 보고 좌표를 읽어 다시 라벨했다(`label_method` = `bg+yolo+claude`, 박스 534개, 쓸 만한 자동 박스는 유지). 계획과 다른 장면 3개는 실물대로 라벨했다(S21_sc12 탁구공 화면 밖 제외, S21_sc25 계획에 없는 찌그러진 탁구공 추가, S24_sc08 찌그러진 탁구공 자리에 찌그러진 종이컵). `export_dataset.py` 로 dataset7(train 140, val 35)·dataset11 생성. README 에 원인과 다음 촬영 흐름을 적었다.
+- `dataset_v2/colab/DOFBOT_v2_YOLOv5n.ipynb`: Colab GPU 에서 dataset_v2(7클래스)로 YOLOv5n 416 을 학습하고 Jetson `vision.py` 형식(ONNX opset 12, 1×3×416×416 → 1×10647×12, `contract.CLASSES` 순서 클래스표, sha256 든 `best.onnx.json`)으로 내보내 `dofbot_v2_results.zip` 을 내려받는 노트북. 설정(EPOCHS 100, BATCH 16, 커밋 고정)·데이터셋 확인·학습·val 평가·ONNX 검사(onnxruntime 추론)·묶기 셀로 나뉜다. 미시험: Colab 실제 실행(셀 문법 검사만 통과).
+- `dataset_v2/install_model.py`: Colab 결과 zip 을 `~/dofbot_ai/yolo_v5n_v2_날짜/` 에 풀고 해시·클래스표·입력 크기를 확인한 뒤 `vision.build` 로 FP16 엔진을 만든다. 시험: 초기 모델 ONNX 를 결과 zip 모양으로 묶어 설치 → 엔진 생성 8분 41초 → `vision.Detector` 로 v2 사진 추론 38 ms, 검출 정상. 시험 설치 폴더는 지웠다.
+- `dataset_v2/export_dataset.py --copy --out ~/dofbot_dataset/v2/colab` 로 사용자가 편집기로 검수한 라벨을 다시 내보내 `dataset_v2_7cls.zip`(train 140장·424박스, val 35장·110박스, 라벨 범위·클래스 오류 0)을 만들었다. README 에 Colab 학습 → Jetson 설치 순서를 적었다.
 
 ## 2026-11-19
 
