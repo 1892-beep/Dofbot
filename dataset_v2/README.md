@@ -81,6 +81,21 @@ python3 export_dataset.py --copy --out ~/dofbot_dataset/v2/colab && cd ~/dofbot_
 실행 쪽(`pick_yolo.py`)도 같은 규칙으로, 병 박스 윗변이 화면 위에 닿으면 뚜껑 판정을 보류하고 정상으로 집는다(`CAP_EDGE_PX`).
 그래도 안 되면 입력 크기를 416→640 으로 올리는 방법이 남아 있다(`vision.py` 의 SIZE 와 출력 행 수 10647→25200 을 함께 바꿔야 함).
 
+## 보조 사진 자료 (`import_photos.py`, 휴대폰 사진 등)
+
+실물이 없어 Jetson 카메라로 못 찍는 물체는 다른 카메라로 찍은 "물체 하나 + 단색 바닥" 사진을 보조 자료로 넣을 수 있다.
+바닥 색과 다른 가장 큰 덩어리를 박스로 잡고, 물체를 가운데 둔 4:3 영역을 640×480 으로 줄이며, 사진 위쪽 17% 에 걸친
+부분(라벨 없는 다른 물건)은 흐린다. 라벨은 `--item` 한 클래스. `review.jpg` 로 전부 확인한다.
+
+```bash
+python3 import_photos.py "~/Downloads/얼룩 불량 원목.zip" --item 원목큐브_얼룩 --name wood_stain   # → extra/wood_stain (train 118 / val 30)
+python3 export_dataset.py --copy --out ~/dofbot_dataset/v2/colab --extra ~/dofbot_dataset/v2/extra/wood_stain
+```
+
+한계: 카메라·배경·거리가 본편과 달라 보조일 뿐이다. 2026-11-23 원목 얼룩 큐브 148장이 이렇게 들어갔고(정상 큐브 사진은 없음),
+실제 작업대에서 큐브가 잡히는지는 모델 설치 후 `yolo_check.py` 로 확인해야 한다. 정상 큐브(`wood_cube`)는 여전히 0장이라
+모델은 큐브를 보면 `defect_stain` 으로만 낼 수 있다. 집기는 `contract.base_class()` 로 품목(wood_cube)을 얻으면 된다.
+
 ## 계획 바꾸기 (`plan_config.yaml`)
 
 | 항목 | 뜻 |
