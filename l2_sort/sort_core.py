@@ -290,10 +290,14 @@ def guess_base(box):
     return best
 
 
-def analyse(dets, rules, cfg):
-    """검출 목록 -> 물체 목록. 물체마다 판정(정상/결함), 품목, 좌표, 목적 상자, 집는 점, 비용(순서 기준)을 붙인다."""
+def analyse(dets, rules, cfg, frame=None):
+    """검출 목록 -> 물체 목록. 물체마다 판정(정상/결함), 품목, 좌표, 목적 상자, 집는 점, 비용(순서 기준)을 붙인다.
+    frame 을 주면 병이 누웠는지 영상으로 판정해(lying.find) 누운 병은 몸통을 위에서 가로로 잡는 값으로 바꾼다."""
     P = load_pick()
-    from calib_bridge import base_to_mat
+    from calib_bridge import base_to_mat, mat_to_base
+    import lying
+    lcfg = dict(lying.DEFAULT)
+    lcfg.update({k: v for k, v in (cfg.get("lying") or {}).items() if not k.startswith("_")})
     items = []
     for o in dets:
         cls = o["class"]
@@ -312,7 +316,17 @@ def analyse(dets, rules, cfg):
             continue
         spec = dict(src, name=cls)
         it["spec"] = spec
-        it["xy"] = P.object_xy(o["box"], spec)
+        ly = lying.find(frame, o["box"], P._mapper(), lcfg) if base == "vita500" else None
+        if ly:
+            # 누운 병: 몸통(Ø45) 가운데를 위에서 잡는다. 손가락이 병 축에 수직으로 닫히게 손목을 돌린다
+            it["xy"] = mat_to_base(*ly["center"])
+            for k in ("ref", "rim_r"):
+                spec.pop(k, None)
+            spec.update(z=lcfg["z"], close=int(lcfg["close"]), safe=lcfg["safe"], drop=lcfg["drop"], speed=lcfg["speed"], off=(0, 0),
+                        roll=int(round(lying.wrist_roll(it["xy"], ly["axis_deg"], lcfg["roll_sign"]))))
+            it.update(lying=ly, h=2 * lcfg["radius_mm"], cap_unknown=False)
+        else:
+            it["xy"] = P.object_xy(o["box"], spec)
         it["mat"] = base_to_mat(*it["xy"])
         dest = rules.resolve(status, base, cls)
         it["dest"] = dest
@@ -328,6 +342,8 @@ def analyse(dets, rules, cfg):
             if it["gp"] is None:
                 it["note"] = "닿지 않음 (%.0f mm)" % math.hypot(*it["xy"])
             else:
+                if ly:
+                    it["gp"] = (it["gp"][0], it["gp"][1], "누운 병 몸통(%s)" % ly["why"])
                 bx, by = P.BOX[dest]
                 x, y = it["xy"]
                 w = cfg["order"]
@@ -686,7 +702,7 @@ class VisionThread(threading.Thread):
                         if frame is None:
                             reply.put(RuntimeError("카메라 프레임 없음"))
                         else:
-                            items = analyse(found, self.get_rules(), self.cfg)
+                            items = analyse(found, self.get_rules(), self.cfg, frame)
                             self.items, self.items_count = items, last
                             reply.put((items, frame))
                     elif self.live:
@@ -695,7 +711,7 @@ class VisionThread(threading.Thread):
                         if f is not None and count != last:
                             last = count
                             found = merge([], det.infer(f), self.cfg["conf"], self.cfg["cap_edge_px"])
-                            self.items, self.items_count = analyse(found, self.get_rules(), self.cfg), count
+                            self.items, self.items_count = analyse(found, self.get_rules(), self.cfg, f), count
                             self.ms = (time.time() - t0) * 1000
                         self._quit.wait(max(0.0, 1.0 / self.rate - (time.time() - t0)))
                 except Exception as exc:

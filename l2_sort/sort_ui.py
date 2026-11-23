@@ -317,6 +317,11 @@ class SortUI(object):
             else:
                 c, text = (150, 150, 150), "%s %s no box" % (it["cls"], st)
             cv2.rectangle(vis, (x0, y0), (x1, y1), c, 2)
+            if it.get("lying"):                                   # 누운 병: 축(선)과 집는 점(원), 병목 쪽 끝은 표시하지 않는다
+                e0, e1, g = [(int(q[0]), int(q[1])) for q in it["lying"]["ends_px"]]
+                cv2.line(vis, e0, e1, (255, 0, 255), 2)
+                cv2.circle(vis, g, 6, (0, 0, 255), -1)
+                text += " LYING r%d" % it["spec"]["roll"]
             ty = y0 - 5 if y0 > 16 else y1 + 14
             cv2.putText(vis, text, (x0, ty), 0, 0.45, (0, 0, 0), 3)
             cv2.putText(vis, text, (x0, ty), 0, 0.45, c, 1)

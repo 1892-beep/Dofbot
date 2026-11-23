@@ -81,6 +81,17 @@
       "rim_r": 35
     }
   },
+  "lying": {
+    "_설명": "누운 병(비타500): 영상으로 병 축 방향과 몸통 가운데를 찾아 몸통(지름 45)을 위에서 가로로 잡는다. z 집는 높이, close 서보6 닫힘(한 번에 5도 넘게 올리지 않는다), safe 이동 높이, drop 놓는 높이, body_mm 병 바닥 끝에서 집는 점까지, roll_sign 손목이 반대로 돌면 -1, enable false 면 끔. 나머지 판정 값은 lying.py 의 DEFAULT 참고",
+    "enable": true,
+    "z": 18,
+    "close": 113,
+    "safe": 100,
+    "drop": 70,
+    "speed": 1.0,
+    "body_mm": 48,
+    "roll_sign": 1
+  },
   "learned": null,
   "sim": {
     "_설명": "--sim 가상 장면. tol_mm: 추정 중심이 실제 중심에서 이 안이면 잡은 것으로 봄. on_table: 한 번에 올려 두는 개수. scene: 물체 이름 목록(자리는 자동) 또는 [이름, 매트 X, 매트 Y]. 비우면 기본 12개",

@@ -188,6 +188,48 @@ def test_stop_and_look(cfg):
     finish(vis, w)
 
 
+def test_lying(cfg):
+    """누운 병: 영상으로 방향·몸통 위치를 찾아 몸통을 가로로 잡는다"""
+    import sim_world
+    rules = C.Rules(cfg["rule_text"])
+    total, missed, wrong = 0, [], []
+    for X, Y in [(-30, 230), (20, 250), (-50, 270), (30, 215), (0, 260)]:
+        for ang in range(0, 360, 30):
+            world = sim_world.SimWorld(dict(cfg, sim=dict(cfg["sim"], scene=[["vita500", X, Y, ang]])), seed=ang)
+            frame, dets = world.render(), world.detect()
+            if not dets:
+                continue
+            it = C.analyse(C.merge([], dets, cfg["conf"], cfg["cap_edge_px"]), rules, cfg, frame)[0]
+            total += 1
+            if not it.get("lying"):
+                missed.append((X, Y, ang))                # 판정 못 함 (선 병으로 다룸)
+            elif it["ok"] and world.grasp(it)[0] is None:
+                wrong.append((X, Y, ang, it["spec"]["roll"]))
+    # 카메라 쪽·반대쪽을 향해 누워 화면 가장자리에 걸린 병은 선 병과 구분할 수 없어 판정하지 않는다 (알려진 제한)
+    check("누운 병: 판정한 것은 모두 몸통을 축에 수직으로 잡음", total >= 50 and not wrong, "%d 배치, 틀림 %s" % (total, wrong))
+    check("누운 병: 판정 못 한 것은 멀어지는 방향(90·270도 부근)뿐", len(missed) <= total * 0.2 and all(a % 180 in (60, 90, 120) for _, _, a in missed),
+          "%d 배치 중 %d: %s" % (total, len(missed), missed))
+    import lying
+    stand = []
+    for X in range(-130, 131, 20):                        # 선 병을 화면 가장자리까지 세워 본다: 누운 병으로 보면 집게가 병 위로 내려온다
+        for Y in range(150, 351, 20):
+            world = sim_world.SimWorld(dict(cfg, sim=dict(cfg["sim"], scene=[["vita500", X, Y]])))
+            dets = world.detect()
+            if dets and lying.find(world.render(), dets[0]["box"], C.load_pick()._mapper()):
+                stand.append((X, Y))
+    check("누운 병: 선 병은 화면 어디에 세워도 누운 병으로 보지 않음", not stand, stand)
+    world = sim_world.SimWorld(dict(cfg, sim=dict(cfg["sim"], scene=["vita500", "defect_label", "paper_cup"])))
+    items = C.analyse(C.merge([], world.detect(), cfg["conf"], cfg["cap_edge_px"]), rules, cfg, world.render())
+    check("누운 병: 선 병·컵은 누운 병으로 보지 않음", len(items) == 3 and not any(i.get("lying") for i in items), [(i["cls"], bool(i.get("lying"))) for i in items])
+    for scene, name in (([["vita500", -30, 230, 30]], "정상 병 -> 우측"), ([["defect_label", 20, 250, 120]], "라벨 손상 병 -> 좌측")):
+        world, events, rules, vis, w = make(cfg, scene=scene)
+        w.request("connect")
+        w.request("sort", 1)
+        logs = wait_idle(w, events, 300, show=False)
+        check("누운 병 옮기기: %s" % name, world.truth_ok(0, rules) and any("누운 병 몸통" in l for l in logs), [l for l in logs if "[1]" in l or "끝." in l])
+        finish(vis, w)
+
+
 def test_step(cfg):
     world, events, rules, vis, w = make(cfg, smooth=False, scene=[["wood_cube", 0, 215]])
     t0 = time.time()
@@ -230,6 +272,7 @@ def main():
     test_stop_and_look(cfg)
     test_dry(cfg)
     test_sim_full(cfg)
+    test_lying(cfg)
     if a.step:
         test_step(cfg)
     if a.ui:

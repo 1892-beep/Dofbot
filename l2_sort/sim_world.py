@@ -26,6 +26,7 @@ SHORT = {"battery": "bat", "wood_cube": "cube", "eraser": "eras", "vita500": "vi
          "paper_cup": "cup"}
 # 작업대 자리 (매트 X 오른쪽, Y 정면 mm): 관측 자세 화면에 들어오고 팔이 닿는 곳
 SLOTS = [(-55, 215), (5, 210), (-60, 275), (0, 270), (40, 282), (50, 225)]
+LIE_LEN, LIE_BODY, LIE_R = 141.0, 95.0, 22.5       # 누운 병: 전체 길이, 몸통 길이, 몸통 반지름 (mm)
 DEFAULT_SCENE = ["wood_cube", "defect_dent", "vita500", "eraser", "defect_crush", "battery", "defect_stain",
                  "paper_cup", "defect_cap", "pingpong_ball", "defect_label", "wood_cube"]
 
@@ -40,9 +41,11 @@ class SimWorld(object):
         self.objs = []
         for n, e in enumerate(sim.get("scene") or DEFAULT_SCENE):
             if isinstance(e, (list, tuple)):                     # ["vita500", X, Y] 처럼 자리를 직접 준 물체
-                self.objs.append(dict(id=n, cls=e[0], X=float(e[1]), Y=float(e[2]), state="table", slot=None))
+                # 네 번째 값이 있으면 누운 병: (X, Y) 는 병 길이의 가운데, 값은 병목이 향하는 방향(매트 X 축 기준 deg)
+                self.objs.append(dict(id=n, cls=e[0], X=float(e[1]), Y=float(e[2]), state="table", slot=None,
+                                      lie=float(e[3]) if len(e) > 3 else None))
             else:
-                self.objs.append(dict(id=n, cls=e, X=None, Y=None, state="queue", slot=None))
+                self.objs.append(dict(id=n, cls=e, X=None, Y=None, state="queue", slot=None, lie=None))
         self.version = 0
         self._frame, self._frame_v = None, -1
         self.count0 = time.time()
@@ -74,7 +77,33 @@ class SimWorld(object):
     def table(self):
         return [o for o in self.objs if o["state"] == "table"]
 
+    def _lying_pts(self, o):
+        """누운 병의 겉면 점 (몸통 Ø45 x 95 mm + 병목 Ø28 x 46 mm). 반환: (몸통 점, 병목 점)"""
+        a = math.radians(o["lie"])
+        ux, uy = math.cos(a), math.sin(a)
+        bx, by = o["X"] - ux * LIE_LEN / 2.0, o["Y"] - uy * LIE_LEN / 2.0          # 바닥 끝
+        out = []
+        for t0, t1, r in ((0.0, LIE_BODY, LIE_R), (LIE_BODY, LIE_LEN, 14.0)):
+            pts = []
+            for t in (t0, t1):
+                for k in range(16):
+                    f = k * 2 * math.pi / 16
+                    pts.append([bx + ux * t - uy * r * math.cos(f), by + uy * t + ux * r * math.cos(f), LIE_R + r * math.sin(f)])
+            out.append(pts)
+        return out
+
+    def lying_target(self, o):
+        """누운 병의 바닥 끝과 축 방향 (매트 좌표)"""
+        a = math.radians(o["lie"])
+        return (o["X"] - math.cos(a) * LIE_LEN / 2.0, o["Y"] - math.sin(a) * LIE_LEN / 2.0), (math.cos(a), math.sin(a))
+
     def box_of(self, o):
+        if o.get("lie") is not None:
+            body, neck = self._lying_pts(o)
+            uv = self._project(body + neck)
+            uv[:, 0] = uv[:, 0].clip(0, 639)
+            uv[:, 1] = uv[:, 1].clip(0, 479)
+            return [uv[:, 0].min(), uv[:, 1].min(), uv[:, 0].max(), uv[:, 1].max()]
         r0, r1, h = self._dims(o["cls"])
         return self.P._cyl_box(o["X"], o["Y"], r0, r1, h)
 
@@ -92,17 +121,39 @@ class SimWorld(object):
 
     def grasp(self, item):
         """작업 스레드가 집게를 닫았을 때 부른다. 반환: (잡은 물체 id 또는 None, 실패 이유)"""
-        from calib_bridge import mat_to_base
+        from calib_bridge import mat_to_base, base_to_mat
+        import lying
         with self.lock:
             best, dist = None, 1e9
             for o in self.table():
-                x, y = mat_to_base(o["X"], o["Y"])
+                X, Y = o["X"], o["Y"]
+                if o.get("lie") is not None:                     # 누운 병은 몸통 가운데가 기준
+                    (bx, by), (ux, uy) = self.lying_target(o)
+                    X, Y = bx + ux * LIE_BODY / 2.0, by + uy * LIE_BODY / 2.0
+                x, y = mat_to_base(X, Y)
                 d = math.hypot(x - item["xy"][0], y - item["xy"][1])
                 if d < dist:
                     best, dist = o, d
             if best is None:
                 return None, "물체 없음"
             h = self._dims(best["cls"])[2]
+            if best.get("lie") is not None:
+                # 누운 병: 집는 점이 몸통 위(바닥 끝에서 15~90 mm, 축에서 tol 안)이고 손가락이 축에 수직(±20도)으로 닫혀야 한다
+                (bx, by), (ux, uy) = self.lying_target(best)
+                gX, gY = base_to_mat(*item["xy"])
+                t = (gX - bx) * ux + (gY - by) * uy
+                side = abs(-(gX - bx) * uy + (gY - by) * ux)
+                if item["spec"]["z"] > 2 * LIE_R:
+                    return None, "누운 병인데 선 병으로 잡으려 함 (집는 높이 %.0f)" % item["spec"]["z"]
+                if not 15 <= t <= 90 or side > self.tol:
+                    return None, "몸통을 벗어남 (바닥 끝에서 %.0f mm, 축에서 %.0f mm)" % (t, side)
+                want = lying.wrist_roll(item["xy"], best["lie"])
+                err = abs((item["spec"]["roll"] - want + 90.0) % 180.0 - 90.0)
+                if err > 20:
+                    return None, "손목 방향 오차 %.0f도" % err
+                best["state"] = "held"
+                self.version += 1
+                return best["id"], "누운 병 몸통 (바닥 끝에서 %.0f mm, 축에서 %.0f mm, 손목 오차 %.0f도)" % (t, side, err)
             if dist > self.tol:
                 return None, "중심 오차 %.0f mm (허용 %.0f)" % (dist, self.tol)
             if item["spec"]["z"] > h:
@@ -146,12 +197,18 @@ class SimWorld(object):
             th = [k * 2 * math.pi / 24 for k in range(24)]
             for o in sorted(self.table(), key=lambda o: -o["Y"]):               # 먼 것부터 그려 가까운 것이 위에
                 r0, r1, h = self._dims(o["cls"])
-                pts = [[o["X"] + r0 * math.cos(t), o["Y"] + r0 * math.sin(t), 0] for t in th] + \
-                      [[o["X"] + r1 * math.cos(t), o["Y"] + r1 * math.sin(t), h] for t in th]
-                hull = cv2.convexHull(self._project(pts).astype(np.int32))
                 base = C.DEFECT_BASE.get(o["cls"], o["cls"])
-                cv2.fillConvexPoly(f, hull, COLOR[base])
-                cv2.polylines(f, [hull], True, (30, 30, 30), 1)
+                if o.get("lie") is not None:                                     # 누운 병: 몸통과 병목을 따로 그린다
+                    for part in self._lying_pts(o):
+                        hull = cv2.convexHull(self._project(part).astype(np.int32))
+                        cv2.fillConvexPoly(f, hull, COLOR[base])
+                    h = 2 * LIE_R
+                else:
+                    pts = [[o["X"] + r0 * math.cos(t), o["Y"] + r0 * math.sin(t), 0] for t in th] + \
+                          [[o["X"] + r1 * math.cos(t), o["Y"] + r1 * math.sin(t), h] for t in th]
+                    hull = cv2.convexHull(self._project(pts).astype(np.int32))
+                    cv2.fillConvexPoly(f, hull, COLOR[base])
+                    cv2.polylines(f, [hull], True, (30, 30, 30), 1)
                 top = self._project([[o["X"], o["Y"], h]])[0]
                 u, v = int(min(620, max(4, top[0] - 14))), int(min(470, max(12, top[1])))
                 if o["cls"] != base:                                             # 불량 표시: 빨간 X
