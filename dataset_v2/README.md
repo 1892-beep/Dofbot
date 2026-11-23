@@ -47,16 +47,17 @@ n/p = 다음/이전(바뀐 것은 저장), e = 계획 기대 박스 표시, q = 
 
 ```bash
 python3 export_dataset.py --copy --out ~/dofbot_dataset/v2/colab    # 링크가 아닌 실제 파일로 dataset7/ 생성
-cd ~/dofbot_dataset/v2/colab && zip -qr dataset_v2_7cls.zip dataset7   # (data.yaml 의 path 는 /content/dataset_v2/dataset7)
+cd ~/dofbot_dataset/v2/colab && zip -qr dataset_v2_11cls.zip dataset11 && zip -qr dataset_v2_7cls.zip dataset7   # data.yaml 의 path 는 /content/dataset_v2/dataset11(또는 7)
 ```
 
 1. `colab/DOFBOT_v2_YOLOv5n.ipynb` 를 Google Colab 에서 열고 GPU(T4) 런타임을 고른다.
-2. 셀을 차례로 실행한다. 2번 셀에서 `dataset_v2_7cls.zip`(Windows `X:\dofbot_dataset\v2\colab\`)을 올린다. 1번 셀의 `EPOCHS`(기본 100)·`BATCH`(16)·`YOLOV5_REV`(비우면 최신 yolov5)를 바꿀 수 있다.
-   학습(T4 약 10~15분) → val 평가(클래스별 mAP, 혼동 행렬) → ONNX opset 12 내보내기(1×3×416×416 → 1×10647×12 확인, onnxruntime 추론 확인) → `dofbot_v2_results.zip` 내려받기.
+2. 셀을 차례로 실행한다. 2번 셀에서 `dataset_v2_11cls.zip`(Windows `X:\dofbot_dataset\v2\colab\`)을 올린다. 1번 셀의 `NUM_CLASSES`(기본 11 = 정상 6 + 불량 5. 7 이면 불량을 `defect` 하나로)·`EPOCHS`(기본 100)·`BATCH`(16)·`YOLOV5_REV`(비우면 최신 yolov5)를 바꿀 수 있다.
+   학습(T4 약 10~15분) → val 평가(클래스별 mAP, 혼동 행렬) → ONNX opset 12 내보내기(1×3×416×416 → 1×10647×(5+클래스 수) 확인, onnxruntime 추론 확인) → `dofbot_v2_results.zip` 내려받기.
 3. Jetson: `python3 ~/src/dataset_v2/install_model.py ~/dofbot_v2_results.zip` → `~/dofbot_ai/yolo_v5n_v2_날짜/` 에 풀고 해시·클래스표·크기를 확인한 뒤 `vision.py build` 로 FP16 엔진을 만든다(약 9분).
    끝나면 `yolo_check.py --model .../best.engine` 으로 카메라 검출을 확인한다. `pick_yolo.py`·`capture_ui.py` 도 `--model` 로 같은 엔진을 쓴다.
 
-- 클래스표는 `final_20261119_82tlth/contract.py` 의 `CLASSES`(7개, `pingpong_ball`)와 같아야 `vision.py` 가 받는다. 노트북이 `best.onnx.json` 에 그 순서로 쓴다.
+- 클래스표는 `final_20261119_82tlth/contract.py` 의 `CLASSES11`(11개) 또는 `CLASSES`(7개, 둘 다 `pingpong_ball`)와 같아야 `vision.py` 가 받는다. 노트북이 `best.onnx.json` 에 그 순서로 쓴다. 11클래스를 기본으로 하는 이유: 집기 방식은 품목(병·컵·공)으로 정해지는데 7클래스의 `defect` 는 품목을 알려 주지 않는다. 11→7(또는 정상/불량)은 실행 시 `contract.base_class()` 로 바로 줄일 수 있다.
+- `pick_yolo.py` 는 불량 5종을 같은 품목의 집기 값으로 집고 `DEFECT_BOX`(기본 center) 에 놓는다. 중앙 상자 좌표(`BOX["center"]`)는 아직 측정하지 않아 None 이며, 그동안 불량은 건너뛴다(`--defect-box left|right` 로 임시 지정 가능).
 - v2 에는 `wood_cube` 박스가 0개라 이 모델은 원목을 못 찾는다. 원목을 보충 촬영해 합친 뒤 다시 학습한다.
 - val 은 S25(시연 조명) 35장이다. 독립 test 는 없으므로 val mAP 는 참고값이다.
 
