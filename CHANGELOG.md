@@ -26,6 +26,7 @@
 - `dataset_v2/cap_check.py`: 병 뚜껑 유무를 YOLO 밖에서 색·형태로 판정하는 2단계 모듈. 병 박스 전경의 주축으로 길이 방향을 잡고 양 끝의 주황 비율(≥78 %)과 폭(몸통의 0.65 이하)으로 뚜껑 끝을 찾는다. 양 끝이 보이는데 뚜껑 끝이 없으면 `open`, 한쪽 끝이 화면 밖이면 보류. `apply()` 가 검출 목록의 vita500/defect_cap 을 덮어쓰며 `calib/homography/pick_yolo.py detect_all`·`yolo_check.py`(추적 안 되는 폴더)에 연결했다. 저장 사진 채점(라벨 박스): 뚜껑 유무를 아는 병 60개 중 35 맞음·1 반대(S23_sc29)·24 보류(거의 끝이 잘린 병). 엔진 검출 박스로 6장 확인(S32_sc05 YOLO vita500 → open 으로 정정). 실물 카메라 미시험. `l2_sort/sort_core.py merge()` 는 아직 연결 안 함.
 
 ### 변경
+- `l2_sort/sort_config.json` `grip_feel.squeeze` 3 → 5: 막힌 뒤 읽은 값 + 5° 로 쥔다(사용자 요청, 더 단단히). 탁구공에도 적용되고 물체별 닫는 한계는 넘지 않는다. 미시험: 실제 팔.
 - `l2_sort/sort_core.py` `merge`: 병(vita500 / defect_cap)의 뚜껑 유무를 YOLO 대신 `dataset_v2/cap_check.py`(병 길이 방향 양 끝의 주황 비율과 폭)로 정하도록 연결했다. cap → vita500(정상), open → defect_cap(결함), 한쪽 끝이 화면 밖(unknown) → vita500 + 판정 보류. 이전의 "박스 윗변이 화면 위 3 px 안이면 보류" 규칙은 영상이 없을 때(가상 장면)만 쓴다. 판정 한 번이 약 50 ms 라, 화면 미리보기에서는 박스가 8 px 안에서만 움직인 병의 판정을 다시 쓴다(옮기기 직전 검출은 항상 새로 판정). 결과 표 비고에 판정 근거를 적는다. 끄려면 `sort_config.json` 에 `"cap_check": false`. 시험: 실제 카메라 프레임(마커 매트 위 누운 뚜껑 있는 병)에서 YOLO 가 무엇이라 했든 cap → 정상·우측, 합성 영상으로 있음/없음/보류, `selftest_sort.py` 38/38. 미시험: 실물 뚜껑 없는 병, 실제 팔.
 
 ### 수정

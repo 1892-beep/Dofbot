@@ -99,7 +99,7 @@
     "start_back": 15,
     "step": 3,
     "lag": 4,
-    "squeeze": 3,
+    "squeeze": 5,
     "_all": "all: close_max 가 없는 물체도 close(목표값)까지 조금씩 닫되 막히면 멈춰 읽은 값 + squeeze 로 유지한다. start_back_all: 목표보다 이만큼 앞에서부터 조금씩 닫는다",
     "all": true,
     "start_back_all": 35
