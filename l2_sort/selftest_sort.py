@@ -261,6 +261,83 @@ def test_grip_feel():
     check("막힐 때까지 닫기: close_max 없는 물체는 정한 각도 그대로", [s[5] for s in run.sent] == [30, 122, 122, 30])
 
 
+def test_slots(cfg):
+    """상자 자리가 손목 각도 때문에 안 되면 다른 자리를 쓰고, 빈 자리부터 쓰는지 (2026-11-24 실물: 누운 병 r54, 좌측 3번째)"""
+    P = C.load_pick()
+    from calib_bridge import mat_to_base
+    xy = mat_to_base(0, 235)
+    spec = dict(P.OBJ["vita500"], name="defect_label", z=18, close=113, safe=100, drop=70, speed=1.0, off=(0, 0), roll=54, box="left")
+    spec.pop("ref", None)
+    it = dict(cls="defect_label", base="vita500", xy=xy, gp=P.grasp_point(xy[0], xy[1], spec), h=45, spec=spec, dest="left", ok=True, cost=1.0)
+    logs = []
+    got = C.plan_next([it], {"left": 2}, [], cfg, logs.append, {"left": [1, 1, 0, 0, 0, 0]})
+    check("상자 자리: 안 되는 3번째를 건너뛰고 4번째", got is not None and got[1]["slot"] == 3 and any("건너뜀" in l for l in logs), logs)
+    got = C.plan_next([it], {"left": 5}, [], cfg, None, {"left": [1, 1, 0, 1, 1, 0]})
+    check("상자 자리: 빈 자리가 모두 안 되면 적게 쓴 자리", got is not None and got[1]["slot"] == 0, got and got[1]["slot"])
+
+
+def test_stream(cfg):
+    """빈 손 연속 이동: 전체 흐름, 쓰기 무시 없음, 막힘·정지·떨어뜨림 감지"""
+    P = C.load_pick()
+    look = list(P.arm.LOOK) + [P.GRIP_OPEN]
+    world, events, rules, vis, w = make(cfg, scene=[["wood_cube", 0, 215]])
+    w.streaming, w.tscale = True, 1.0
+    w.request("connect")
+    w.request("sort", 1)
+    logs = wait_idle(w, events, 300, show=False)
+    arm = w.run_obj.bus.arm if w.run_obj else None
+    check("연속 이동: 큐브 하나 우측 상자", arm is not None and isinstance(w.run_obj, C.StreamRunner) and world.truth_ok(0, rules), logs[-2:])
+    if arm:
+        seq = [x for x in arm.writes if x[1] == 0]
+        # 가속·감속을 포함해 연속 구간에서 명령이 초당 약 10번 나가고, 속도가 상한을 넘지 않는다
+        speeds = [max(abs(q[2][i] - p[2][i]) for i in range(5)) / max(1e-3, q[0] - p[0]) for p, q in zip(seq, seq[1:]) if q[3] == 200 and p[3] == 200]
+        check("연속 이동: 명령이 이어지고 속도 상한 근처를 넘지 않음", len(speeds) > 15 and sorted(speeds)[int(len(speeds) * 0.9)] <= w.speed + 6,
+              "%d번, 90%% %.0f, 최대 %.0f deg/s" % (len(speeds), sorted(speeds)[int(len(speeds) * 0.9)] if speeds else 0, max(speeds or [0])))
+    finish(vis, w)
+    import threading
+
+    def runner():
+        stop = threading.Event()
+        return C.StreamRunner(20, lambda t: None, stop, C.fake_arm_factory(look), 1.0, cfg.get("stream")), stop
+    goal = [60, 110, 50, -20, 90, P.GRIP_OPEN]
+    run, stop = runner()
+    run.bus.arm.stops[1] = 80.0
+    try:
+        run.stream(goal)
+        why = "멈추지 않음"
+    except RuntimeError as e:
+        why = str(e)
+    check("연속 이동: 관절이 막히면 정지", "1번" in why and "정지" in why, why)
+    run, stop = runner()
+    threading.Timer(0.8, stop.set).start()
+    t0 = time.time()
+    try:
+        run.stream(goal)
+        got = None
+    except C.Stopped as e:
+        got = str(e)
+    a1 = run.bus.arm.angle(1)
+    time.sleep(0.6)
+    check("연속 이동: 정지 요청에 바로 멈춤", got is not None and time.time() - t0 < 2.2 and abs(run.bus.arm.angle(1) - a1) <= 3 and a1 > 65,
+          "%s 1번 %.0f°" % (got, a1))
+    run, stop = runner()
+    run.grip_ref = 100
+    run.bus.arm.push(6, 110)
+    run.readings = run.bus.read_all()
+    try:
+        run.go(look[:5] + [114], (5,), look[:5] + [114], True)
+        why = None
+    except C.Stopped as e:
+        why = str(e)
+    check("떨어뜨림: 쥔 뒤 집게가 더 닫히면 정지", why is not None and "떨어뜨림" in why, why)
+    run, stop = runner()
+    run.grip_ref = 112
+    run.bus.arm.push(6, 110)
+    run.readings = run.bus.read_all()
+    run.go(look[:5] + [114], (5,), look[:5] + [114], True)
+    check("떨어뜨림: 2도 변화로는 멈추지 않음", True)
+
+
 def test_cap(cfg):
     """merge 가 병의 뚜껑 유무를 cap_check(색·형태)로 정하는지: 합성 영상의 갈색 병 + 주황 뚜껑"""
     import cv2
@@ -335,6 +412,8 @@ def main():
     test_sim_full(cfg)
     test_lying(cfg)
     test_grip_feel()
+    test_slots(cfg)
+    test_stream(cfg)
     test_cap(cfg)
     if a.step:
         test_step(cfg)

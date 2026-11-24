@@ -101,6 +101,13 @@
     "lag": 4,
     "squeeze": 3
   },
+  "stream": {
+    "_설명": "--stream: 빈 손으로 높은 곳을 지나는 구간만 이어서 움직인다. carry_speed 물체를 든 동안의 속도 상한(deg/s), drop_deg 쥔 뒤 집게가 이만큼(deg) 더 닫히면 떨어뜨림 의심으로 정지, tol 연속 이동 중 예상 위치와의 차이 허용(deg), z_min 연속 이동을 허용할 그리퍼 끝 높이(mm)",
+    "carry_speed": 15,
+    "drop_deg": 4,
+    "tol": 15,
+    "z_min": 40
+  },
   "learned": null,
   "sim": {
     "_설명": "--sim 가상 장면. tol_mm: 추정 중심이 실제 중심에서 이 안이면 잡은 것으로 봄. on_table: 한 번에 올려 두는 개수. scene: 물체 이름 목록(자리는 자동) 또는 [이름, 매트 X, 매트 Y]. 비우면 기본 12개",

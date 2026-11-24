@@ -128,10 +128,12 @@ class SortUI(object):
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x", pady=(4, 0))
         self.var_smooth = tk.BooleanVar(value=self.worker.smooth)
+        self.var_stream = tk.BooleanVar(value=self.worker.streaming)
         self.var_pause = tk.BooleanVar(value=self.worker.pause)
         kw = dict(bg=BG, fg=TEXT, selectcolor=PANEL, activebackground=BG, activeforeground=TEXT, font=f(9))
         tk.Checkbutton(row, text="관절 함께 이동 (write6, 예외 모드 · 다시 연결하면 적용)", variable=self.var_smooth,
                        command=self.on_smooth, **kw).pack(side="left")
+        tk.Checkbutton(row, text="빈 손 구간 연속 이동 (stream)", variable=self.var_stream, command=self.on_stream, **kw).pack(side="left")
         tk.Checkbutton(row, text="내려가기·들어올리기 전 확인", variable=self.var_pause, command=self.on_pause, **kw).pack(side="left")
         self.state_text = tk.StringVar(value="팔 연결 안 됨")
         tk.Label(right, textvariable=self.state_text, bg=PANEL, fg=AMBER, font=f(11, True), anchor="w", padx=8, pady=5).pack(fill="x", pady=(6, 8))
@@ -232,6 +234,11 @@ class SortUI(object):
 
     def on_smooth(self):
         self.worker.smooth = bool(self.var_smooth.get())
+        if self.state.get("connected"):
+            self.log("이동 방식 변경은 '팔 연결'을 다시 누르면 적용됩니다.")
+
+    def on_stream(self):
+        self.worker.streaming = bool(self.var_stream.get())
         if self.state.get("connected"):
             self.log("이동 방식 변경은 '팔 연결'을 다시 누르면 적용됩니다.")
 
@@ -367,7 +374,7 @@ class SortUI(object):
         if not s["connected"]:
             text = "팔 연결 안 됨" if s["busy"] is None else "연결 중"
         elif s["busy"] is None:
-            text = "대기 (팔 연결됨, %s)" % ("관절 함께 이동" if s["smooth"] else "한 관절씩")
+            text = "대기 (팔 연결됨, %s)" % ("빈 손 연속 이동" if s.get("stream") else ("관절 함께 이동" if s["smooth"] else "한 관절씩"))
         else:
             text = "동작 중: %s" % (s["stage"] or s["busy"])
         c = s.get("counts") or {}
@@ -432,6 +439,7 @@ def main():
     p.add_argument("--execute", action="store_true", help="실제 팔을 움직인다 (없으면 가짜 팔)")
     p.add_argument("--sim", action="store_true", help="가상 장면 + 가짜 팔 (카메라·모델도 쓰지 않음)")
     p.add_argument("--smooth", action="store_true", help="경유점마다 관절을 함께 보낸다 (write6, 이동 규칙의 예외 모드)")
+    p.add_argument("--stream", action="store_true", help="빈 손으로 높은 곳을 지나는 구간만 멈추지 않고 이어서 움직인다 (이동 규칙의 예외 모드)")
     p.add_argument("--speed", type=float, default=20.0, help="관절 속도 deg/s (상한 30)")
     p.add_argument("--model", default=None, help="YOLO 엔진 (기본: 가장 최근 v2 모델, 없으면 초기 모델)")
     p.add_argument("--config", default=C.CONFIG_PATH)
@@ -468,6 +476,7 @@ def main():
     worker = C.SortWorker(events, vision, cfg, mode=mode, world=world, smooth=a.smooth, speed=min(30.0, a.speed),
                           tscale=a.sim_fast if mode == "sim" else 1.0)
     worker.pause = a.pause
+    worker.streaming = a.stream
     ui = holder["ui"] = SortUI(root, a, cfg, camera, vision, worker, events)
     if changed:
         ui.log("sort_config.json 으로 바꾼 값: " + ", ".join(changed))

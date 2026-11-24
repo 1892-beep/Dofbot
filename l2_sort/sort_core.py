@@ -419,9 +419,10 @@ def same_object(a, b, tol=30.0):
         math.hypot(a["xy"][0] - b["xy"][0], a["xy"][1] - b["xy"][1]) <= tol
 
 
-def plan_next(items, counts, fails, cfg, log=None):
+def plan_next(items, counts, fails, cfg, log=None, slot_uses=None):
     """다음에 옮길 물체와 경로. 비용이 작은 것부터 보되, 길이 막혔거나 경로 검사에 걸리면 다음 후보로 넘어간다.
-    반환: (물체, 집기 값, 계획) 또는 None"""
+    상자 자리는 가장 적게 쓴 것부터 보고, 닿지 않으면 다른 자리를 시도한다(slot_uses = {상자: [자리별 놓은 횟수]}).
+    반환: (물체, 집기 값(spec["slot"] = 상자 자리), 계획) 또는 None"""
     P = load_pick()
     look = list(P.arm.LOOK) + [P.GRIP_OPEN]
     for it in sorted([i for i in items if i["ok"]], key=lambda i: i["cost"]):
@@ -435,12 +436,30 @@ def plan_next(items, counts, fails, cfg, log=None):
             if P.grasp_point(it["xy"][0], it["xy"][1], spec) is None:
                 why = "가는 길의 키 큰 물체를 넘을 높이(%.0f mm)에 닿지 않음" % safe
         if why is None:
-            try:
-                plan = P.with_orders(P.plan_path(it["xy"][0], it["xy"][1], spec, counts.get(spec["box"], 0)), look)
-                bad = P.check_path(plan, look)
-                why = bad[0] if bad else None
-            except RuntimeError as e:
-                why = str(e)
+            n = len(P.BOX_SLOTS)
+            uses = (slot_uses or {}).get(spec["box"])
+            first = counts.get(spec["box"], 0) % n
+            order = sorted(range(n), key=lambda k: (uses[k], k)) if uses else [(first + k) % n for k in range(n)]
+            skipped = []
+            for slot in order:
+                try:
+                    plan = P.with_orders(P.plan_path(it["xy"][0], it["xy"][1], spec, slot), look)
+                    bad = P.check_path(plan, look)
+                    why = bad[0] if bad else None
+                    retry = why is not None and why.startswith(("상자", "놓기", "관측"))
+                except RuntimeError as e:
+                    why = str(e)
+                    retry = why.startswith("갈 수 없는 위치")          # 상자 자리나 들고 가는 길. 물체 자체가 닿지 않으면 다른 자리도 소용없다
+                if why is None:
+                    spec["slot"] = slot
+                    break
+                skipped.append("%d번째(%s)" % (slot + 1, why))
+                if not retry:
+                    break
+            if why is None and skipped and log:
+                log("  %s 상자 자리 건너뜀: %s -> %d번째 자리 사용" % (DEST_KO.get(spec["box"], spec["box"]), ", ".join(skipped), spec["slot"] + 1))
+            elif why is not None and len(skipped) > 1:
+                why = "%s 상자의 모든 자리에 놓을 수 없음: %s" % (DEST_KO.get(spec["box"], spec["box"]), ", ".join(skipped))
         if why is None:
             return it, spec, plan
         it["note"] = why
@@ -622,6 +641,117 @@ class FlowRunner(object):
                 self.lock_file.close()
 
 
+STREAM = {"tick": 0.1, "ahead": 0.2, "tol": 15.0, "carry_speed": 15.0, "drop_deg": 4, "z_min": 40.0}
+# sort_config.json 의 stream 으로 바꾼다. tick 명령 간격(초), ahead 몇 초 뒤의 위치를 목표로 보낼지, tol 읽은 각도와 예상 차이 허용(deg),
+# carry_speed 물체를 든 동안의 속도 상한(deg/s), drop_deg 쥔 뒤 6번이 이만큼 더 닫히면 떨어뜨림 의심, z_min 연속 이동을 허용할 끝 높이(mm)
+
+
+class StreamRunner(FlowRunner):
+    """--stream: 빈 손으로 높은 곳을 지나는 구간(물체 위로, 상자 위 -> 관측 자세)만 멈추지 않고 이어서 움직인다.
+    나머지(내려가기, 집기, 들고 이동, 놓기, 상자에서 올라오기)는 FlowRunner 처럼 경유점마다 읽어 확인한다.
+    src/CLAUDE.md 이동 규칙의 예외 모드. 연속 구간의 감시는 매 간격 관절 하나씩이라 관절마다 약 0.6 초에 한 번이다."""
+
+    def __init__(self, speed, log, stop, arm_factory=None, tscale=1.0, opt=None):
+        FlowRunner.__init__(self, speed, log, stop, arm_factory, tscale)
+        self.opt = dict(STREAM)
+        self.opt.update({k: v for k, v in (opt or {}).items() if not k.startswith("_")})
+        self.grip_ref = None                                          # 물체를 쥔 직후 읽은 6번 각도 (쥐고 있지 않으면 None)
+
+    def go(self, s6, order, prev, carrying):
+        speed = self.speed
+        if carrying:
+            self.speed = min(speed, float(self.opt["carry_speed"]))
+        try:
+            now = FlowRunner.go(self, s6, order, prev, carrying)
+        finally:
+            self.speed = speed
+        if carrying and self.grip_ref is not None and now[5] - self.grip_ref >= self.opt["drop_deg"]:
+            time.sleep(0.1 / self.tscale)                             # 한 번 튄 값일 수 있으니 다시 읽어 확인
+            self.readings[6] = self.bus.read(6)
+            g = self.angles()[5]
+            if g is None:
+                raise RuntimeError("6번 각도를 읽지 못해 정지")
+            if g - self.grip_ref >= self.opt["drop_deg"]:
+                raise Stopped("떨어뜨림 의심: 집게가 쥔 직후 %d° 에서 %d° 로 더 닫힘" % (self.grip_ref, g))
+        return now
+
+    def can_stream(self, rows, prev):
+        """이 구간을 이어서 움직여도 되는가: 집게가 그대로이고, 관절 직선으로 갈 때 끝이 z_min 아래로 내려가지 않는다."""
+        P = load_pick()
+        goal = rows[-1][0]
+        cur = self.angles()
+        if any(v is None for v in cur) or any(abs(r[0][5] - prev[5]) > 0 for r in rows) or abs(cur[5] - goal[5]) > self._tol:
+            return False
+        pts = [[c + (g - c) * k / 40.0 for c, g in zip(cur, goal)] for k in range(41)]
+        zs = [P.tip_z(p) for p in pts]
+        return min(zs) >= self.opt["z_min"] and min(zs) >= min(zs[0], zs[-1]) - P.Z_DIP
+
+    def _halt(self):
+        """읽은 위치에 멈춘다. 못 읽은 관절이 있으면 명령을 보내지 않는다(진행 중인 명령은 ahead 초 안에 끝난다)."""
+        self.readings = self.bus.read_all()
+        now = self.angles()
+        if all(v is not None for v in now):
+            self.bus.write6({j: int(now[j - 1]) for j in self.joints}, 200)
+        return now
+
+    def stream(self, goal):
+        """현재 위치 -> goal 을 관절 직선으로, 시작과 끝만 가감속(3t^2-2t^3, 최고 속도 = speed)해 이어서 움직인다."""
+        o, ts = self.opt, self.tscale
+        a = [float(v) for v in self.angles()]
+        b = [float(v) for v in goal]
+        b[5] = a[5] if abs(a[5] - b[5]) <= self._tol else b[5]          # 집게는 그대로 둔다
+        dur = max(0.3, 1.5 * max(abs(q - p) for p, q in zip(a[:5], b[:5])) / self.speed)
+
+        def at(t):
+            u = min(1.0, max(0.0, t / dur))
+            f = u * u * (3 - 2 * u)
+            return [p + (q - p) * f for p, q in zip(a, b)]
+
+        hist, joint = [], 1
+        t0 = last = time.monotonic()
+        ahead_ms = max(20, int(o["ahead"] * 1000 / ts))
+        while True:
+            if self.stop.is_set():
+                self._halt()
+                raise Stopped("정지 요청: 연속 이동 중 멈춤")
+            now_t = time.monotonic()
+            if (now_t - last) * ts > 3 * o["tick"]:                     # 늦어진 만큼 시계를 늦춰 목표가 건너뛰지 않게 한다
+                t0 += (now_t - last) - o["tick"] / ts
+            last = now_t
+            t = (now_t - t0) * ts
+            target = at(t + o["ahead"])
+            self.bus.write6({j: int(round(target[j - 1])) for j in self.joints}, ahead_ms)
+            if t >= dur:
+                break
+            r = self.bus.read(joint)                                    # 매 간격 관절 하나씩
+            self.readings[joint] = r
+            if r["status"] != "ok":
+                self._halt()
+                raise RuntimeError("연속 이동 중 %d번 각도를 읽지 못해 정지 (%s)" % (joint, r["status"]))
+            want = at((time.monotonic() - t0) * ts)[joint - 1]
+            if joint != 6 and abs(r["angle"] - want) > o["tol"]:
+                self._halt()
+                raise RuntimeError("연속 이동 중 %d번 예상 %d° 인데 %d° - 명령이 무시되었거나 막힘, 정지" % (joint, want, r["angle"]))
+            joint = joint % 6 + 1
+            time.sleep(max(0.0, o["tick"] / ts - (time.monotonic() - now_t)))
+        goal_i = [int(v) for v in goal[:5]] + [int(round(b[5]))]
+        self.bus.write6({j: goal_i[j - 1] for j in self.joints}, ahead_ms)
+        for k in range(GRIP_WAIT_N + 1):
+            time.sleep(max(o["ahead"], 0.3) / ts)
+            self.readings = self.bus.read_all()
+            now = self.angles()
+            if any(v is None for v in now):
+                raise RuntimeError("각도를 읽지 못한 관절이 있어 정지: %s" % now)
+            bad = [i for i in range(5) if abs(now[i] - goal_i[i]) > self._tol]
+            if not bad:
+                return now
+            if self.stop.is_set():
+                self._halt()
+                raise Stopped("정지 요청: 연속 이동 끝에서 멈춤")
+        self._halt()
+        raise RuntimeError("%d번 목표 %d° 인데 %d° - 명령이 무시되었거나 막힘, 정지" % (bad[0] + 1, goal_i[bad[0]], now[bad[0]]))
+
+
 GRIP_FEEL = {"start_back": 15, "step": 3, "lag": 4, "squeeze": 3}    # 막힐 때까지 닫기 (deg). sort_config.json 의 grip_feel 로 바꾼다
 
 
@@ -668,6 +798,12 @@ def run_plan(plan, start, run, on_label=None, feel=None):
             carrying = True
         elif label.startswith("놓기"):
             carrying, hold = False, None
+            if hasattr(run, "grip_ref"):
+                run.grip_ref = None
+        if not carrying and hasattr(run, "stream") and label.startswith(("물체 위", "관측 자세 (")) and run.can_stream(rows, prev):
+            run.stream(rows[-1][0])                                    # 빈 손으로 높은 곳을 지나는 구간만 이어서
+            prev = list(rows[-1][0])
+            rows = []
         for s6, order, _ in rows:
             if feel and label.startswith("집기"):
                 hold = close_until_blocked(run, s6, prev, feel[0], feel[1], feel[2])
@@ -676,6 +812,8 @@ def run_plan(plan, start, run, on_label=None, feel=None):
             if not (feel and label.startswith("집기")):
                 run.go(s6, order, prev, carrying)
             prev = list(s6)
+        if label.startswith("집기") and hasattr(run, "grip_ref"):
+            run.grip_ref = run.angles()[5]
         if on_label:
             on_label(label, "after")
     return prev
@@ -842,13 +980,13 @@ class SortWorker(threading.Thread):
         self.events, self.vision, self.cfg, self.mode, self.world = events, vision, cfg, mode, world
         self.smooth, self.speed, self.tscale = smooth, speed, tscale
         self.pause = False
+        self.streaming = False                     # True 면 --stream (StreamRunner). smooth 보다 우선한다
         self.start_pose = start_pose
         self.stop = threading.Event()
         self.cmds = queue.Queue()
         self.run_obj = None
         self.busy = None
-        self.counts = {"right": 0, "left": 0, "center": 0}
-        self.rows, self.fails = [], []
+        self.reset_results()
         self.stage = ""
 
     # ---- 화면 스레드에서 ----
@@ -859,6 +997,7 @@ class SortWorker(threading.Thread):
         self.cmds.put((name, args))
 
     def reset_results(self):
+        self.slot_uses = {k: [0] * len(load_pick(self.mode == "execute").BOX_SLOTS) for k in ("right", "left", "center")}
         self.counts = {"right": 0, "left": 0, "center": 0}
         self.rows, self.fails = [], []
 
@@ -868,7 +1007,7 @@ class SortWorker(threading.Thread):
 
     def state(self):
         self.events.put(("state", dict(connected=self.run_obj is not None, busy=self.busy, stage=self.stage,
-                                       mode=self.mode, smooth=self.smooth, counts=dict(self.counts))))
+                                       mode=self.mode, smooth=self.smooth, stream=self.streaming, counts=dict(self.counts))))
 
     def emit_row(self, row):
         self.events.put(("row", dict(row, stages=dict(row["stages"]))))
@@ -930,13 +1069,15 @@ class SortWorker(threading.Thread):
         factory = None
         if self.mode != "execute":
             factory = fake_arm_factory(self.start_pose or (list(P.arm.LOOK) + [P.GRIP_OPEN]))
-        if self.smooth:
+        if self.streaming:
+            self.run_obj = StreamRunner(self.speed, self.log, self.stop, factory, self.tscale, self.cfg.get("stream"))
+        elif self.smooth:
             self.run_obj = FlowRunner(self.speed, self.log, self.stop, factory, self.tscale)
         else:
             self.run_obj = StepRunner(self.speed, self.log, self.stop, factory)
         ang = self.run_obj.angles()
         self.log("팔 연결됨 (%s, %s). 1~6번 각도 %s. 이동 명령은 보내지 않았습니다."
-                 % ("실제 팔" if self.mode == "execute" else "가짜 팔", "함께 이동(write6)" if self.smooth else "한 관절씩", ang))
+                 % ("실제 팔" if self.mode == "execute" else "가짜 팔", "빈 손 연속 이동(stream)" if self.streaming else ("함께 이동(write6)" if self.smooth else "한 관절씩"), ang))
         if not self.run_obj.usable():
             self.log("위치를 모르는 관절이 있습니다. 움직이지 않습니다.")
         elif not at_look(ang):
@@ -1000,6 +1141,8 @@ class SortWorker(threading.Thread):
                 self.fails.append(dict(base=row["item"]["base"], xy=row["item"]["xy"], n=1))
         elif st["분류"] == "O":
             self.counts[row["dest"]] += 1
+            if row.get("slot") is not None:
+                self.slot_uses[row["dest"]][row["slot"]] += 1
         self.emit_row(row)
 
     def do_sort(self, limit):
@@ -1019,14 +1162,14 @@ class SortWorker(threading.Thread):
             if done >= limit:
                 break
             self.log("검출 %d개: %s" % (len(items), ", ".join("%s %.2f" % (KO.get(i["cls"], i["cls"]), i["score"]) for i in items) or "없음"))
-            nxt = plan_next(items, self.counts, self.fails, self.cfg, self.log)
+            nxt = plan_next(items, self.counts, self.fails, self.cfg, self.log, self.slot_uses)
             if nxt is None:
                 left = [i for i in items if i["dest"] not in (None, "skip")]
                 self.log("더 옮길 물체가 없습니다." + (" 남은 물체: " + ", ".join("%s(%s)" % (KO.get(i["cls"], i["cls"]), i["note"]) for i in left) if left else ""))
                 break
             it, spec, plan = nxt
             row = dict(n=len(self.rows) + 1, cls=it["cls"], name=KO.get(it["cls"], it["cls"]), status=it["status"],
-                       dest=it["dest"], item=it, note="", stages={"인식": "O", "이동": "", "파지": "", "분류": ""})
+                       dest=it["dest"], slot=spec.get("slot"), item=it, note="", stages={"인식": "O", "이동": "", "파지": "", "분류": ""})
             if it["guessed"]:
                 row["note"] = "품목 추정: %s" % KO.get(it["base"], it["base"])
             if it["cap_unknown"]:

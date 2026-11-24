@@ -23,6 +23,7 @@ python3 ~/src/l2_sort/sort_ui.py --sim --smooth     # 1) 가상 장면 + 가짜 
 python3 ~/src/l2_sort/sort_ui.py                    # 2) 실제 카메라·YOLO + 가짜 팔. 검출·좌표·순서·계획만 확인 (팔은 안 움직임)
 python3 ~/src/l2_sort/sort_ui.py --execute          # 3) 실제 팔, 한 번에 한 관절 (물체 하나 약 2분)
 python3 ~/src/l2_sort/sort_ui.py --execute --smooth # 3') 실제 팔, 경유점마다 관절을 함께 보냄 (pick_yolo --smooth 와 같은 예외 모드, 약 25초)
+python3 ~/src/l2_sort/sort_ui.py --execute --stream # 3'') 실제 팔, 빈 손 구간만 멈추지 않고 이어서, 나머지는 경유점마다 확인 (예외 모드, 실물 미시험)
 ```
 
 순서: **팔 연결**(1~6번 읽기만) → **관측 자세로**(관측 자세가 아닐 때) → 규칙 확인 → **분류 시작** 또는 **한 개만**.
