@@ -61,7 +61,7 @@ DEFAULT_CONFIG = {
     "learned": None,             # 시뮬레이션 학습 정책 파일 (pick_yolo --learned 와 같음)
     "sim": {"tol_mm": 12, "jitter_px": 1.5, "on_table": 5, "scene": []},
 }
-OBJECT_KEYS = ("h", "z", "close", "close_max", "roll", "safe", "drop", "off", "speed", "rim_r", "r", "r_top")
+OBJECT_KEYS = ("h", "z", "close", "close_max", "roll", "safe", "drop", "off", "reach", "speed", "rim_r", "r", "r_top")
 
 PY = None
 
@@ -216,6 +216,8 @@ def apply_config(cfg):
             raise ValueError("%s: 서보6 닫힘 %s 가 0~180 밖" % (name, o["close"]))
         if o.get("close_max") is not None and not int(o["close"]) <= int(o["close_max"]) <= 180:
             raise ValueError("%s: close_max %s 는 close(%s) 이상 180 이하여야 함" % (name, o["close_max"], o["close"]))
+        if abs(float(o.get("reach") or 0)) > 30:
+            raise ValueError("%s: reach %s 가 -30 ~ 30 밖" % (name, o["reach"]))
         if not (5 <= o["z"] <= o["safe"] and o["drop"] >= 5):
             raise ValueError("%s: 높이 값 오류 (5 <= z <= safe, drop >= 5 이어야 함): z %s, drop %s, safe %s"
                              % (name, o["z"], o["drop"], o["safe"]))
@@ -244,7 +246,7 @@ def dump_objects():
     out = {}
     for n in NORMAL:
         o = P.OBJ[n]
-        out[n] = {k: (list(o[k]) if k == "off" else o[k]) for k in ("z", "close", "close_max", "roll", "safe", "drop", "off", "speed", "rim_r") if k in o}
+        out[n] = {k: (list(o[k]) if k == "off" else o[k]) for k in ("z", "close", "close_max", "roll", "safe", "drop", "off", "reach", "speed", "rim_r") if k in o}
     return out
 
 
@@ -313,6 +315,16 @@ def guess_base(box):
 LYING_CACHE_PX = 8     # 화면 미리보기: 박스가 이 픽셀 안에서만 움직였으면 누운 병 판정·좌표 계산을 다시 하지 않는다
 
 
+def reach_off(xy, spec):
+    """spec 의 off(매트 [X 오른쪽, Y 정면] mm)에 reach(1번 서보가 향한 방향으로 더 뻗는 mm)를 더한 집는 점 보정"""
+    ox, oy = spec.get("off") or (0, 0)
+    r = float(spec.get("reach") or 0)
+    d = math.hypot(xy[0], xy[1])
+    if r and d:
+        ox, oy = ox - r * xy[1] / d, oy + r * xy[0] / d          # 로봇 (x 정면, y 왼쪽) -> 매트 (X 오른쪽, Y 정면)
+    return (ox, oy)
+
+
 def analyse(dets, rules, cfg, frame=None, cache=None):
     """검출 목록 -> 물체 목록. 물체마다 판정(정상/결함), 품목, 좌표, 목적 상자, 집는 점, 비용(순서 기준)을 붙인다.
     frame 을 주면 병이 누웠는지 영상으로 판정해(lying.find) 누운 병은 몸통을 위에서 가로로 잡는 값으로 바꾼다.
@@ -359,6 +371,7 @@ def analyse(dets, rules, cfg, frame=None, cache=None):
             it.update(lying=ly, h=2 * lcfg["radius_mm"])
         else:
             it["xy"] = xy
+            spec["off"] = reach_off(xy, spec)
         it["mat"] = base_to_mat(*it["xy"])
         dest = rules.resolve(status, base, cls)
         it["dest"] = dest

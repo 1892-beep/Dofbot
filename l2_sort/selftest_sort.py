@@ -8,6 +8,7 @@
 """
 from __future__ import print_function
 import argparse
+import math
 import os
 import sys
 import time
@@ -285,6 +286,23 @@ def test_slots(cfg):
     check("상자 자리: 빈 자리가 모두 안 되면 적게 쓴 자리", got is not None and got[1]["slot"] == 0, got and got[1]["slot"])
 
 
+def test_reach():
+    """reach: 1번 서보 방향은 그대로 두고 거리만 는다"""
+    P = C.load_pick()
+    ok, got = True, []
+    for xy in ((215.0, 85.0), (215.0, -59.0), (210.0, 0.0), (150.0, 190.0)):
+        s = dict(P.OBJ["pingpong_ball"], off=(0, 0), reach=8)
+        s["off"] = C.reach_off(xy, s)
+        g = P.grasp_point(xy[0], xy[1], s)
+        d = math.hypot(g[0], g[1]) - math.hypot(*xy)
+        da = math.degrees(math.atan2(g[1], g[0]) - math.atan2(xy[1], xy[0]))
+        got.append((round(d, 2), round(da, 2)))
+        ok = ok and abs(d - 8) < 0.01 and abs(da) < 0.01
+    check("reach: 1번 서보 방향으로 8 mm 만 멀어짐", ok, got)
+    check("reach: 설정 값 (탁구공 8, 찌그러진 공은 off 만)", (P.OBJ["pingpong_ball"].get("reach"), P.OBJ["defect_dent"].get("reach"),
+          P.OBJ["defect_dent"].get("off")) == (8, 0, (0, 10)))
+
+
 def test_stream(cfg):
     """빈 손 연속 이동: 전체 흐름, 쓰기 무시 없음, 막힘·정지·떨어뜨림 감지"""
     P = C.load_pick()
@@ -432,6 +450,7 @@ def main():
     test_lying(cfg)
     test_grip_feel()
     test_slots(cfg)
+    test_reach()
     test_stream(cfg)
     test_cap(cfg)
     if a.step:
