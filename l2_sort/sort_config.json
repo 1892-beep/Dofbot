@@ -80,7 +80,8 @@
       "safe": 135,
       "drop": 120,
       "speed": 1.0,
-      "rim_r": 35
+      "rim_r": 35,
+      "off": [0, 5]
     }
   },
   "lying": {
