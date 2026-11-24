@@ -8,6 +8,7 @@ plan_config.yaml 의 세션(조명)·격자·물체·장면 비율대로 장면�
     python3 make_plan.py                # plan.csv 가 이미 있으면 덮어쓰지 않는다
     python3 make_plan.py --force        # 다시 만든다 (이미 찍은 장면의 계획이 바뀔 수 있으니 촬영 전에만)
     python3 make_plan.py --config plan_config_supp.yaml --append   # 보충 세션(S31~)을 기존 계획 뒤에 보탠다
+    python3 make_plan.py --config plan_config_wood.yaml --append   # 원목 보충 세션(S41~). 설정의 focus 물체가 매 장면에 든다
     python3 make_plan.py --root 폴더    # 설정의 root 대신
 """
 from __future__ import print_function
@@ -51,6 +52,23 @@ class Planner(object):
             self.base[n] = n
         self.cells = [r + c for r in cfg["grid"]["rows"] for c in cfg["grid"]["cols"]]
         self.angles = list(cfg["angles"])
+        # focus: 배경이 아닌 모든 장면에 이 목록의 물체를 하나 이상 넣는다 (보충 촬영에서 특정 품목을 매 장면에 넣을 때)
+        self.focus = [f for f in cfg.get("focus", []) or []]
+        bad = [f for f in self.focus if f not in self.objects]
+        if bad:
+            sys.exit("focus 의 물체가 objects 에 없음: {}".format(bad))
+
+    def with_focus(self, items):
+        """focus 물체가 하나도 없으면 하나를 더한다. focus_both 확률로 나머지 focus 물체도 더한다 (정상·불량 큐브가 함께 든 장면)."""
+        if not self.focus or not items:
+            return items
+        # 앞에 넣는다: place() 가 자리를 못 찾으면 목록 끝에서부터 물체를 줄이므로 focus 물체는 남는다
+        if not any(it in self.focus for it in items):
+            items = [self.rng.choice(self.focus)] + items
+        rest = [f for f in self.focus if f not in items]
+        if rest and self.rng.random() < float(self.cfg.get("focus_both", 0.0)):
+            items = [self.rng.choice(rest)] + items
+        return items
 
     def extras(self, used, k):
         bases = set(self.base[u] for u in used)
@@ -58,6 +76,9 @@ class Planner(object):
         return self.rng.sample(pool, min(k, len(pool)))
 
     def items_for(self, kind, arg=None):
+        return self.with_focus(self._items_for(kind, arg))
+
+    def _items_for(self, kind, arg=None):
         rng = self.rng
         if kind == "background":
             return []
@@ -134,7 +155,7 @@ class Planner(object):
         for _ in range(int(mix.get("background", 0))):
             scenes.append(("background", []))
         body = []
-        singles = list(self.objects)
+        singles = list(self.focus) if self.focus else list(self.objects)   # focus 가 있으면 단독 장면도 그 물체만
         self.rng.shuffle(singles)
         for it in singles[:int(mix.get("single", 0))]:
             body.append(("single", self.items_for("single", it)))

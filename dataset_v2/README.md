@@ -82,6 +82,23 @@ python3 export_dataset.py --copy --out ~/dofbot_dataset/v2/colab && cd ~/dofbot_
 1차 촬영분(S21~S25)은 이 규칙 전에 라벨해서 잘린 병에 `defect_cap` 이 섞여 있었고, 그 모순 때문에 모델이 뚜껑 차이를 배우지 못했다(2026-11-24). `relabel_cut_bottles.py` 가 잘린 병(윗변 3픽셀 안)의 `defect_cap` 을 `vita500` 으로 바꾼다(`--apply`). 라벨을 손으로 고친 뒤에는 한 번 더 돌려 규칙을 지킨다.
 그래도 안 되면 입력 크기를 416→640 으로 올리는 방법이 남아 있다(`vision.py` 의 SIZE 와 출력 행 수 10647→25200 을 함께 바꿔야 함).
 
+## 원목 보충 촬영 (`plan_config_wood.yaml`, S41~S42)
+
+v2 본편(S21~S33)에는 원목큐브(1)·원목큐브_얼룩(9)이 실물이 없어 0개였고, 아래 보조 사진(휴대폰)만으로 학습했다. 실물(한 변 30 mm)이 생겨
+Jetson 카메라·관측 자세·같은 배경으로 다른 10종과 섞어 찍는다. 조명 2가지(형광등, 시연 조명), 세션당 20장 = 40장, 계획 박스 168개
+(원목큐브 32, 원목큐브_얼룩 24, 둘이 함께 든 장면 18). 설정의 `focus: [원목큐브, 원목큐브_얼룩]` 로 배경이 아닌 모든 장면에 큐브가 하나 이상 들고
+(`focus_both: 0.5` 확률로 둘 다), 단독 장면도 큐브만 찍는다. 세운 병·컵은 B·C 행만(`tall_far_prob: 1.0`) 두어 작은 큐브를 가리지 않게 한다.
+
+```bash
+python3 make_plan.py --config plan_config_wood.yaml --append   # 이미 적용됨 (2026-11-24). 다시 돌리면 세션 중복으로 거부
+python3 capture_ui.py --session S41 --check-pose               # 세션마다 배경(b) 먼저. 큐브 기대 박스는 30 mm 치수로 그려진다
+python3 export_dataset.py --copy --out ~/dofbot_dataset/v2/colab --extra ~/dofbot_dataset/v2/extra/wood_stain --extra ~/dofbot_dataset/v2/extra/wood_clean
+```
+
+큐브는 작아서(화면에서 약 30~40 px) 자동 라벨의 최소 덩어리 넓이(`MIN_AREA` 350 px²)는 넘지만 그림자가 붙으면 박스가 커지므로 `label_editor.py` 로 확인한다.
+얼룩 큐브는 얼룩 면을 카메라 쪽으로 두는 메모(`결함면 카메라 쪽`)가 계획에 붙어 있다. 두 세션이 모두 train 이라 val 에는 실물 카메라 큐브가 없다.
+val 로 큐브를 평가하려면 S42 의 `split` 을 val 로 바꾸거나 세션을 하나 더 찍는다.
+
 ## 보조 사진 자료 (`import_photos.py`, 휴대폰 사진 등)
 
 실물이 없어 Jetson 카메라로 못 찍는 물체는 다른 카메라로 찍은 "물체 하나 + 단색 바닥" 사진을 보조 자료로 넣을 수 있다.
@@ -130,6 +147,8 @@ YOLO 박스로 돌릴 때는 박스가 라벨보다 느슨해도 `MARGIN` 안이
 | `grid` | 칸 중심의 매트 좌표(mm). 열 1~4 = 로봇 왼쪽→오른쪽, 행 A~C = 가까운 쪽→먼 쪽. 모두 관측 자세 화면 안에 있어야 함 |
 | `objects` | 자세 비율, 자세별 외형 치수(기대 박스용), 회전 주기(`angle_mod`, 0 이면 각도 없음) |
 | `scene_mix` | 세션당 장면 수: background 1, single(물체 종류마다 1개씩), pair(정상+불량 쌍), mixed, defect_only, crowded |
+| `focus`, `focus_both` | 배경이 아닌 모든 장면에 `focus` 목록의 물체를 하나 이상 넣는다(단독 장면도 이 목록에서만). `focus_both` 확률로 나머지 focus 물체도 넣는다. 보충 촬영용 |
+| `tall_far_prob` | 키 큰 물체(60 mm 이상)를 B·C 행에 둘 확률 (기본 0.75) |
 | `seed` | 같은 seed 는 같은 계획 |
 
 계획은 촬영을 시작하기 전에만 바꾼다. `make_plan.py --force` 는 이미 찍은 장면의 계획까지 바꾼다.
