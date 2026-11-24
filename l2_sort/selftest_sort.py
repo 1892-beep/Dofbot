@@ -256,9 +256,18 @@ def test_grip_feel():
     C.run_plan(plan, look + [30], run, None, (122, 142, None))
     check("막힐 때까지 닫기: 안 막히면 close_max 에서 멈춤", max(s[5] for s in run.sent) == 142 and run.sent[-2][5] == 142
           and any("막히지 않음" in m for m in run.msgs), [s[5] for s in run.sent])
+    run = Run(137)                       # 실물 지우개: 목표 168 인데 137 에서 막힘
+    ep = [("집기 (서보6 168)", [(down + [168], (5,), 20)]), ("들어올리기", [(look + [168], (1, 2, 3), 20)])]
+    C.run_plan(ep, look + [30], run, None, C.feel_for({"close": 168}))
+    check("막힐 때까지 닫기: close_max 없는 물체도 막히면 멈춰 유지", run.sent[-1][5] == 140 and max(s[5] for s in run.sent) <= 143, [s[5] for s in run.sent])
+    run = Run(999)
+    C.run_plan(ep, look + [30], run, None, C.feel_for({"close": 168}))
+    check("막힐 때까지 닫기: 안 막히면 목표값에서 멈춤", run.sent[-1][5] == 168 and max(s[5] for s in run.sent) == 168)
+    check("막힐 때까지 닫기: all 을 끄면 예전 방식", C.feel_for({"close": 168}, {"all": False}) is None
+          and C.feel_for({"close": 122, "close_max": 142})[2]["start_back"] == 15)
     run = Run(999)
     C.run_plan(plan, look + [30], run)
-    check("막힐 때까지 닫기: close_max 없는 물체는 정한 각도 그대로", [s[5] for s in run.sent] == [30, 122, 122, 30])
+    check("막힐 때까지 닫기: feel 을 안 준 물체는 정한 각도 그대로", [s[5] for s in run.sent] == [30, 122, 122, 30])
 
 
 def test_slots(cfg):
@@ -331,11 +340,21 @@ def test_stream(cfg):
         why = str(e)
     check("떨어뜨림: 쥔 뒤 집게가 더 닫히면 정지", why is not None and "떨어뜨림" in why, why)
     run, stop = runner()
+    run.grip_ref = 137                   # 137 에서 막혀 140 으로 유지하던 물체가 빠져 140 까지 닫힘
+    run.bus.arm.push(6, 140 - P.GRIP_OPEN)
+    run.readings = run.bus.read_all()
+    try:
+        run.go(look[:5] + [140], (5,), look[:5] + [140], True)
+        why = None
+    except C.Stopped as e:
+        why = str(e)
+    check("떨어뜨림: 막힌 곳 + 3도로 쥔 물체가 빠져도 감지", why is not None, why)
+    run, stop = runner()
     run.grip_ref = 112
     run.bus.arm.push(6, 110)
     run.readings = run.bus.read_all()
     run.go(look[:5] + [114], (5,), look[:5] + [114], True)
-    check("떨어뜨림: 2도 변화로는 멈추지 않음", True)
+    check("떨어뜨림: 목표까지 닫힌 물체는 2도 변화로 멈추지 않음", True)
 
 
 def test_cap(cfg):

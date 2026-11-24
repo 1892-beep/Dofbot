@@ -99,7 +99,10 @@
     "start_back": 15,
     "step": 3,
     "lag": 4,
-    "squeeze": 3
+    "squeeze": 3,
+    "_all": "all: close_max 가 없는 물체도 close(목표값)까지 조금씩 닫되 막히면 멈춰 읽은 값 + squeeze 로 유지한다. start_back_all: 목표보다 이만큼 앞에서부터 조금씩 닫는다",
+    "all": true,
+    "start_back_all": 35
   },
   "stream": {
     "_설명": "--stream: 빈 손으로 높은 곳을 지나는 구간만 이어서 움직인다. carry_speed 물체를 든 동안의 속도 상한(deg/s), drop_deg 쥔 뒤 집게가 이만큼(deg) 더 닫히면 떨어뜨림 의심으로 정지, tol 연속 이동 중 예상 위치와의 차이 허용(deg), z_min 연속 이동을 허용할 그리퍼 끝 높이(mm)",

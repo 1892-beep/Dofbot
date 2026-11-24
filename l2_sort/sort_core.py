@@ -665,13 +665,17 @@ class StreamRunner(FlowRunner):
             now = FlowRunner.go(self, s6, order, prev, carrying)
         finally:
             self.speed = speed
-        if carrying and self.grip_ref is not None and now[5] - self.grip_ref >= self.opt["drop_deg"]:
+        # 막힌 곳 + squeeze 로 쥐고 있으면 물체가 빠져도 유지 각도까지밖에 더 닫히지 않으므로, 유지 각도에 닿은 것도 의심으로 본다
+        def dropped(g):
+            rise = g - self.grip_ref
+            return rise >= self.opt["drop_deg"] or (rise >= 2 and int(s6[5]) - self.grip_ref >= 3 and int(s6[5]) - g <= 1)
+        if carrying and self.grip_ref is not None and dropped(now[5]):
             time.sleep(0.1 / self.tscale)                             # 한 번 튄 값일 수 있으니 다시 읽어 확인
             self.readings[6] = self.bus.read(6)
             g = self.angles()[5]
             if g is None:
                 raise RuntimeError("6번 각도를 읽지 못해 정지")
-            if g - self.grip_ref >= self.opt["drop_deg"]:
+            if dropped(g):
                 raise Stopped("떨어뜨림 의심: 집게가 쥔 직후 %d° 에서 %d° 로 더 닫힘" % (self.grip_ref, g))
         return now
 
@@ -752,7 +756,20 @@ class StreamRunner(FlowRunner):
         raise RuntimeError("%d번 목표 %d° 인데 %d° - 명령이 무시되었거나 막힘, 정지" % (bad[0] + 1, goal_i[bad[0]], now[bad[0]]))
 
 
-GRIP_FEEL = {"start_back": 15, "step": 3, "lag": 4, "squeeze": 3}    # 막힐 때까지 닫기 (deg). sort_config.json 의 grip_feel 로 바꾼다
+GRIP_FEEL = {"start_back": 15, "step": 3, "lag": 4, "squeeze": 3, "all": True, "start_back_all": 35}
+# 막힐 때까지 닫기 (deg). sort_config.json 의 grip_feel 로 바꾼다. all: close_max 가 없는 물체도 close(목표값)까지 닫되 막히면 멈춘다.
+# start_back_all: 그때 목표보다 이만큼 앞에서부터 조금씩 닫는다 (실물 2026-11-24: 지우개가 목표 168 에 137 에서 막힘)
+
+
+def feel_for(spec, opt=None):
+    """물체 값 -> run_plan 의 feel (close, 닫는 한계, 설정). 막힐 때까지 닫기를 쓰지 않으면 None."""
+    o = dict(GRIP_FEEL)
+    o.update({k: v for k, v in (opt or {}).items() if not k.startswith("_")})
+    if spec.get("close_max"):
+        return spec["close"], spec["close_max"], o
+    if o["all"]:
+        return spec["close"], spec["close"], dict(o, start_back=o["start_back_all"])
+    return None
 
 
 def close_until_blocked(run, s6, prev, close, close_max, opt=None):
@@ -1206,7 +1223,7 @@ class SortWorker(threading.Thread):
                     self.world.release(row["sim_id"], it["dest"])
 
             try:
-                feel = (spec["close"], spec["close_max"], self.cfg.get("grip_feel")) if spec.get("close_max") else None
+                feel = feel_for(spec, self.cfg.get("grip_feel"))
                 run_plan(plan, now, run, on_label, feel)
             except Exception:
                 if not row["stages"]["이동"]:
