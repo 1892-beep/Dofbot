@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Dofbot 하드웨어(로봇팔 I2C·카메라) 배타 락 래퍼. Python 3.6.
+
+용도: 두 사람이 같은 Jetson에서 동시에 개발할 때, 실기기를 건드리는 명령은
+반드시 이 래퍼로 감싸서 한 번에 한 프로세스만 하드웨어를 쓰게 한다.
+
+  hwlock run  [--wait SEC] [--note TEXT] -- <명령> [인자...]
+  hwlock status                  현재 락 보유자 표시 (exit 0=비어 있음, 1=사용 중)
+  hwlock shell [--wait SEC]      락을 잡은 채 대화형 셸 실행 (exit 하면 해제)
+
+예)
+  hwlock run -- python3 -B week12_vision/run_camera.py --headless --seconds 30
+  hwlock run --wait 300 --note "pose teach" -- python3 week12_vision/pose_teach.py
+
+락 파일: /home/ubuntu/dofbot_coordination/hardware.lock (fcntl.flock, 기존 coordination.py와 호환)
+보유자 정보: hardware.lock.owner.json (참고용. 락의 진위는 flock이 결정한다)
+락 파일은 절대 삭제/truncate/재생성하지 않는다.
+"""
+import argparse
+import datetime
+import fcntl
+import getpass
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+LOCK_DIR = os.environ.get('DOFBOT_COORD_DIR', '/home/ubuntu/dofbot_coordination')
+LOCK_PATH = os.path.join(LOCK_DIR, 'hardware.lock')
+OWNER_PATH = LOCK_PATH + '.owner.json'
+
+
+def _now():
+    return datetime.datetime.utcnow().replace(microsecond=0).isoformat() + 'Z'
+
+
+def _open_lock():
+    if not os.path.isdir(LOCK_DIR):
+        os.makedirs(LOCK_DIR, mode=0o775)
+    fd = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT, 0o664)
+    return fd
+
+
+def _try_lock(fd):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except (IOError, OSError):
+        return False
+
+
+def _read_owner():
+    try:
+        with open(OWNER_PATH) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _write_owner(cmd, note):
+    info = {
+        'user': getpass.getuser(),
+        'host': socket.gethostname(),
+        'pid': os.getpid(),
+        'ssh_client': os.environ.get('SSH_CLIENT', '').split(' ')[0] or None,
+        'tty': os.environ.get('SSH_TTY') or None,
+        'cwd': os.getcwd(),
+        'command': cmd,
+        'note': note,
+        'acquired_utc': _now(),
+    }
+    tmp = OWNER_PATH + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(info, f, ensure_ascii=False, indent=2)
+    os.rename(tmp, OWNER_PATH)
+
+
+def _clear_owner():
+    try:
+        os.unlink(OWNER_PATH)
+    except OSError:
+        pass
+
+
+def _fmt_owner(o):
+    if not o:
+        return '(보유자 정보 없음: coordination.py 등 다른 경로로 잡힌 락일 수 있음)'
+    return ('user={user} pid={pid} since={acquired_utc}\n'
+            '  from={ssh_client} tty={tty}\n'
+            '  cmd={command}\n'
+            '  note={note}').format(**{k: o.get(k) for k in
+                                    ('user', 'pid', 'acquired_utc', 'ssh_client', 'tty', 'command', 'note')})
+
+
+def cmd_status(_args):
+    fd = _open_lock()
+    try:
+        if _try_lock(fd):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            print('hardware.lock: 비어 있음')
+            return 0
+        print('hardware.lock: 사용 중')
+        print(_fmt_owner(_read_owner()))
+        return 1
+    finally:
+        os.close(fd)
+
+
+def _acquire(fd, wait):
+    deadline = time.time() + (wait or 0)
+    announced = False
+    while True:
+        if _try_lock(fd):
+            return True
+        if not wait:
+            return False
+        if not announced:
+            sys.stderr.write('[hwlock] 다른 작업이 하드웨어 사용 중. 최대 %ds 대기...\n' % wait)
+            sys.stderr.write('  ' + _fmt_owner(_read_owner()).replace('\n', '\n  ') + '\n')
+            announced = True
+        if time.time() >= deadline:
+            return False
+        time.sleep(1.0)
+
+
+def _run_locked(args, argv):
+    fd = _open_lock()
+    if not _acquire(fd, args.wait):
+        sys.stderr.write('[hwlock] 하드웨어 락을 잡지 못했습니다. 현재 보유자:\n')
+        sys.stderr.write('  ' + _fmt_owner(_read_owner()).replace('\n', '\n  ') + '\n')
+        sys.stderr.write('  (hwlock status 로 다시 확인. 강제 해제 금지: 보유자가 끝내야 합니다)\n')
+        os.close(fd)
+        return 75  # EX_TEMPFAIL
+    _write_owner(' '.join(argv), args.note)
+    sys.stderr.write('[hwlock] 락 획득 (pid %d). 종료 시 자동 해제.\n' % os.getpid())
+    proc = None
+
+    def _forward(signum, _frame):
+        if proc and proc.poll() is None:
+            proc.send_signal(signum)
+
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, _forward)
+    try:
+        proc = subprocess.Popen(argv)
+        while True:
+            try:
+                rc = proc.wait()
+                break
+            except KeyboardInterrupt:
+                continue
+        return rc if rc >= 0 else 128 - rc
+    finally:
+        _clear_owner()
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+        sys.stderr.write('[hwlock] 락 해제.\n')
+
+
+def cmd_run(args):
+    if not args.command:
+        sys.stderr.write('실행할 명령이 없습니다. 예: hwlock run -- python3 foo.py\n')
+        return 2
+    return _run_locked(args, args.command)
+
+
+def cmd_shell(args):
+    sh = os.environ.get('SHELL', '/bin/bash')
+    os.environ['HWLOCK_HELD'] = '1'
+    os.environ['PS1'] = '[hwlock] ' + os.environ.get('PS1', '\\u@\\h:\\w\\$ ')
+    return _run_locked(args, [sh])
+
+
+def main():
+    p = argparse.ArgumentParser(prog='hwlock', description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest='sub')
+    sub.required = True
+    s = sub.add_parser('status', help='락 상태 표시')
+    s.set_defaults(func=cmd_status)
+    r = sub.add_parser('run', help='락을 잡고 명령 실행')
+    r.add_argument('--wait', type=int, default=0, metavar='SEC', help='사용 중이면 최대 SEC초 대기 (기본 0=즉시 실패)')
+    r.add_argument('--note', default=None, help='무슨 작업인지 한 줄 메모 (status에 표시)')
+    r.add_argument('command', nargs=argparse.REMAINDER, help='-- 뒤에 실행할 명령')
+    r.set_defaults(func=cmd_run)
+    h = sub.add_parser('shell', help='락을 잡은 채 대화형 셸')
+    h.add_argument('--wait', type=int, default=0, metavar='SEC')
+    h.add_argument('--note', default='interactive shell')
+    h.set_defaults(func=cmd_shell)
+    args = p.parse_args()
+    if getattr(args, 'command', None) and args.command[0] == '--':
+        args.command = args.command[1:]
+    sys.exit(args.func(args))
+
+
+if __name__ == '__main__':
+    main()

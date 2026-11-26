@@ -1,0 +1,31 @@
+{
+  "size": 416,
+  "classes": [
+    "battery",
+    "wood_cube",
+    "eraser",
+    "vita500",
+    "pingpong_ball",
+    "paper_cup",
+    "defect_cap",
+    "defect_label",
+    "defect_dent",
+    "defect_stain",
+    "defect_crush"
+  ],
+  "sha256": "c08a9f440d43a1192ddb2b861ec6fdf2f68d3f8a3cf1b4105e87fe86fe167159",
+  "mode": "v2_11cls",
+  "model": "YOLOv5n",
+  "epochs": 100,
+  "yolov5_commit": "33ae15ef99bd04ce1d3f12155b8a85f355d73351",
+  "dataset": "dataset_v2_11cls.zip",
+  "dataset_sha256": "2902874dd0146dbe94f03b7b7cd8209cb73387b746751eff9477e54b432780a9",
+  "trained_at": "2026-11-23 22:20",
+  "val": {
+    "mAP50": 0.94579,
+    "note": "val = S25 시연 조명 35장. wood_cube(및 defect_stain) 박스 0개"
+  },
+  "onnx_sha256": "4b39b5a98f82d386f68c507e3aadba1db6b06206b6c593e16544a504fb6e4047",
+  "fp16": true,
+  "tensorrt": "8.2.1.8"
+}

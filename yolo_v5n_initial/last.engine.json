@@ -1,0 +1,21 @@
+{
+  "classes": [
+    "battery",
+    "wood_cube",
+    "eraser",
+    "vita500",
+    "pingpong_ball",
+    "paper_cup",
+    "defect"
+  ],
+  "size": 416,
+  "sha256": "23af323142ce855509f738b0982e230feb789ae0aca602cf6fdbd92d9cb44415",
+  "mode": "initial",
+  "model": "YOLOv5n v7.0",
+  "epochs": 40,
+  "source": "DOFBOT_YOLOv5n_Result.zip (last.pt -> last.onnx, opset 12)",
+  "validation": "독립 검증 없음 (초기 모델, 학습 사진으로만 미리보기)",
+  "onnx_sha256": "530c65249869ab0a01a58b64e5a32d736ee01a29e26aebd546bce65fe1a461b1",
+  "fp16": true,
+  "tensorrt": "8.2.1.8"
+}

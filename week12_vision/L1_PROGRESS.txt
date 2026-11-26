@@ -1,0 +1,345 @@
+DOFBOT 12주차 L1 비전 기반 객체 검출 — 실제 조사·준비 결과
+기준일: 2026-11-16 (사용자 시간대 Asia/Seoul)
+
+현재 상태
+---------
+원격 조사, 코드 보완, 카메라 사진 저장, 기존 TensorRT 모델 로딩·검출·녹화,
+실제 전체 루프 FPS 측정까지 수행했다. L1 과제 전체 완료는 아니다.
+미완료: 클래스별 데이터 최소량, 검증된 세션 분할, 라벨·결함 유형 사람 검수,
+그 데이터로 새 학습, 공식 독립 test mAP50>=0.8, 정상 6종+불량품 라이브 시연.
+실제 과제 대상물이 보이는 장면의 FPS도 아직 미검증이다. 후속 녹화는 천장 장면으로 확인됐다.
+사용자가 지금 물체를 배치하기 어렵다고 답했으므로 새 학습용 사진은 촬영하지 않았다.
+카메라 점검 사진을 학습 사진이나 사람이 확인한 정답으로 집계하지 않았다.
+
+단일 실행 경로
+--------------
+SSH 별명: jetson, 실행 계정: ubuntu, 호스트 이름: ubuntu-desktop
+Git 저장소: /home/ubuntu/src
+기존 비전 작업 경로: /home/ubuntu/dofbot_ai/week12_vision
+이 비전 폴더를 재사용했다. Windows에 별도의 실행용 비전 폴더를 만들지 않았다.
+이번 원격 결과: /home/ubuntu/dofbot_ai/week12_vision/outputs/l1_20261116_GQnfDk
+Windows 결과: 현재 작업 폴더의 week12_results/l1_20261116_GQnfDk
+
+조사 분류
+---------
+이미 있음:
+  - run_camera.py, dataset_check.py, eval_trt.py, export_onnx.py, common.py,
+    split_sets.py, labels.txt, DOFBOT_Week12_Train.ipynb 및 이전 로그.
+  - data/dofbot7/JPEGImages의 사진 90장, Annotations의 VOC XML 90개.
+  - labels.txt의 7클래스 순서와 모델 labels.txt의 BACKGROUND+7클래스 순서 일치.
+  - models/dofbot7의 SSD-MobileNet ONNX, FP16 TensorRT 엔진, 학습·검증 기록.
+  - camera-capture 라벨링 도구, jetson_inference, jetson_utils.
+수정 필요 -> 이번에 보완:
+  - 검사 코드의 8:1:1·최소 50장 판정 누락, 세션/검수 확인 부족.
+  - 검출 영상 녹화 부재, 실제 confidence 전달 오류, 결과 파일 덮어쓰기 위험.
+  - 기존 분할기의 0.15 기본 비율과 연속 4장 묶기 대신 검수된 실제 세션 그룹 필요.
+  - Colab 실험 경로와 배포 ZIP의 기존 모델 덮어쓰기 방지.
+새로 필요:
+  - 부족한 물체 사진, 독립 세션, 불량품 5유형 기록과 바운딩박스 사람 검수.
+  - 검증된 80/10/10 분할 및 새 학습·최종 평가·7클래스 시연.
+확인 불가/미확인:
+  - 기존 촬영의 정확한 세션 경계와 과거 사람 검수 여부는 기록이 없다.
+  - defect 라벨만으로 5가지 실제 결함 유형과 가시성을 확정할 수 없다.
+  - .pth는 Colab Drive 경로가 기록되어 있을 뿐 Jetson 폴더에는 없다.
+  - 현재 Colab 로그인·GPU 할당·실제 실행은 사용자 조작이 필요하며 미시험이다.
+  - 다른 ROS 예제의 model.pt도 발견했으나 이번 7클래스 대응이 미확인되어 사용하지 않았다.
+
+실제 환경
+---------
+보드: NVIDIA Jetson Nano Developer Kit, 메모리 약 3.9 GiB
+OS: Ubuntu 18.04.6, Linux/aarch64
+Python: /usr/bin/python3, 3.6.9, 활성 가상환경 없음
+L4T: R32.7.1, CUDA: 10.2.300, TensorRT Python: 8.2.1.8
+OpenCV: 4.1.1, NumPy: 1.13.3
+jetson_inference·jetson_utils: import 성공, PyTorch·torchvision: Jetson 시스템 Python에 없음
+초기 조사 시 저장 공간 약 40 GiB 여유, 사용 가능 메모리 약 2.1 GiB.
+nvidia-jetpack 메타패키지는 없으므로 버전 명령 하나로 SDK 설치 버전을 단정하지 않았다.
+실측한 구성요소는 JetPack 4.6.1 구성과 일치한다(이 부분은 구성요소에 근거한 판단).
+근거: https://developer.nvidia.com/embedded/jetpack-sdk-461
+
+카메라: USB 2.0 Camera /dev/video0, 조사 시 점유 프로세스 없음.
+YUYV 지원 해상도: 640x480, 352x288, 320x240; 각 모드에 30/25/20/15/10/5 FPS 지원.
+실제 처리 FPS는 아래 별도 실측값이다. 지원 FPS나 카메라 전용 FPS로 대체하지 않았다.
+SSH의 DISPLAY는 비어 있었다. headless만 실행했고 임의 DISPLAY를 설정하지 않았다.
+
+백업·기존 변경 보존
+------------------
+/home/ubuntu/dofbot_backups/week12-l1-20261116-N4kO2A
+  week12_vision-before.tar.gz : 기존 비전 폴더 전체(사진·XML·기존 분할·모델·로그 포함)
+  src-CHANGELOG.md           : 이번 작업 전 /home/ubuntu/src/CHANGELOG.md
+  src-CHANGELOG-concurrent-before-merge.md : 작업 중 추가된 다른 변경까지 포함한 병합 직전 이력
+백업 archive SHA256: badb21aa2abea1447924e3f72a974c8bc7771459242db343659da0f860a70867
+시작 Git 상태는 CHANGELOG.md/hello.py 수정 및 demo/arm_torque.py 미추적이었다.
+hello.py --json 변경을 보존했다. demo/arm_torque.py는 수정·실행하지 않았다.
+기존 data/dofbot7 사진·XML·분할과 기존 모델은 수정하지 않았다.
+작업 도중 외부 변경으로 Git HEAD가 16e7522에서 2b7ee32로 바뀌고 그리퍼/CLAUDE 기록이 추가됐다.
+이번 에이전트는 해당 커밋·장치 실행을 하지 않았다. 기존 기록을 추가 백업 후 보존하며 비전 이력만 병합했다.
+최종 Git 조회에는 작업 시작 때 없던 미추적 dataset_tools/도 나타났다. 이 에이전트가 만든 폴더가 아니며
+수정·실행하지 않았다. 별도 작업 파일로 보존했고 그 도구의 완성 여부는 이번에 검증하지 않았다.
+마지막 보존 검증의 실제 파일 해시·변경 목록은 preservation_audit.json을 확인한다.
+
+수정·추가 파일 (비전 폴더 기준)
+------------------------------
+common.py: 7클래스 순서는 유지하고 defect 5유형 정의 추가.
+dataset_check.py: 80/10/10·50장·박스/사진 구분·동일/유사 사진·세션/증강 그룹·검수 기록 검사.
+  프로그램 정상 완료와 과제 준비 완료를 분리한다. 미달 시 exit 2이며 학습 ZIP을 만들지 않는다.
+  기존 원본을 수정하지 않고 라벨 미리보기와 미검수 세션 기록 양식을 출력할 수 있다.
+split_sets.py: 검수된 session/scene/source 단위의 80/10/10 제안만 별도 폴더에 저장.
+  기존 test ID를 보존하고 원본 ImageSets를 덮어쓰지 않는다. 정보 부족이면 제안 생성 차단.
+vision_runtime.py (신규): 안전한 카메라 점유 확인, 정확한 모델/라벨 매핑과 실제 임계값 확인.
+run_camera.py: 전체 루프 계측을 유지하고 MJPG 영상 녹화·자원 해제·불완전 측정 판정 추가.
+  실제 측정 조건과 모델·엔진 SHA256, 모든 클래스 검출 누적 수를 저장한다.
+capture_dataset.py (신규): 고유 파일명, session/scene, 배경·조명·각도와 촬영 메타데이터 저장.
+  자동 정답 XML을 만들지 않으며 labels_reviewed=False로 기록한다. 실제 촬영은 아직 미시험.
+eval_trt.py: 실제 confidence 검증, 데이터·분할·모델 식별 정보, 7개 AP와 평균 CSV/JSON.
+  비준수 test는 명시적인 legacy 진단 외에는 막고 공식 합격으로 표시하지 않는다.
+export_onnx.py: BACKGROUND 포함 정확한 8줄 순서 검사, 체크포인트 해시, 기존 export 보호.
+DOFBOT_Week12_Train.ipynb: 엄격한 데이터 게이트, 고유 실험 경로, train/val만 학습/선택,
+  명시적 사전학습 가중치, 실험별 배포 경로. 이번에는 문법만 확인했다.
+README.txt / L1_PROGRESS.txt: 현 실행 경로·사용법·실측 결과·남은 작업.
+/home/ubuntu/src/CHANGELOG.md: 이번 변경과 검사·미시험 항목 기록.
+
+실제 데이터 검사 (기존 라벨 기준, 사람의 정답 재확인 전)
+----------------------------------------------------
+class           train   val  test  총 사진  총 박스  50장까지 부족
+battery            38     8    12      58       58         0
+wood_cube           8     4     4      16       16        34
+eraser             33     8     9      50       50         0
+vita500            24     8     8      40       40        10
+pingpong_ball      28     4     8      40       40        10
+paper_cup          18     7     4      29       29        21
+defect             54    17    13      84      114         0
+전체 사진은 90장, 박스는 347개다. 한 사진의 여러 클래스는 각 클래스 사진 수에 한 번씩 센다.
+현재 분할: 57/17/16 = 63.33%/18.89%/17.78%. 80/10/10 기준 미달.
+90장을 새로 나눈다는 산술상 목표는 72/9/9이나, 이 값을 기존 test에 즉시 적용하지 않았다.
+기존 test를 train으로 옮기면 안 되며, 기존 모델/평가 이력을 가진 데이터다.
+기존 test 16장을 유지하는 정확한 8:1:1 분할은 총 160장 규모가 필요하다(세션 제약으로 더 필요할 수 있음).
+단순 부족 수는 하한이다. 배경/조명 다양성, 독립 세션과 새 최종 test 요건 때문에 더 촬영해야 할 수 있다.
+SHA256 동일 사진: 없음. dHash 교차 분할 후보: 0쌍(유사 장면이 없다는 보장은 아님).
+세션/검수 기록 미확인: 90장, defect 유형 기록 미확인: defect 포함 84장.
+파일명 날짜 20261111은 세 분할, 20261112는 train/test에 걸쳐 있다.
+날짜만으로 동일 촬영 세션이라고 단정하거나 독립 세션으로 인증하지 않았다.
+dataset_report.json: program_completed=true, assignment_ready=false. 실제 CLI exit=2 확인.
+split_proposal/split_plan.json: blocked, 세션 기록 부족, 새 분할 목록은 생성하지 않음.
+label_review/labels_01.jpg ~ labels_08.jpg: 기존 90장 라벨 확인용 미리보기, 자동 검수 완료 아님.
+sessions_REQUIRES_HUMAN_REVIEW.json: 90장용 빈 세션/검수 양식, 원본에 적용하지 않은 초안.
+
+모델·ONNX·TensorRT 근거
+-----------------------
+기존 모델: models/dofbot7/ssd-mobilenet.onnx
+SHA256: 20580443969df644edcfca3e3578128e154080b8db8b70cff68b3df5b8920733
+실제로 로드한 기존 FP16 engine SHA256:
+c524e2d310a2514016942b0a571f49e903a0ef0c73bf0b9be72e060ca991a21b
+export_info.json 기록: mb1-ssd, input_0 [1,3,300,300], outputs scores/boxes, opset 11,
+Colab PyTorch 2.5.1+cu121 / ONNX 1.17.0, 선택 checkpoint Epoch-40-Loss-1.671139399210612.
+원격 학습 로그와 val PyTorch 로그는 있지만 이번 작업에서 새 학습이나 ONNX 재수출은 하지 않았다.
+현재 ONNX 체크섬이 기존 엔진의 모델 체크섬과 일치하고, Nano에서 FP16 엔진 로딩·실제 추론 성공.
+엔진은 기존 캐시를 재사용했으므로 이번 작업에서 새 엔진 생성 자체를 시험한 것은 아니다.
+TensorRT 시작 로그에는 FlattenConcat_TRT 등록 경고가 남아 있다. 현재 SSD ONNX 엔진은
+정상 로드·추론됐지만, 이 결과를 해당 플러그인이 필요한 다른 모델의 성공으로 일반화하지 않는다.
+데이터 labels.txt는 7줄, 실행 모델 labels.txt는 BACKGROUND 포함 8줄이며 실제 class ID 1~7을 확인했다.
+
+실제 정확도 (최종 합격 아님)
+----------------------------
+IoU>=0.5, VOC2007 11-point AP, 7클래스 전부 평균, confidence 실제값 0.009999999776482582.
+기존 val 17장 mAP50: 0.5902353703. 기존 PyTorch val 기록 0.9306과 같은 값으로 간주하지 않았다.
+기존 학습 ZIP의 사진·라벨·분할과 현재 원본을 비교한 범위에서는 파일 차이가 없었다.
+PyTorch와 TensorRT 정확도 차이의 나머지 원인은 체크포인트 직접 대조 및 사람 라벨 검수가 필요하다.
+기존 test 16장은 동일 모델로 이번에 1회 진단했고, 그 결과로 모델/임계값을 추가 조정하지 않았다.
+class           GT 박스    AP50
+battery              12   0.6427
+wood_cube             4   0.7227
+eraser                9   0.4625
+vita500               8   0.7550
+pingpong_ball         8   0.9295
+paper_cup             4   0.9455
+defect               17   0.5862
+7클래스 평균              0.7206081419 (<0.8, 미달)
+map_legacy_test.json/.csv 및 _predictions.json에 전체 값, 데이터/분할/모델 식별 정보 저장.
+legacy_diagnostic=true, dataset_requirements_met=false, official_map_goal_met=false, 실제 exit=2.
+이 수치는 새 공식 test의 최종 제출 점수가 아니다. 검출 confidence를 mAP라고 부르지 않는다.
+
+실제 FPS·영상
+-------------
+조건: /dev/video0, 640x480, FP16 선택, confidence 0.5, headless, 30프레임 예열,
+MJPG 녹화 포함, 각 60초. 모델 로드·엔진 로드·예열은 제외.
+포함: 캡처/전처리/GPU 복사/추론/GPU 완료 동기화/후처리/박스·클래스·신뢰도·FPS 표시/영상 쓰기.
+headless이므로 실제 창 표시 시간은 포함하지 않았으며, 창 표시 성능은 미시험이다.
+run 1: 898프레임 / 60.020412초 = 14.961577 FPS
+run 2: 909프레임 / 60.064651초 = 15.133693 FPS
+run 3: 906프레임 / 60.062237초 = 15.084353 FPS
+평균 15.059874 FPS, 3회 중 최솟값 14.961577 FPS. 숫자상 10을 넘었으나 예비 처리량일 뿐이다.
+녹화 MP4 첫 프레임과 run1/run3 마지막 프레임을 시각 확인하니 천장과 조명을 향하고 있었다.
+따라서 이 측정을 과제 물체 장면의 FPS 기준 충족으로 제출하지 않는다. 대상물 장면에서 다시 측정해야 한다.
+각 영상 전부를 다시 읽어 실제 프레임 수가 JSON과 일치함을 확인했다.
+AVI 파일의 재생률은 30 FPS로 지정되어 실측 처리율과 다르다. 이를 성능으로 사용하지 않았다.
+demo_preview.mp4는 run1 영상을 사후에 실측 재생률로 맞춘 보기용 사본이다.
+이 MP4의 재생률이나 재인코딩 시간을 검출 FPS로 계산하지 않았다.
+최초 camera_probe.jpg에는 병 일부와 작업대가 보이지만 후속 FPS 녹화에는 천장/조명이 보인다.
+카메라 시야가 달라진 원인이나 조작 주체는 확인하지 못했다. 이 에이전트는 팔을 조작하지 않았다.
+검출 누적 수가 기록되어도 과제 물체를 검출한 정답 시연으로 인정하지 않는다.
+scene_review.json과 fps_summary_reviewed.json이 최종 해석이다. 원본 JSON의 fps_goal_10_met는
+당시 숫자 비교 결과일 뿐 공식 인증이 아니다. 보완 코드에서는 numeric_fps_10_reached로 이름을 바꿨다.
+fps_summary.json/.csv, fps_run1~3.json/.log/.avi, detect_smoke.json/.log/.avi에 원본 근거 보관.
+
+검사·자동 수정 기록
+------------------
+Python 3.6.9에서 비전 도구 8개 메모리 내 문법 검사 통과. 노트북 code cell 문법 검사 통과.
+합성 자료로 최초 11개 회귀검사 통과, 분할 정수 반올림 경계 보완 후 최종 12개 모두 통과.
+합성 자료는 임시 폴더에만 만들었으며 학습 사진·실제 정답·학교 성능에 집계하지 않았다.
+실제 데이터 CLI exit=2 및 미달 데이터 ZIP 생성 거부를 별도 확인했다.
+capture_dataset.py --help와 run_camera.py --help exit=0; 실제 새 데이터 촬영은 미시험.
+최초 카메라 검사 10/10프레임, 경고 없음. 3초 검출/녹화 smoke exit=0, 14.28 FPS.
+60초 3회 모두 정상 완료. 실제 val 평가 완료, legacy test는 기준 미달을 exit=2로 보존.
+검사 실패를 숨기거나 기준을 낮추지 않았다. 데이터/정확도 미달을 코드 예외처럼 자동 반복하지 않았다.
+실패 후 자동 코드 수정·재검사 반복은 0회이며, 최대 3회 규칙을 초과하지 않았다.
+비전 코드에 로봇팔/I2C/토크 모듈을 추가하지 않았다. 원격 arm_torque.py는 실행하지 않았다.
+카메라·영상 writer 해제는 try/finally로 처리하며 종료 후 fuser로 해제 상태를 확인한다.
+설치·업그레이드·재부팅·커밋·push는 수행하지 않았다.
+
+문제 -> 원인 -> 수정 -> 실제 확인
+--------------------------------
+1. 평가 JSON confidence 0.01, 기존 TensorRT 로그는 0.5
+   -> 설치된 detectNet 바인딩이 argv 사용 시 threshold 키워드를 무시.
+   -> vision_runtime.load_detector에서 custom-model keyword API 사용, getter와 8클래스 매핑 검증.
+   -> 새 로그 threshold 0.010000, getter 0.009999999776482582. 실제 AP와 비준수 판정을 기록.
+2. 기존 데이터 검사는 50장 미달을 경고만 하고 80/10/10을 검사하지 않음
+   -> 프로그램 완료를 과제 준비 완료로 오인할 가능성.
+   -> 엄격한 준비 판정/exit 2, 안전한 ZIP 게이트, 그룹·사진/박스·검수 검사 추가.
+   -> 실제 데이터 false/exit 2, 합성 회귀검사 12개 통과, 미달 ZIP 미생성.
+3. 기존 검출 녹화 기능 없음
+   -> 재생 가능한 결과 영상과 녹화 조건의 FPS 근거 부족.
+   -> 계측 루프 안에 영상 쓰기 추가, 모든 자원 정상 해제.
+   -> 60초 3회 및 영상 실제 프레임/JSON 일치 확인, 평균 15.06 FPS. 천장 장면이므로 예비 수치로 제한.
+4. SSH 소스 검색 명령의 정규식 인용이 Windows/원격 쉘 사이에서 풀림(이번 AI 도구 사용 실수)
+   -> 파이프 문자가 검색 패턴이 아니라 쉘 파이프로 처리되어 command not found 발생.
+   -> 해당 읽기 세션을 종료하고, 소스 읽기 스크립트를 base64 stdin으로 전달.
+   -> 실제 바인딩 소스를 정상 읽음. 이 실패에서 코드나 장치는 변경하지 않음.
+5. 임시 사본의 한 패치에 동일 파일 삭제/추가를 함께 지정해 apply_patch가 거부
+   -> 패치 형식 오류. 실제 원격 파일은 그 시도에서 변경되지 않음.
+   -> 임시 사본에 순차적으로 올바른 패치를 적용한 후 배포·검사 통과.
+6. 로컬 학교 PDF를 원격으로 복사하려던 읽기 방법이 자동 승인 검토에서 차단
+   -> 불필요할 수 있는 전체 PDF의 원격 전송이 이유. 파일은 전송하지 않음.
+   -> 설치된 라벨링 도구 소스와 NVIDIA 공식 문서로 대체 확인.
+   -> 작업은 계속했으며 PDF 전송 승인이나 설치를 재요청하지 않음.
+효과가 있었던 사용자 지시: 실제 파일부터 확인, 단일 경로 유지, 검증 기준과 금지 동작 명시.
+이력 병합 시 백업 이후의 변경을 확인하는 guard가 실제로 저장을 중단했다. 최신 이력을 별도 백업한 후
+그리퍼/CLAUDE 기존 기록을 유지하는 추가 전용 패치를 사용했다. 사용자 변경을 원본 스냅샷으로 덮어쓰지 않았다.
+사용자의 별도 실패 프롬프트 사례는 이번 기록에 없다. 실패 사례를 만들어내지 않았다.
+
+다음에 사람이 할 첫 행동 하나
+-----------------------------
+준비가 가능해지면 물체 배치보다 먼저 카메라가 작업대를 향하는지 현장에서 확인한다.
+현재 녹화 시야는 천장이므로, 원목 큐브를 작업대에 놓기만 해서는 촬영을 진행할 수 없다.
+카메라 방향 확인 결과를 알려 주면 팔을 조작하지 않는 범위의 다음 조치를 안내한다.
+팔 자세 변경이 필요한 상황은 이번 범위에서 실행하지 않는다. 작업대 시야 확인 후에 원목 큐브 한 장부터 진행한다.
+지금은 이 물체 준비와 사람의 정답 확인을 대신할 수 없어 새 학습을 시작하지 않았다.
+
+향후 촬영·라벨링 방법
+--------------------
+원목 큐브는 얼룩 없는 정상 물체부터 보충한다. 비타500은 뚜껑·정상 라벨이 보이게 촬영한다.
+defect는 뚜껑 없음/라벨 손상/공 찌그러짐/큐브 얼룩/컵 찌그러짐을 실제 보이게 찍는다.
+불량 물체 하나에는 defect만 붙인다. 같은 물체에 정상 클래스와 defect를 중복 표기하지 않는다.
+한 배경·조명에서 연관 촬영한 사진은 같은 session/scene_group에 묶어 한 분할에만 둔다.
+검증·최종 test 촬영은 다른 독립 세션으로 예약한다. 증강본은 원본과 같은 그룹에 둔다.
+예시 촬영 계획(필수 사진 수가 아니라 단일 물체 촬영 시 쉬운 계획): 독립 10세션,
+각 세션 정상 6종을 각 5장, 불량 5유형을 각 1장 = 세션당 35장, 총 350장.
+8세션 train=280장, 1세션 val=35장, 1세션 test=35장으로 하면 클래스당 50장과 8:1:1을 맞추기 쉽다.
+각 사진마다 물체 회전·거리·배치를 바꾸고 세션 사이에는 배경·조명 조건도 바꾼다.
+기존 데이터를 검수해 재사용하면 새 촬영량을 줄일 수 있다. 단순 연속 프레임으로 채우지 않는다.
+
+이미 설치된 camera-capture의 새 사진 라벨링(실제 Jetson 화면이 있을 때):
+  1. Jetson 데스크톱 터미널에서 camera-capture /dev/video0 실행.
+  2. Dataset Type=Detection, 새로운 촬영 세션용 Dataset Path와 7줄 labels.txt 선택.
+  3. Merge Sets는 끈다. 같은 사진을 train/val/test에 중복 저장하지 않는다.
+  4. Freeze/Edit(또는 Space)로 멈추고 물체 전체에 박스를 그린 뒤 각 박스의 Class 선택.
+  5. Save로 저장한 후 다음 사진으로 진행한다. 사람이 확인한 세션/결함 유형/검수자를 기록한다.
+  6. 기존 data/dofbot7의 라벨·분할을 GUI에서 덮어쓰지 않고 새 세션 자료로 먼저 검수한다.
+기존 사진은 label_review 갤러리로 우선 검수한다. Windows만 사용하는 경우의 박스 편집 도구와
+반입 절차는 다음 단계에서 선택한다. CVAT 같은 외부 서비스에는 이번에 사진을 업로드하지 않았다.
+기존 사진 라벨링에는 CVAT/VOC 내보내기를 제시하는 공식 문서도 참고할 수 있다.
+근거: https://github.com/dusty-nv/jetson-inference/blob/master/docs/pytorch-collect-detection.md
+
+Windows PowerShell 실행/결과 확인
+--------------------------------
+이번에 가져온 사진·MP4·보고서를 VS Code 또는 파일 탐색기에서 연다.
+현재 결과 폴더: C:\Users\이혜성\Downloads\Dofbot-main (1)\Dofbot-main\week12_results\l1_20261116_GQnfDk
+모든 새 실행은 출력 파일 이름을 바꾸어 기존 결과를 보존한다.
+
+나중에 사용자가 물체 배치를 마친 뒤 한 장 촬영하는 명령(현재는 실행하지 않음):
+ssh -o BatchMode=yes jetson 'cd /home/ubuntu/dofbot_ai/week12_vision && python3 -B capture_dataset.py --class wood_cube --session wood_A_01 --background plain --lighting room --angle front --count 1'
+이 사진은 JPEGImages에 저장되고, Sessions의 JSON은 자동으로 미검수 후보라고 표시한다.
+사진을 찍었다는 사실만으로 라벨이 생기거나 데이터 준비가 완료되지 않는다.
+
+나중에 headless 검출/녹화 명령(태그를 새로 생성):
+$l1Tag = Get-Date -Format 'yyyyMMdd_HHmmss'
+ssh -o BatchMode=yes jetson "cd /home/ubuntu/dofbot_ai/week12_vision && python3 -B run_camera.py --headless --seconds 60 --warmup 30 --video outputs/demo_$l1Tag.avi --out outputs/demo_$l1Tag.json"
+
+Jetson에서 직접 실행
+--------------------
+cd /home/ubuntu/dofbot_ai/week12_vision
+# 다음 결과 경로는 매번 새 이름을 사용한다.
+python3 -B dataset_check.py --data data/dofbot7 --report outputs/new_audit.json
+python3 -B split_sets.py --data data/dofbot7 --out outputs/new_split_proposal
+# 현재 자료로는 두 명령 모두 데이터 미달/세션 미확인 exit=2가 정상적인 판정이다.
+# 위 결과를 고치지 않고 그대로 학습하는 것은 과제 충족이 아니다.
+
+Jetson 화면에서 검출(SSH가 아닌 실제 데스크톱 터미널, DISPLAY가 이미 있을 때):
+python3 -B run_camera.py --seconds 60 --out outputs/new_display_demo.json --video outputs/new_display_demo.avi
+DISPLAY가 없으면 --headless를 사용한다. DISPLAY=:1 같은 값을 임의로 지정하지 않는다.
+
+준비된 공식 데이터의 TensorRT 최종 test 평가 명령(지금 자료에는 해당하지 않음):
+python3 -B eval_trt.py --data data/dofbot7 --split test --dataset-report outputs/verified_dataset.json --out outputs/new_final_test.json
+새 모델을 배포했다면 --model models/<실험이름>/ssd-mobilenet.onnx --labels models/<실험이름>/labels.txt를 추가한다.
+최종 test는 모델 선택과 파라미터 개선에 쓰지 않고, 개선 중 평가는 --split val로 한다.
+
+Colab: 데이터 검사가 먼저 통과한 뒤 진행
+--------------------------------------
+접속: https://colab.research.google.com/
+파일 > 노트북 업로드: 업데이트한 DOFBOT_Week12_Train.ipynb 선택.
+런타임 > 런타임 유형 변경: Python 3, T4 GPU, 런타임 버전 2026.07(Python 3.12).
+공식 런타임 표: https://research.google.com/colaboratory/runtime-version-faq.html
+이번에는 로그인·GPU 할당·학습을 실행하지 않았고, 현재 데이터로 실행할 준비가 됐다고 보고하지 않는다.
+설치가 필요한 시점에는 아래 Colab 전용 계획을 한 번에 확인받은 뒤 설치 셀을 진행한다.
+Jetson 패키지는 바꾸지 않는다. Colab /content/w12env에만 고정 버전을 설치하는 계획이다:
+virtualenv 20.28.0; torch 2.5.1 + torchvision 0.20.1 (CUDA 12.1 wheel), numpy 1.26.4,
+pillow 10.4.0, opencv-python-headless 4.10.0.84, pandas 2.2.3, scipy 1.14.1,
+onnx 1.17.0, tensorboard 2.18.0. 기존 가이드 경로와 이전 학습 기록을 유지하기 위한 조합이며 새 Colab 실행은 미시험.
+업로드 파일: 새 DOFBOT_Week12_Code_L1.zip + 엄격한 검사를 통과해 새로 만든 dofbot7.zip.
+현재 예전 outputs/dofbot7.zip은 데이터 요건 미달이므로 준비된 공식 학습 ZIP으로 쓰지 않는다.
+셀의 1~10 단계 순서:
+1 환경/GPU·별도 학습 환경 -> 2 Drive 연결/고유 실험 폴더 -> 3 ZIP 업로드/데이터 게이트
+-> 4 고정 pytorch-ssd 소스/train·val 로더 분리 -> 5 사전학습 가중치
+-> 6 실제 데이터 2 epoch 시험 -> 7 본 학습 -> 8 val 손실로 선택/val mAP
+-> 9 ONNX opset11 내보내기 -> 10 실험별 models/<SESSION_NAME> 배포 ZIP 다운로드.
+test는 학습/선택에 연결하지 않는다. 새 엔진은 배포할 Jetson에서 새 실험 경로에 만들고 로딩/추론을 확인한다.
+
+발표 메모 (3분 설명 + 라이브 데모 초안)
+-------------------------------------
+0:00~0:35 목표: 정상 6종/불량 1종, 데이터 50장/클래스, 8:1:1, mAP50 0.8 및 전체 루프 10 FPS.
+0:35~1:15 구성: USB 카메라 -> SSD-MobileNet ONNX -> Jetson TensorRT -> 박스/클래스/신뢰도 -> 녹화.
+1:15~2:15 실제 결과: 천장 장면의 예비 처리량은 headless 녹화 포함 평균 15.06 FPS.
+  과제 물체 장면의 FPS는 미검증이며, legacy test mAP50 0.7206로 정확도도 미달이다.
+  원목 큐브 등 사진 부족과 세션/라벨 검수 미확인 때문에 전체 완료가 아니라고 정확히 설명한다.
+2:15~3:00 문제 해결: threshold 인자가 무시된 API 사용을 수정하고 실제 적용값을 검증했다.
+  프로그램 실행 성공과 과제 기준 통과를 분리했으며 다음은 독립 촬영/검수/새 학습이다.
+라이브 데모는 아직 준비되지 않았다. 7종을 실제로 보여 주고 실패/오검출도 숨기지 않는다.
+
+미시험·한계
+-----------
+새 물체 배치/학습 사진 촬영, 사람 박스·5가지 결함 검수, 새 공식 분할과 최종 독립 test,
+현재 Colab 환경에서의 재학습/ONNX 재수출, 새 엔진 빌드, Jetson 창 표시 FPS, 7클래스 라이브 데모.
+과제 대상물이 보이는 실제 카메라 장면의 60초 3회 FPS는 다시 측정해야 한다.
+camera-capture GUI도 이번 작업에서는 실행하지 않았다. 로봇팔·I2C·토크·이동은 범위 밖이라 실행하지 않았다.
+모든 실제 검사 원본은 이번 outputs 폴더에 보관한다. 기대 성능을 측정 성공으로 적지 않았다.
+
+시각 검토 후 최종 정정과 산출물 버전
+-----------------------------------
+AI가 숫자 FPS를 확인한 직후 "10 FPS 기준 충족"이라고 먼저 표현한 것은 성급했다.
+저장 영상을 직접 확인해 천장 장면임을 발견한 후, 과제 대상물 장면의 성능 인증을 철회하고
+예비 처리량으로 보고서·CHANGELOG를 정정했다. 원시 측정값과 이전 로그는 보존했다.
+camera_probe와 FPS 영상 사이의 시야 변화 원인은 단정하지 않았으며 팔을 조작해 수정하지 않았다.
+최종 scene_review.json, fps_summary_reviewed.json에서 공식 대상물 FPS/7클래스 데모는 false다.
+최종 코드 ZIP과 결과 묶음은 outputs/l1_20261116_GQnfDk/reviewed에 있다.
+Windows의 최종 파일도 week12_results/l1_20261116_GQnfDk/reviewed에 있다.
+상위 폴더의 이전 ZIP과 보고서는 시각 검토 전 중간 산출물이다. reviewed의 교정본을 사용한다.

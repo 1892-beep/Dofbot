@@ -1,0 +1,55 @@
+# ---- Python ----
+__pycache__/
+*.pyc
+*.pyo
+.ipynb_checkpoints/
+
+# ---- 외부 소스 / 중첩 git 저장소 (별도 clone으로 관리) ----
+tools/jetson-inference/
+
+# ---- 모델 가중치 / TensorRT 엔진 (크고 기기 종속, Git LFS 또는 공유 드라이브로 관리) ----
+*.pt
+*.pth
+*.onnx
+*.engine
+*.trt
+*.weights
+*.tflite
+
+# ---- 압축 파일 / 백업 ----
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+backup_*
+
+# ---- 미디어 (데이터셋 이미지, 녹화 영상) ----
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.mp4
+*.avi
+*.mkv
+
+# ---- 데이터셋 / 실행 결과 / 로그 ----
+week12_vision/data/
+week12_vision/pilot_data/
+week12_vision/outputs/
+week12_vision/models/
+week12_vision/logs/
+yolo_*/val/
+*.log
+*.sqlite3
+
+# ---- 편집기 / OS ----
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# ---- 예외: 작고 중요한 파일은 추적 ----
+!labels.txt
+!classes.txt
+!results.csv
+!*.json

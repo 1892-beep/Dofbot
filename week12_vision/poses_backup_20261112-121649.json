@@ -1,0 +1,50 @@
+{
+  "P1": {
+    "angles": [
+      82,
+      145,
+      8,
+      -2,
+      90,
+      null
+    ],
+    "time": "2026-11-12 10:09:48",
+    "image": "outputs/poses/P1.jpg"
+  },
+  "P2": {
+    "angles": [
+      88,
+      118,
+      45,
+      null,
+      89,
+      null
+    ],
+    "time": "2026-11-12 10:12:14",
+    "image": "outputs/poses/P2.jpg"
+  },
+  "P3": {
+    "angles": [
+      82,
+      34,
+      25,
+      101,
+      89,
+      null
+    ],
+    "time": "2026-11-12 10:10:54",
+    "image": "outputs/poses/P3.jpg"
+  },
+  "P4": {
+    "angles": [
+      88,
+      84,
+      25,
+      38,
+      89,
+      null
+    ],
+    "time": "2026-11-12 10:11:47",
+    "image": "outputs/poses/P4.jpg"
+  }
+}

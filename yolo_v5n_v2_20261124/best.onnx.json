@@ -1,0 +1,28 @@
+{
+ "size": 416,
+ "classes": [
+  "battery",
+  "wood_cube",
+  "eraser",
+  "vita500",
+  "pingpong_ball",
+  "paper_cup",
+  "defect_cap",
+  "defect_label",
+  "defect_dent",
+  "defect_stain",
+  "defect_crush"
+ ],
+ "sha256": "6c6f6a0c105f3604ac89e5efb82caa3c631bdae379b012340c07925f818f06b5",
+ "mode": "v2_11cls",
+ "model": "YOLOv5n",
+ "epochs": 100,
+ "yolov5_commit": "33ae15ef99bd04ce1d3f12155b8a85f355d73351",
+ "dataset": "dataset_v2_11cls.zip",
+ "dataset_sha256": "2c6ec95169fc0ee9732bf9034c8ecc80a7a38d58e0e61207086e7ca02d9d1964",
+ "trained_at": "2026-11-23 20:14",
+ "val": {
+  "mAP50": 0.96496,
+  "note": "val = S25 \uc2dc\uc5f0 \uc870\uba85 35\uc7a5. wood_cube(\ubc0f defect_stain) \ubc15\uc2a4 0\uac1c"
+ }
+}
