@@ -1,2 +1,30 @@
+# Python
 __pycache__/
 *.pyc
+*.pyo
+
+# 백업/복사본
+*.bak
+*.bak_*
+* - 복사본.*
+
+# 카메라 스냅샷·영상·보정 원본 이미지 (실행 결과물)
+calib/calib_images/
+calib/calib_images.zip
+calib/snaps/
+calib/extrinsics_check.jpg
+calib/homography/pick_yolo_last.jpg
+*.avi
+*.mp4
+
+# 실행 기록·DB·교환용 압축
+l2_sort_v2/runs/
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+final_*/exchange/*.zip
+*.log
+
+# 편집기
+.vscode/
+.idea/

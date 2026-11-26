@@ -489,6 +489,53 @@ def test_ui():
           "cancel={} off={} follows={} on={}".format(cancel_ok, off_locked, follows, on_ok))
 
 
+def test_ui_home():
+    import tkinter as tk
+    import servo_ui
+    start = {1: 60, 2: 120, 3: 40, 4: 30, 5: 89, 6: 70}      # 5번은 이미 홈(89) → 건너뜀
+    arm = FakeArm(start)
+    events = queue.Queue()
+    w = ServoWorker(events, execute=True, speed=30, arm_factory=lambda: arm, lock_path=None)
+    root = tk.Tk()
+    app = servo_ui.ServoUI(root, w, events, camera=None)
+    w.start()
+
+    def pump(sec):
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            root.update()
+            time.sleep(0.02)
+
+    app.connect()
+    pump(0.8)
+    app.go_home()                                  # 이동 허용 전: 거부
+    pump(0.3)
+    refused_locked = not arm.writes
+    app.allow.set(True)
+    app.on_allow()
+    pump(0.3)
+    app.confirm = lambda title, text: False
+    app.go_home()
+    pump(0.5)
+    cancel_ok = not arm.writes
+    prompts = []
+    app.confirm = lambda title, text: prompts.append(text) or True
+    app.go_home()
+    pump(0.4)
+    app.go_home()                                  # 이동 중 다시 누름: 거부(요청 중복 없음)
+    pump(8.0)
+    order = []
+    for _, j, _, _ in arm.writes:
+        if not order or order[-1] != j:
+            order.append(j)
+    end = {j: round(arm.angle(j)) for j in range(1, 7)}
+    app.close()
+    ok = (refused_locked and cancel_ok and order == [1, 2, 3, 4] and end == {1: 87, 2: 94, 3: 19, 4: 0, 5: 89, 6: 70}
+          and len(prompts) == 1 and "5번" not in prompts[0] and w.fault is None)
+    check("화면: 홈 복귀(잠금·취소·1→4 순서·5번 건너뜀·6번 유지·중복 거부)", ok,
+          "order={} end={} fault={}".format(order, end, w.fault))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ui", action="store_true")
@@ -501,6 +548,7 @@ def main():
              test_range_other_joint]
     if args.ui:
         tests.append(test_ui)
+        tests.append(test_ui_home)
     for t in tests:
         t()
     print("{}/{} 통과".format(sum(RESULTS), len(RESULTS)))

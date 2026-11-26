@@ -56,16 +56,18 @@ def check_goal(current, goal, skip=()):
     return None
 
 
-def plan_stages(current, goal, seconds=None, skip=()):
+def plan_stages(current, goal, seconds=None, skip=(), selected=None):
     """단계별 이동 계획. 변화가 없는 단계와 skip 관절은 건너뛴다.
 
     seconds를 주면 전체 시간을 단계별 이동량에 비례해 나눈다.
     """
     angles = {j: current[j]["angle"] for j in ALL}
+    eligible = ALL if selected is None else selected
     plan = []
     for stage in STAGES:
         moves = {j: goal[j] for j in stage
-                 if j not in skip and abs(goal[j] - angles[j]) > SKIP}
+                 if j in eligible and j not in skip
+                 and (selected is not None or abs(goal[j] - angles[j]) > SKIP)}
         if not moves:
             continue
         biggest = max(abs(goal[j] - angles[j]) for j in moves)
@@ -77,7 +79,8 @@ def plan_stages(current, goal, seconds=None, skip=()):
         moving = seconds - SHORT_SETTLE * len(plan)
         total = sum(s["biggest"] for s in plan)
         for stage in plan:
-            stage["ms"] = max(MIN_MS, int(moving * stage["biggest"] / total * 1000))
+            share = moving * stage["biggest"] / total if total else 0.0
+            stage["ms"] = max(MIN_MS, int(share * 1000))
             stage["settle"] = SHORT_SETTLE
     return plan
 
@@ -97,7 +100,37 @@ def hold(arm, angles, joints, skip, ms=500):
         arm.Arm_serial_servo_write6(*[angles[j] for j in ALL], ms)
 
 
-def run_stage(arm, stage, skip=()):
+def tracked_error(readings, expected, moving=(), grip_feedback=None):
+    """1° 경유점을 확인한다. 파지 목표에서는 실측한 접촉각까지 피드백을 허용한다."""
+    for j in ALL:
+        value = readings[j]["angle"]
+        lo, hi = LIMITS[j]
+        if readings[j]["status"] != "ok" or value is None or not lo <= value <= hi:
+            return "J{} 피드백을 사용할 수 없음 ({}, {}°)".format(j, readings[j]["status"], value)
+        tolerance = TOLERANCE if j == 6 else 1
+        lower = expected[j] - tolerance
+        if j == 6 and grip_feedback is not None and expected[j] == grip_feedback[1]:
+            lower = grip_feedback[0]
+        if j not in moving and not lower <= value <= expected[j] + tolerance:
+            return "J{} 예상 {}°, 현재 {}°".format(j, expected[j], value)
+    return None
+
+
+def write_after_scan(arm, joint, angle, ms):
+    """read_all의 마지막 통신은 J6 읽기다. J6에 쓰기 전에 다른 서보를 읽는다."""
+    if joint == ALL[-1] and read_joint(arm, 1)["status"] != "ok":
+        raise OSError("J6 쓰기 전 J1 피드백을 확인할 수 없음")
+    arm.Arm_serial_servo_write(joint, int(angle), int(ms))
+
+
+def hold_tracked_joint(arm, joint, readings):
+    r = readings[joint]
+    lo, hi = LIMITS[joint]
+    if r["status"] == "ok" and r["angle"] is not None and lo <= r["angle"] <= hi:
+        write_after_scan(arm, joint, r["angle"], 500)
+
+
+def run_stage(arm, stage, skip=(), previous_goal=None, grip_feedback=None):
     """한 단계를 실행한다. 멈춰야 하면 이유를 돌려준다.
 
     skip이 비어 있으면 write6으로 보낸다. skip이 있으면 skip 관절에 명령이 가지 않도록
@@ -109,6 +142,21 @@ def run_stage(arm, stage, skip=()):
     if any(base[j] is None for j in known):
         return "읽지 못한 관절이 있어 명령을 보내지 않음"
     log("stage {}: {} ({}ms)".format(stage["joints"], stage["goal"], stage["ms"]))
+    if previous_goal is not None:
+        reason = tracked_error(before, previous_goal, grip_feedback=grip_feedback)
+        if reason:
+            return reason
+        joint, = stage["joints"]
+        try:
+            write_after_scan(arm, joint, stage["goal"][joint], stage["ms"])
+            return monitor_stage(arm, stage, skip, known, base, previous_goal, grip_feedback)
+        except (KeyboardInterrupt, OSError):
+            # 진행 중인 한 관절만 최신 피드백 위치에 멈춘다. 다른 축과 집게 목표는 유지한다.
+            try:
+                hold_tracked_joint(arm, joint, read_all(arm))
+            except OSError:
+                pass
+            raise
     if skip:
         for j in stage["joints"]:
             arm.Arm_serial_servo_write(j, stage["goal"][j], stage["ms"])
@@ -117,15 +165,21 @@ def run_stage(arm, stage, skip=()):
         command = dict(base)
         command.update(stage["goal"])
         arm.Arm_serial_servo_write6(*[command[j] for j in ALL], stage["ms"])
-    started = time.time()
+    return monitor_stage(arm, stage, skip, known, base)
+
+
+def monitor_stage(arm, stage, skip, known, base, previous_goal=None, grip_feedback=None):
+    started = time.monotonic()
     duration = stage["ms"] / 1000
-    while time.time() - started < duration + stage["settle"]:
+    while time.monotonic() - started < duration + stage["settle"]:
         time.sleep(POLL)
         now = read_all(arm)
         angles = {j: now[j]["angle"] for j in ALL}
-        log("  {:5.1f}s {}".format(time.time() - started, [angles[j] for j in ALL]))
-        frac = min(1.0, (time.time() - started) / duration)
-        reason = None
+        elapsed = time.monotonic() - started
+        log("  {:5.1f}s {}".format(elapsed, [angles[j] for j in ALL]))
+        frac = min(1.0, elapsed / duration)
+        reason = (tracked_error(now, previous_goal, stage["joints"], grip_feedback)
+                  if previous_goal is not None else None)
         for j in known:
             if angles[j] is None:
                 reason = "관절 {} 읽기 실패".format(j)
@@ -138,16 +192,20 @@ def run_stage(arm, stage, skip=()):
             if reason:
                 break
         if reason:
-            if all(angles[j] is not None for j in known):
+            if previous_goal is not None:
+                hold_tracked_joint(arm, stage["joints"][0], now)
+            elif all(angles[j] is not None for j in known):
                 hold(arm, angles, stage["joints"], skip)
             return reason
     return None
 
 
-def move_pose(arm, goal, seconds=None, skip=()):
+def move_pose(arm, goal, seconds=None, skip=(), *, previous_goal=None, grip_feedback=None):
     """goal = {관절: 각도}. 1,2 -> 3,4 -> 5,6 순서로 이동하고 결과를 돌려준다.
 
     skip 관절은 명령도 검사도 하지 않는다(응답하지 않는 관절을 그대로 둘 때).
+    previous_goal은 티칭 경로용이다. 이전 목표에서 달라진 한 축만 쓰고 6축 모두 감시한다.
+    grip_feedback은 (최초 접촉각, 파지 명령각)이다. 이미 닫힌 집게에도 파지 명령을 보낸다.
     """
     skip = tuple(skip)
     goal = {j: a for j, a in goal.items() if j not in skip}
@@ -156,7 +214,21 @@ def move_pose(arm, goal, seconds=None, skip=()):
     result = {"start": {j: current[j]["angle"] for j in ALL}, "goal": goal,
               "skip": list(skip), "passed": False}
     refused = check_goal(current, goal, skip)
-    plan = [] if refused else plan_stages(current, goal, seconds, skip)
+    selected = None
+    if previous_goal is not None:
+        if skip:
+            raise ValueError("티칭 경로에서는 모든 관절의 피드백이 필요합니다.")
+        for j in ALL:
+            lo, hi = LIMITS[j]
+            if type(goal[j]) is not int or not lo <= goal[j] <= hi:
+                raise ValueError("티칭 목표 J{}는 {}~{}° 사이 정수여야 합니다.".format(j, lo, hi))
+        selected = [j for j in ALL if goal[j] != previous_goal[j]]
+        if len(selected) > 1:
+            raise ValueError("티칭 경유점 사이에는 한 관절만 바뀌어야 합니다.")
+        if not selected and grip_feedback is not None and goal[6] == grip_feedback[1]:
+            selected = [6]
+        refused = refused or tracked_error(current, previous_goal, grip_feedback=grip_feedback)
+    plan = [] if refused else plan_stages(current, goal, seconds, skip, selected)
     if not refused and fastest(plan) > MAX_SPEED:
         refused = "속도 {:.1f}°/초가 제한 {}°/초를 넘음. 시간을 늘리세요.".format(fastest(plan), MAX_SPEED)
     if refused:
@@ -164,7 +236,7 @@ def move_pose(arm, goal, seconds=None, skip=()):
         return result, 2
     started = time.time()
     for stage in plan:
-        stopped = run_stage(arm, stage, skip)
+        stopped = run_stage(arm, stage, skip, previous_goal, grip_feedback)
         if stopped:
             result.update(stopped_stage=stage["joints"], reason=stopped,
                           end={j: read_joint(arm, j)["angle"] for j in ALL})
@@ -172,8 +244,22 @@ def move_pose(arm, goal, seconds=None, skip=()):
     end = read_all(arm)
     result["seconds"] = round(time.time() - started, 1)
     result["end"] = {j: end[j]["angle"] for j in ALL}
-    result["passed"] = all(end[j]["status"] == "ok" and
-                           abs(end[j]["angle"] - goal[j]) <= TOLERANCE for j in known)
+    if previous_goal is None:
+        result["passed"] = all(end[j]["status"] == "ok" and
+                               abs(end[j]["angle"] - goal[j]) <= TOLERANCE for j in known)
+    else:
+        reason = tracked_error(end, goal, grip_feedback=grip_feedback)
+        if not reason and plan:
+            j = selected[0]
+            start_angle = current[j]["angle"]
+            at_contact = (j == 6 and grip_feedback is not None and goal[6] == grip_feedback[1]
+                          and start_angle >= grip_feedback[0])
+            if (goal[j] != start_angle and not at_contact
+                    and (goal[j] - start_angle) * (end[j]["angle"] - start_angle) <= 0):
+                reason = "J{} 명령 후 목표 방향의 변화가 확인되지 않음".format(j)
+        result["passed"] = reason is None
+        if reason:
+            result["reason"] = reason
     return result, 0 if result["passed"] else 1
 
 

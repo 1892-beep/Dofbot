@@ -16,6 +16,9 @@
 6. [토크 끄기]: 팔을 받친 뒤 누른다. 모든 관절 힘이 풀려 손으로 자세를 잡을 수 있고, 슬라이더는
    현재 각도를 따라간다. [토크 켜기]는 현재 위치를 지정한 뒤 켜서 팔이 튀지 않게 한다.
 
+7. [홈 복귀]: 1~5번을 (87, 94, 19, 0, 89)로 1→2→3→4→5 순서로 한 관절씩 옮긴다. 6번(그리퍼)은 그대로.
+   확인 창에 관절별 현재 → 목표가 나온다. 이동 중에는 누를 수 없고, Space로 멈춘다.
+
 창을 닫을 때 토크 상태는 바꾸지 않는다(켜져 있으면 마지막 위치 유지, 꺼져 있으면 꺼진 채로 둠).
 SSH에서 실행해도 Jetson 모니터(DISPLAY=:1)에 창이 뜬다.
 """
@@ -32,6 +35,10 @@ from arm_io import JOINTS, LIMITS
 from servo_worker import DEFAULT_SPEED, MAX_SPEED, ServoWorker
 
 JOINT_NAMES = {1: "베이스 회전", 2: "어깨", 3: "팔꿈치", 4: "손목 상하", 5: "손목 회전", 6: "그리퍼"}
+# 홈 자세(2026-11-19 사용자 지정). 6번(그리퍼)은 움직이지 않는다. demo/home_pose.json과는 별개다.
+HOME_POSE = {1: 87, 2: 94, 3: 19, 4: 0, 5: 89}
+HOME_ORDER = (1, 2, 3, 4, 5)   # 1·2 → 3·4 → 5 순서, 한 관절씩(작업 스레드가 요청 순서대로 하나씩 실행)
+HOME_SKIP = 1                  # 이미 이만큼 이내인 관절은 움직이지 않는다(도)
 FONT = "Noto Sans CJK KR"
 BG, PANEL, TEXT, MUTED = "#121a26", "#1c293a", "#eef4ff", "#abbcd0"
 GREEN, RED, AMBER, BLUE = "#63dfb0", "#ff9696", "#ffd180", "#8cc8ff"
@@ -102,8 +109,12 @@ class ServoUI(object):
                                      wraplength=560, padx=12, pady=8)
         self.banner_label.grid(row=1, column=0, sticky="ew", pady=(6, 8))
 
-        bar = tk.Frame(right, bg=BG)
-        bar.grid(row=2, column=0, sticky="w", pady=(0, 8))
+        bars = tk.Frame(right, bg=BG)
+        bars.grid(row=2, column=0, sticky="w", pady=(0, 8))
+        bar = tk.Frame(bars, bg=BG)
+        bar.pack(anchor="w")
+        bar2 = tk.Frame(bars, bg=BG)
+        bar2.pack(anchor="w", pady=(6, 0))
         button = dict(font=(FONT, 12), padx=10, pady=4)
         self.connect_btn = tk.Button(bar, text="연결 (읽기 시작)", command=self.connect, **button)
         self.connect_btn.pack(side="left")
@@ -115,9 +126,12 @@ class ServoUI(object):
         self.stop_btn.pack(side="left")
         self.reset_btn = tk.Button(bar, text="다시 읽기", command=self.reset, **button)
         self.reset_btn.pack(side="left", padx=10)
-        self.torque_off_btn = tk.Button(bar, text="토크 끄기", command=self.torque_off, **button)
-        self.torque_off_btn.pack(side="left")
-        self.torque_on_btn = tk.Button(bar, text="토크 켜기", command=self.torque_on, **button)
+        self.home_btn = tk.Button(bar2, text="홈 복귀 {}".format([HOME_POSE[j] for j in HOME_ORDER]),
+                                  command=self.go_home, **button)
+        self.home_btn.pack(side="left")
+        self.torque_off_btn = tk.Button(bar2, text="토크 끄기", command=self.torque_off, **button)
+        self.torque_off_btn.pack(side="left", padx=(10, 0))
+        self.torque_on_btn = tk.Button(bar2, text="토크 켜기", command=self.torque_on, **button)
         self.torque_on_btn.pack(side="left", padx=(6, 0))
 
         for j in JOINTS:
@@ -177,6 +191,40 @@ class ServoUI(object):
         self.add_log("토크 켜기 요청: 현재 각도를 읽습니다.")
         self.worker.request_torque(True)
 
+    def go_home(self):
+        blocked = [j for j in HOME_ORDER if not self.can_move(j)]
+        if blocked:
+            self.add_log("홈 복귀 불가: {}번을 움직일 수 없습니다(이동 허용·토크·경고·위치 확인).".format(blocked))
+            return
+        if self.state["active"] is not None or self.state["waiting"]:
+            self.add_log("홈 복귀 불가: 이동 중입니다. 끝나거나 [정지]한 뒤 누르세요.")
+            return
+        now = {j: self.readings.get(j, {}).get("angle") for j in HOME_ORDER}
+        if any(now[j] is None for j in HOME_ORDER):
+            self.add_log("홈 복귀 불가: 현재 각도를 모르는 관절이 있습니다.")
+            return
+        plan = [j for j in HOME_ORDER if abs(now[j] - HOME_POSE[j]) > HOME_SKIP]
+        if not plan:
+            self.add_log("이미 홈 자세입니다 {}.".format([now[j] for j in HOME_ORDER]))
+            return
+        lines = "\n".join("  {}번 {}: {}° → {}°".format(j, JOINT_NAMES[j], now[j], HOME_POSE[j]) for j in plan)
+        if not self.confirm("홈 복귀", "아래 순서대로 한 관절씩 옮깁니다. 6번(그리퍼)은 그대로 둡니다.\n\n"
+                                       "{}\n\n앞 관절이 먼저 움직일 때 팔이 다른 곳에 닿지 않는지 확인했나요?\n"
+                                       "(멈추려면 Space)".format(lines)):
+            return
+        sent = []
+        for j in plan:
+            if not self.worker.request_target(j, HOME_POSE[j]):
+                break
+            self.set_scale(j, HOME_POSE[j])
+            sent.append(j)
+        if sent != plan:
+            self.worker.request_stop()
+            self.add_log("홈 복귀 요청 실패({}번에서). 대기 요청을 지웠습니다.".format(plan[len(sent)]))
+            return
+        self.add_log("홈 복귀 요청: {}번 순서로 {}".format("→".join(map(str, plan)),
+                                                        [HOME_POSE[j] for j in HOME_ORDER]))
+
     def on_allow(self):
         if not self.allow.get():
             self.worker.request_stop()
@@ -226,6 +274,7 @@ class ServoUI(object):
         self.reset_btn.configure(state="normal" if s["connected"] else "disabled")
         self.torque_off_btn.configure(state="normal" if moving else "disabled")
         self.torque_on_btn.configure(state="normal" if moving else "disabled")
+        self.home_btn.configure(state="normal" if all(self.can_move(j) for j in HOME_ORDER) else "disabled")
         if not s["connected"] and self.worker.is_alive():
             self.connect_btn.configure(state="normal")
 
