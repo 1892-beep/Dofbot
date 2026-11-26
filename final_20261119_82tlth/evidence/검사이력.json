@@ -1,0 +1,14 @@
+{
+  "windows_initial": "내장 Python의 검색 경로 및 PowerShell 정책을 확인해 프로젝트 로컬 team.cmd 부트스트랩을 사용했다.",
+  "test_initial": "원본 33번이 빈 화면이라는 가정과 미등록 실측 설정에서 NumPy가 먼저 로드되는 문제를 발견했다. 실제 객체 0개 17번 사진으로 교체하고 설정 검사를 앞으로 옮겼다.",
+  "recovery": "전원 재시작으로 /tmp 검사 사본이 사라졌다. SSH ubuntu-desktop 재연결, 홈 루트의 공용 CHANGELOG 해시 불변 확인 후 지속 저장소에서 전체 재시험.",
+  "review_ui": "Windows Python의 한글 호스트명 역방향 조회 오류를 127.0.0.1 전용 HTTPServer 바인딩으로 해결하고 같은 HTTP/사진/격리 저장 검사 통과.",
+  "documents": "Python 3.7의 ElementTree XML 선언 매개변수 차이를 수정한 뒤 .docx 패키지/페이지 구성을 재검사했다. Microsoft Word 읽기 전용 재페이지 계산은 보고서 12쪽, 포트폴리오 각 1쪽.",
+  "outcome": {
+    "jetson_passed": 30,
+    "windows_passed": 22,
+    "windows_numeric_skipped": 8,
+    "hardware_motion": 0
+  },
+  "school_status": "말씀하신 __pycache__의 세 모듈과 원본의 CPython 실행 코드가 일치한다. 현장 모터 출력은 승인된 ServoBus.write에 연결했으며 학교 지급 출처는 미확정."
+}

@@ -1,0 +1,52 @@
+{
+  "scene_id": "scene_c5c72993d4d1",
+  "source": "saved_annotation",
+  "view_id": "pilot50-replay-only",
+  "size": [
+    640,
+    480
+  ],
+  "image": "scene.jpg",
+  "frame_sha256": "c5c72993d4d15a3b474f04f3c74e400078292ac69a4066d140e547351a46a927",
+  "objects": [
+    {
+      "class": "eraser",
+      "subtype": "",
+      "box": [
+        270,
+        110,
+        312,
+        168
+      ],
+      "id": "o1",
+      "zone": "table",
+      "evidence": null
+    },
+    {
+      "class": "defect",
+      "subtype": "bottle_no_cap",
+      "box": [
+        400,
+        63,
+        491,
+        216
+      ],
+      "id": "o2",
+      "zone": "table",
+      "evidence": "pilot50 박스 초안 23_S01_sc12_p1"
+    },
+    {
+      "class": "wood_cube",
+      "subtype": "",
+      "box": [
+        418,
+        326,
+        540,
+        460
+      ],
+      "id": "o3",
+      "zone": "table",
+      "evidence": null
+    }
+  ]
+}

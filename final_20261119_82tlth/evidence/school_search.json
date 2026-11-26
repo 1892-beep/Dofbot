@@ -1,0 +1,29 @@
+{
+  "counts": {
+    "source": 1401,
+    "archives": 62,
+    "inaccessible": 1
+  },
+  "names": [],
+  "mentions": [
+    [
+      "/home/ubuntu/dofbot_ai/tools/jetson-inference/data/networks/ilsvrc12_synset_words.txt",
+      [
+        "n04127249 safety pin"
+      ]
+    ],
+    [
+      "/home/ubuntu/dofbot_backups/add206-uniform-20261117-epn44i7d/new_tools_before_packaging/test_workflow.py",
+      [
+        "\"\"\"Artifact/safety tests. Synthetic results never stand for real model metrics.\"\"\""
+      ]
+    ],
+    [
+      "/home/ubuntu/dofbot_workspaces/codex_week12_20261116_aooc4w11/experiments/add206_uniform_20261117/test_workflow.py",
+      [
+        "\"\"\"Artifact/safety tests. Synthetic results never stand for real model metrics.\"\"\""
+      ]
+    ]
+  ],
+  "scope": "Jetson home, /opt, /usr/local/lib, /usr/local/share, system Python and accessible mounts. Camera/servo not opened; contextual words are not a verified school controller."
+}

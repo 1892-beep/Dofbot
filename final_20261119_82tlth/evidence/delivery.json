@@ -1,0 +1,10 @@
+{
+  "project": "/home/ubuntu/src/final_20261119_82tlth",
+  "backup": "/home/ubuntu/dofbot_backups/final_20261119_82tlth_zcfltr0l",
+  "payload_sha256": "61eadbfe2448cea2aa3ac0d2350de3f35575d91af5a3cfca0e5718cb7a737cff",
+  "files": 67,
+  "unit_tests": 30,
+  "changelog_updated": true,
+  "conflicts": [],
+  "hardware_opened": false
+}

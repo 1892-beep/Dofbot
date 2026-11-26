@@ -1,0 +1,132 @@
+{
+  "command_id": "d9a19cac51a24bd188119e2048a506ab",
+  "scene_id": "scene_c5c72993d4d1",
+  "mode": "annotation_replay_mock_motion",
+  "language": "mock",
+  "instruction": "지우개와 원목을 가운데에 놓고, 뚜껑 없는 병만 왼쪽에 놓아줘",
+  "started_unix": 1795072886.7380583,
+  "steps": [
+    {
+      "id": "o1",
+      "class": "eraser",
+      "destination": "center",
+      "attempts": [
+        {
+          "before": "replay-scene_c5c72993d4d1-1",
+          "started_s": 0.001,
+          "motion": {
+            "ok": true,
+            "at_observation_pose": true,
+            "retry_safe": true,
+            "human_intervention": false,
+            "source": "simulated_transition"
+          },
+          "after": "replay-scene_c5c72993d4d1-2",
+          "outcome": "placed",
+          "ended_s": 0.001,
+          "source_remaining": 0,
+          "bin_before": 0,
+          "bin_after": 1
+        }
+      ],
+      "credit": 1,
+      "status": "placed"
+    },
+    {
+      "id": "o3",
+      "class": "wood_cube",
+      "destination": "center",
+      "attempts": [
+        {
+          "before": "replay-scene_c5c72993d4d1-3",
+          "started_s": 0.002,
+          "motion": {
+            "ok": true,
+            "at_observation_pose": true,
+            "retry_safe": true,
+            "human_intervention": false,
+            "source": "simulated_transition"
+          },
+          "after": "replay-scene_c5c72993d4d1-4",
+          "outcome": "placed",
+          "ended_s": 0.002,
+          "source_remaining": 0,
+          "bin_before": 0,
+          "bin_after": 1
+        }
+      ],
+      "credit": 1,
+      "status": "placed"
+    },
+    {
+      "id": "o2",
+      "class": "defect",
+      "destination": "left",
+      "attempts": [
+        {
+          "before": "replay-scene_c5c72993d4d1-5",
+          "started_s": 0.002,
+          "motion": {
+            "ok": true,
+            "at_observation_pose": true,
+            "retry_safe": true,
+            "human_intervention": false,
+            "source": "simulated_transition"
+          },
+          "after": "replay-scene_c5c72993d4d1-6",
+          "outcome": "placed",
+          "ended_s": 0.003,
+          "source_remaining": 0,
+          "bin_before": 0,
+          "bin_after": 1
+        }
+      ],
+      "credit": 1,
+      "status": "placed"
+    }
+  ],
+  "plan": {
+    "action": "plan",
+    "steps": [
+      {
+        "skill": "move",
+        "ids": [
+          "o1"
+        ],
+        "count": 1,
+        "bin": "center",
+        "condition": null,
+        "class": "eraser"
+      },
+      {
+        "skill": "move",
+        "ids": [
+          "o3"
+        ],
+        "count": 1,
+        "bin": "center",
+        "condition": null,
+        "class": "wood_cube"
+      },
+      {
+        "skill": "move",
+        "ids": [
+          "o2"
+        ],
+        "count": 1,
+        "bin": "left",
+        "condition": "bottle_no_cap",
+        "class": "defect"
+      }
+    ]
+  },
+  "status": "passed",
+  "credit": 1,
+  "human_intervention": false,
+  "elapsed_s": 0.003,
+  "retried": false,
+  "completed": 3,
+  "image": "scene.jpg",
+  "frame_sha256": "c5c72993d4d15a3b474f04f3c74e400078292ac69a4066d140e547351a46a927",
+  "official_credit": null
+}

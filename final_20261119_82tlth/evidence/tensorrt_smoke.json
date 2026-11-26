@@ -1,0 +1,13 @@
+{
+  "kind": "numerical_onnx_contract_not_trained_yolo",
+  "image_sha256": "c5c72993d4d15a3b474f04f3c74e400078292ac69a4066d140e547351a46a927",
+  "max_abs_error": 5.661117885580325e-07,
+  "shape": [
+    1,
+    10647,
+    12
+  ],
+  "fp16": true,
+  "model_map50": null,
+  "detector_fps": null
+}

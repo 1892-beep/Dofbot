@@ -1,0 +1,11 @@
+{
+  "mujoco": "3.3.7",
+  "fk_poses": 64,
+  "max_fk_mj_mm": 0.000188,
+  "max_fk_mj_angle_deg": 3.98e-05,
+  "ik_sample_error_mm": 0.018866,
+  "xml_scenes_loaded": 2,
+  "invalid_inputs_rejected": 5,
+  "controller_cases": 4,
+  "result": "PASS"
+}

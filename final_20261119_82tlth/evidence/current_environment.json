@@ -1,0 +1,52 @@
+{
+  "host": "ubuntu-desktop",
+  "python": "3.6.9",
+  "platform": "aarch64",
+  "camera_opened": false,
+  "module_available": {
+    "cv2": true,
+    "numpy": true,
+    "torch": false,
+    "tensorrt": true,
+    "mujoco": false,
+    "onnx": false,
+    "onnxruntime": false
+  },
+  "llm_configured": false,
+  "cv2": "4.1.1",
+  "tensorrt": "8.2.1.8",
+  "video_rw": true,
+  "video_owners": {
+    "code": 1,
+    "stdout": "",
+    "stderr": ""
+  },
+  "desktop_sessions": [
+    {
+      "Name": "ubuntu",
+      "Seat": "seat0",
+      "Display": "",
+      "Type": "x11",
+      "Active": "yes",
+      "session": "5"
+    },
+    {
+      "Name": "gdm",
+      "Seat": "seat0",
+      "Display": "",
+      "Type": "x11",
+      "Active": "no",
+      "session": "c1"
+    }
+  ],
+  "x11_sockets": [
+    "X0",
+    "X1"
+  ],
+  "packages": {
+    "code": 0,
+    "stdout": "cuda-cudart-10-2\t10.2.300-1\nlibnvinfer8\t8.2.1-1+cuda10.2\nnvidia-l4t-core\t32.7.1-20220219090432",
+    "stderr": ""
+  },
+  "shared_hardware_lock_pids": []
+}

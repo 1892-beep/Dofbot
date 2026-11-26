@@ -1,0 +1,318 @@
+{
+  "invalid": [],
+  "same_bytes_or_pixels": [
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183111698508Z_4b2160166d1b42b584ca13728d30d087.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183135739970Z_0bc6697deaf04bc68ee6c428b2d7a22d.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183223462075Z_09d8a2e1775e4f30aed6f07979f5e7d9.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183306682574Z_2e1ae93a20a84b3f939c1efa1cbedf53.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183412166389Z_38a1bab894f34e4295d7fb05ad119294.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183434064894Z_fd7b1a257b534cabb33c38db03cf32ef.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183601718766Z_59baec14725848fcace2e433ea9d0f88.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183632294335Z_bbb560ae4a854c309147962c02b3428f.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183708329569Z_f3aa193bd44a45de856edbf6c51eca2e.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183727589666Z_c6d817942a5748d4a5ff71ca08bb440c.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183801020443Z_1ae8544bbb7148ce96bedaab81fc6dce.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183824605440Z_e030ee54137f46948cfd5769b2ece7b2.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183910544492Z_2a5c9f729b9d4021a3ba3eb50bd0f89c.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T183939442822Z_946cf7c780cf455a9802e56625050d40.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184016065493Z_2f9e2579ee374125b345c8c2ea6ff053.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184033204189Z_44062c098f064f2e86c745b51b6674b3.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184047020544Z_7b59ccbc71cd4c2ebab1f3d0a427e307.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184050449886Z_80f6fe1f8c5f49ce987caf6a2411d2b3.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184126447775Z_c7fe3068bea743579b782187128ff84c.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184147325096Z_395a5a76803340fbb8d915f0ff0700d2.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184220282301Z_d1b3efc475174e26a739c4fd4c8233ff.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184250201710Z_d7fa3fbdb50c4c32b071f6c6642d9876.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184346534823Z_7db848321a1c494eb84490925580bcb3.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184405592885Z_79d366c41c6143aaac41357886c60bf8.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184500033930Z_0e3fd17db6df43b89ce4fbcd21db1ef5.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184523640399Z_855c69f16d304601af26540e6a26ee02.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184559926401Z_e0ec028d88ec4502a4948d1c4cac3179.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184619004398Z_ef08bb2d5b4c45d1955316eceec5a5af.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184659652194Z_7e65cb978ab84ee882c45e21f08da1cf.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184729252598Z_2167b08990f2415ca5b7966cee67de6a.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184843997151Z_56daacc0d566429782c0e3339111c051.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T184921871866Z_f7e5a84487d04f44a730f91a821fa690.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185011137142Z_688710d8c33e420390012b899e04aa24.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185040215986Z_94e99f05a884451eb12ec779a623ce0e.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185106716999Z_d17d3d7b13e5450189348501f870a656.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185144609858Z_b1df35d9f01444a1a34f9865a6bf1b67.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185229411536Z_4f50021fe5a44f1db098434cc6ab787d.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185247081099Z_84692dd525cb4de1ad594d525102e894.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185321959957Z_c5eefd74a7264c79924d826959c96395.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185354856756Z_220bdc8afdb34b1e9fd4ba7e4f92b1f9.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185522970210Z_d760a4c2303c42ac8de36b3bacfd31e6.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185544810881Z_5734d0e122854ad09eee92be6b344f94.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185638016502Z_4fd2786b329345a087a0dae7154399f1.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185858402461Z_9254cc2539f04e298787dbd2822f17e2.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T185957709437Z_88656601b79f420dac070fd3ddee010c.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T190720149790Z_02a07ff29c294eeb9c81e9a20789754a.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T193751488871Z_64925603e6864605876b7e361bcf3bdb.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T193823111571Z_8d97bf4a931d44feaa1d05f23d332561.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T194002332735Z_5985ff3281e245d0a3edb1eca070bdb0.jpg",
+    "C:\\Users\\이혜성\\Downloads\\Dofbot-main (1)\\Dofbot-main\\final_20261119_82tlth\\inputs\\jetson_session\\JPEGImages\\20261116_aooc4w11_20261116T194041561319Z_75b155cf4dc340d3add5f7b9ea59a8b0.jpg"
+  ],
+  "source_copy_count_add206": 206,
+  "historical_excluded": 90,
+  "review_inputs": {
+    "assistant_partial": 3,
+    "human_export_found_in_inputs": false
+  },
+  "sources": {
+    "dofbot": {
+      "title": "My First Project",
+      "author": "dofbot",
+      "version": 1,
+      "license": "CC BY 4.0",
+      "url": "https://universe.roboflow.com/dofbot-9olbh/my-first-project-avqri",
+      "input_zip_sha256": "ed89f0b8e2d91c69f48295e329d7f788fe39877408d42fcdd643878b1081a942"
+    },
+    "paper_cup": {
+      "title": "paper_cup",
+      "author": "mbc",
+      "version": 2,
+      "license": "CC BY 4.0",
+      "url": "https://universe.roboflow.com/mbc-fhvr9/paper_cup-xqejh",
+      "input_zip_sha256": "788f0687ad07a223f000cc201ea321ace078cfa697a25b527e5be72645fe138e"
+    },
+    "vita500": {
+      "title": "vita500",
+      "author": "MJs workspace",
+      "version": 3,
+      "license": "CC BY 4.0",
+      "url": "https://universe.roboflow.com/mjs-workspace/vita500-rozgj",
+      "input_zip_sha256": "3dc5ec56db0edd0d8b6cbba86e7542bbba01667e571e951f528f66416691200e"
+    },
+    "pingpong": {
+      "title": "ping-pong detection",
+      "author": "Max Baron",
+      "version": 1,
+      "license": "Public Domain",
+      "url": "https://universe.roboflow.com/max-baron/ping-pong-detection",
+      "input_zip_sha256": "7be79344578650b33d18ed3e78cce7418c420969fb0c6862260b94ce31623015"
+    }
+  },
+  "wood_stained": "실물 미준비",
+  "class_ids": {
+    "battery": {
+      "yolo": 0,
+      "legacy_ssd": 1
+    },
+    "wood_cube": {
+      "yolo": 1,
+      "legacy_ssd": 2
+    },
+    "eraser": {
+      "yolo": 2,
+      "legacy_ssd": 3
+    },
+    "vita500": {
+      "yolo": 3,
+      "legacy_ssd": 4
+    },
+    "pingpong_ball": {
+      "yolo": 4,
+      "legacy_ssd": 5
+    },
+    "paper_cup": {
+      "yolo": 5,
+      "legacy_ssd": 6
+    },
+    "defect": {
+      "yolo": 6,
+      "legacy_ssd": 7
+    }
+  },
+  "total_unique": 1401,
+  "approved": 0,
+  "missing_box_annotation": 0,
+  "empty_annotated": 2,
+  "by_source": {
+    "add206": {
+      "battery": {
+        "photos": 20,
+        "boxes": 20,
+        "short_to_50": 30
+      },
+      "wood_cube": {
+        "photos": 56,
+        "boxes": 56,
+        "short_to_50": 0
+      },
+      "eraser": {
+        "photos": 18,
+        "boxes": 18,
+        "short_to_50": 32
+      },
+      "vita500": {
+        "photos": 19,
+        "boxes": 19,
+        "short_to_50": 31
+      },
+      "pingpong_ball": {
+        "photos": 9,
+        "boxes": 9,
+        "short_to_50": 41
+      },
+      "paper_cup": {
+        "photos": 22,
+        "boxes": 22,
+        "short_to_50": 28
+      },
+      "defect": {
+        "photos": 68,
+        "boxes": 68,
+        "short_to_50": 0
+      }
+    },
+    "pilot": {
+      "battery": {
+        "photos": 14,
+        "boxes": 14,
+        "short_to_50": 36
+      },
+      "wood_cube": {
+        "photos": 20,
+        "boxes": 20,
+        "short_to_50": 30
+      },
+      "eraser": {
+        "photos": 16,
+        "boxes": 16,
+        "short_to_50": 34
+      },
+      "vita500": {
+        "photos": 22,
+        "boxes": 22,
+        "short_to_50": 28
+      },
+      "pingpong_ball": {
+        "photos": 21,
+        "boxes": 21,
+        "short_to_50": 29
+      },
+      "paper_cup": {
+        "photos": 16,
+        "boxes": 16,
+        "short_to_50": 34
+      },
+      "defect": {
+        "photos": 46,
+        "boxes": 65,
+        "short_to_50": 4
+      }
+    },
+    "public": {
+      "battery": {
+        "photos": 157,
+        "boxes": 158,
+        "short_to_50": 0
+      },
+      "wood_cube": {
+        "photos": 150,
+        "boxes": 150,
+        "short_to_50": 0
+      },
+      "eraser": {
+        "photos": 0,
+        "boxes": 0,
+        "short_to_50": 50
+      },
+      "vita500": {
+        "photos": 165,
+        "boxes": 171,
+        "short_to_50": 0
+      },
+      "pingpong_ball": {
+        "photos": 599,
+        "boxes": 600,
+        "short_to_50": 0
+      },
+      "paper_cup": {
+        "photos": 219,
+        "boxes": 219,
+        "short_to_50": 0
+      },
+      "defect": {
+        "photos": 315,
+        "boxes": 315,
+        "short_to_50": 0
+      }
+    }
+  },
+  "approved_counts": {
+    "battery": {
+      "photos": 0,
+      "boxes": 0,
+      "short_to_50": 50
+    },
+    "wood_cube": {
+      "photos": 0,
+      "boxes": 0,
+      "short_to_50": 50
+    },
+    "eraser": {
+      "photos": 0,
+      "boxes": 0,
+      "short_to_50": 50
+    },
+    "vita500": {
+      "photos": 0,
+      "boxes": 0,
+      "short_to_50": 50
+    },
+    "pingpong_ball": {
+      "photos": 0,
+      "boxes": 0,
+      "short_to_50": 50
+    },
+    "paper_cup": {
+      "photos": 0,
+      "boxes": 0,
+      "short_to_50": 50
+    },
+    "defect": {
+      "photos": 0,
+      "boxes": 0,
+      "short_to_50": 50
+    }
+  },
+  "candidate_counts": {
+    "battery": {
+      "photos": 191,
+      "boxes": 192,
+      "short_to_50": 0
+    },
+    "wood_cube": {
+      "photos": 226,
+      "boxes": 226,
+      "short_to_50": 0
+    },
+    "eraser": {
+      "photos": 34,
+      "boxes": 34,
+      "short_to_50": 16
+    },
+    "vita500": {
+      "photos": 206,
+      "boxes": 212,
+      "short_to_50": 0
+    },
+    "pingpong_ball": {
+      "photos": 629,
+      "boxes": 630,
+      "short_to_50": 0
+    },
+    "paper_cup": {
+      "photos": 257,
+      "boxes": 257,
+      "short_to_50": 0
+    },
+    "defect": {
+      "photos": 429,
+      "boxes": 448,
+      "short_to_50": 0
+    }
+  },
+  "unreviewed": 1401
+}

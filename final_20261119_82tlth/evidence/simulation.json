@@ -1,0 +1,87 @@
+{
+  "kind": "current_urdf_fk_ik_on_mujoco_scene_geometry",
+  "cases": [
+    {
+      "object": "battery",
+      "bin": "left",
+      "count": 11,
+      "J5": 265.0,
+      "J6": 168,
+      "max_fk_error_mm": 0.38822503022355215
+    },
+    {
+      "object": "wood_cube",
+      "bin": "left",
+      "count": 11,
+      "J5": 265.0,
+      "J6": 139,
+      "max_fk_error_mm": 0.35168735473159346
+    },
+    {
+      "object": "eraser",
+      "bin": "left",
+      "count": 11,
+      "J5": 265.0,
+      "J6": 168,
+      "max_fk_error_mm": 0.32629910253737104
+    },
+    {
+      "object": "vita500",
+      "bin": "right",
+      "count": 11,
+      "J5": 265.0,
+      "J6": 150,
+      "max_fk_error_mm": 0.21285433848177213
+    },
+    {
+      "object": "pingpong_ball",
+      "bin": "left",
+      "count": 11,
+      "J5": 265.0,
+      "J6": 122,
+      "max_fk_error_mm": 0.32346840929379245
+    },
+    {
+      "object": "paper_cup",
+      "bin": "right",
+      "count": 13,
+      "J5": 180.0,
+      "J6": 180,
+      "max_fk_error_mm": 0.2549277498721917
+    },
+    {
+      "object": "bottle_no_cap",
+      "bin": "center",
+      "count": 11,
+      "J5": 265.0,
+      "J6": 150,
+      "max_fk_error_mm": 0.21285433848177213
+    },
+    {
+      "object": "bottle_label_damaged",
+      "bin": "center",
+      "count": 11,
+      "J5": 265.0,
+      "J6": 150,
+      "max_fk_error_mm": 0.21285433848177213
+    },
+    {
+      "object": "ball_dented",
+      "bin": "center",
+      "count": 11,
+      "J5": 265.0,
+      "J6": 122,
+      "max_fk_error_mm": 0.3243859044615072
+    },
+    {
+      "object": "cup_crushed",
+      "bin": "center",
+      "count": 13,
+      "J5": 180.0,
+      "J6": 180,
+      "max_fk_error_mm": 0.35973657740318243
+    }
+  ],
+  "new_physics_run": false,
+  "sim2real_policy": null
+}

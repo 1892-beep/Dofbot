@@ -1,0 +1,13 @@
+{
+  "scene_id": "empty_fbfbb2e2a0f8",
+  "source": "saved_annotation",
+  "view_id": "pilot50-replay-only",
+  "size": [
+    640,
+    480
+  ],
+  "image": "empty.jpg",
+  "frame_sha256": "fbfbb2e2a0f8287c5dcc2da3e56b24af5afaf87eb53620cc4fde96bc52450885",
+  "objects": [],
+  "original_id": "17_S01_sc09_p1"
+}
