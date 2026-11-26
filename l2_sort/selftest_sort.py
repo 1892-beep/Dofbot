@@ -211,6 +211,16 @@ def test_lying(cfg):
     check("누운 병: 판정 못 한 것은 멀어지는 방향(90·270도 부근)뿐", len(missed) <= total * 0.2 and all(a % 180 in (60, 90, 120) for _, _, a in missed),
           "%d 배치 중 %d: %s" % (total, len(missed), missed))
     import lying
+    # 라벨 경계 굴곡: 선 병은 카메라 쪽으로 불룩(음수), 카메라를 향해 누운 병은 반대쪽(양수), 옆으로 누운 병은 직선에 가깝다
+    rho = {}
+    for name, scene in (("stand", ["vita500", -30, 230]), ("stand_edge", ["vita500", -110, 330]), ("lie90", ["vita500", 0, 250, 90]),
+                        ("lie0", ["vita500", 60, 200, 0])):
+        world = sim_world.SimWorld(dict(cfg, sim=dict(cfg["sim"], scene=[scene])))
+        dets, dbg = world.detect(), {}
+        lying.find(world.render(), dets[0]["box"], C.load_pick()._mapper(), None, dbg)
+        rho[name] = dbg.get("rho")
+    check("누운 병: 라벨 경계 굴곡 (선 병 < -0.08 < 누운 병)", all(v is not None for v in rho.values()) and rho["stand"] < -0.08 and
+          rho["stand_edge"] < -0.08 and rho["lie90"] > 0.08 and abs(rho["lie0"]) < 0.08, rho)
     stand = []
     for X in range(-130, 131, 20):                        # 선 병을 화면 가장자리까지 세워 본다: 누운 병으로 보면 집게가 병 위로 내려온다
         for Y in range(150, 351, 20):

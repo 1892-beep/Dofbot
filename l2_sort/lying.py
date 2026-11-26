@@ -5,7 +5,10 @@ YOLO 박스만으로는 병이 놓인 방향을 알 수 없다. 그래서
   1) 화면 전체의 바탕색(매트)과 다른 픽셀을 병으로 보고, 박스 안에서 가장 큰 덩어리를 고른다.
   2) 덩어리 윤곽을 병 축 높이(반지름)의 평면에 투영해 매트 mm 좌표로 바꾸고, 가장 좁게 감싸는 직사각형의 긴 변을 병 축으로 본다.
   3) 긴 변이 병 길이쯤이면 누운 병이다. 선 병은 카메라에서 멀어지는 방향으로 훨씬 길게(약 250 mm 이상) 투영된다.
-  4) 축의 양 끝 중 폭이 좁은 쪽이 병목이다. 바닥 끝에서 body_mm 만큼 들어간 점(몸통 가운데)을 집는 점으로 한다.
+  4) 라벨(주황)의 위·아래 경계는 병 축에 수직인 원이다. 선 병은 이 원이 카메라 쪽으로 불룩한 호로 보이고(길이·폭과 달리
+     화면 위치에 좌우되지 않는다), 옆으로 누운 병은 직선, 카메라를 향해 누운 병은 반대쪽으로 불룩한 호로 보인다.
+     경계 굴곡이 카메라 쪽이면 선 병으로 보고 판정하지 않는다.
+  5) 축의 양 끝 중 폭이 좁은 쪽이 병목이다. 바닥 끝에서 body_mm 만큼 들어간 점(몸통 가운데)을 집는 점으로 한다.
 
 판정할 수 없는 경우(덩어리가 화면 가장자리에 걸렸는데 보이는 길이만으로는 선 병과 구분이 안 될 때 등)는 None 을 돌려주고,
 호출한 쪽은 지금까지처럼 선 병으로 다룬다.
@@ -28,6 +31,8 @@ DEFAULT = {
     "color_thr": 20.0,       # 바탕색과의 색 차이 (Lab 의 a, b)
     "dark_thr": 40.0,        # 바탕색보다 이만큼 넘게 어둡고
     "dark_sat": 100,         #   채도(HSV S, 0~255)가 이보다 높으면 병 (갈색 유리). 검은 마커·그림자는 채도가 낮다
+    "curve_thr": 0.08,       # 라벨 경계 굴곡(활 높이 / 현 길이). 카메라 쪽으로 이보다 불룩하면 선 병, 반대쪽이면 카메라를 향해 누운 병. 0 이면 끔
+    "label_v": 120,          # 라벨 픽셀: 덩어리 안에서 밝기(HSV V)가 이 이상인 곳 (갈색 유리는 어둡다)
 }
 
 
@@ -58,6 +63,67 @@ def _mask(frame, box, thr, dark, sat):
     if stats[best, cv2.CC_STAT_AREA] < 0.12 * (box[2] - box[0]) * (box[3] - box[1]):
         return None
     return (lab_img == best), (x0, y0)
+
+
+def _label_curve(frame, m, ox, oy, axis, down, v_min, dbg=None):
+    """라벨 영역(덩어리 안에서 유리처럼 어둡지 않은 부분)의 축 방향 양쪽 경계가 얼마나 휘었는가.
+    axis: 화면에서의 병 축 방향(단위 벡터), down: 화면에서 매트 아래로(카메라 쪽으로) 가는 방향.
+    반환: rho = 활 높이 / 현 길이 (음수: 카메라 쪽으로 불룩 = 선 병, 양수: 반대쪽 = 카메라를 향해 누움, 0 근처: 직선 = 옆으로 누움),
+    라벨이 없거나 경계가 잘렸거나 짧거나 호가 아니면 None."""
+    roi = np.ascontiguousarray(frame[oy:oy + m.shape[0], ox:ox + m.shape[1]])
+    val = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)[:, :, 2]
+    lab = (m & (val >= v_min)).astype(np.uint8)
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    lab = cv2.morphologyEx(cv2.morphologyEx(lab, cv2.MORPH_OPEN, k), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    n, cc, stats, _ = cv2.connectedComponentsWithStats(lab, 8)
+    if n < 2:
+        return None
+    best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if stats[best, cv2.CC_STAT_AREA] < 0.08 * int(m.sum()):
+        return None                                                    # 라벨이 너무 작다 (가려졌거나 뒤쪽을 향함)
+    ys, xs = np.nonzero(cc == best)
+    h, w = frame.shape[:2]
+    ux, uy = axis
+    if ux * down[0] + uy * down[1] < 0:
+        ux, uy = -ux, -uy                                              # 축 좌표 t 는 카메라 쪽(매트 아래)으로 커진다
+    X, Y = xs + ox, ys + oy
+    t = X * ux + Y * uy
+    s = -X * uy + Y * ux
+    mys, mxs = np.nonzero(m)
+    ms = -(mxs + ox) * uy + (mys + oy) * ux
+    bw = float(np.percentile(ms, 97) - np.percentile(ms, 3))           # 덩어리 폭(px)
+    s0, s1 = float(s.min()), float(s.max())
+    if s1 - s0 < 16 or s1 - s0 < 0.5 * bw:
+        return None
+    lo, hi = s0 + 0.1 * (s1 - s0), s1 - 0.1 * (s1 - s0)                # 양 옆 10 % 는 실루엣이 돌아가는 곳이라 뺀다
+    bins = ((s - lo) / 3.0).astype(np.int32)
+    inner = (s >= lo) & (s <= hi)
+    nb = int(bins[inner].max()) + 1
+    cnt = np.bincount(bins[inner], minlength=nb)
+    rhos = []
+    for pick in (np.minimum, np.maximum):                              # 라벨의 양쪽 경계 (축 방향 작은 쪽 = 카메라 반대쪽, 큰 쪽)
+        arr = np.full(nb, np.inf if pick is np.minimum else -np.inf)
+        pick.at(arr, bins[inner], t[inner])
+        sel = cnt >= 2
+        if sel.sum() < 6 or sel.sum() < 0.7 * nb:
+            continue
+        sc = lo + (np.nonzero(sel)[0] + 0.5) * 3.0
+        tc = arr[sel]
+        px, py = tc * ux - sc * uy, tc * uy + sc * ux
+        if (px <= 3).any() or (px >= w - 4).any() or (py <= 3).any() or (py >= h - 4).any():
+            continue                                                   # 경계가 화면 가장자리에 닿음 = 잘린 것
+        mid = (sc.max() + sc.min()) / 2.0
+        hw = (sc.max() - sc.min()) / 2.0
+        a, b1, c1 = np.polyfit(sc - mid, tc, 2)
+        res = tc - np.polyval([a, b1, c1], sc - mid)
+        if math.sqrt(float((res ** 2).mean())) > 0.06 * hw:
+            continue                                                   # 매끈한 호가 아니다 (찢긴 라벨, 가린 물체)
+        rhos.append(float(a) * hw / 2.0)                               # 활 높이(a hw^2) / 현(2 hw); 카메라 쪽 불룩(가운데가 아래) = 음수
+    if dbg is not None:
+        dbg.update(rhos=[round(r, 3) for r in rhos], label_px=int(len(xs)))
+    if not rhos:
+        return None
+    return float(np.mean(rhos))
 
 
 def _to_px(mapper, X, Y, z):
@@ -112,7 +178,21 @@ def find(frame, box, mapper, cfg=None, dbg=None):
         return None                                                    # 보이는 부분이 너무 짧다
     if width < c["width_min_mm"]:
         return None                                                    # 화면 가장자리에 걸린 좁은 조각 (선 병의 일부일 수 있다)
-    if cut:
+    rho = None
+    if c["curve_thr"]:
+        u0, v0 = _to_px(mapper, cx + ux * t0, cy + uy * t0, r)
+        u1, v1 = _to_px(mapper, cx + ux * t1, cy + uy * t1, r)
+        d0, d1 = _to_px(mapper, cx, cy, r), _to_px(mapper, cx, cy, r + 60.0)
+        na, nd = math.hypot(u1 - u0, v1 - v0), math.hypot(d0[0] - d1[0], d0[1] - d1[1])
+        if na > 1 and nd > 1:
+            rho = _label_curve(frame, m, ox, oy, ((u1 - u0) / na, (v1 - v0) / na), ((d0[0] - d1[0]) / nd, (d0[1] - d1[1]) / nd),
+                               c["label_v"], dbg)
+        if dbg is not None:
+            dbg["rho"] = rho
+        if rho is not None and rho < -c["curve_thr"]:
+            return None                                                # 라벨 경계가 카메라 쪽으로 불룩 -> 선 병
+    toward_cam = rho is not None and rho > c["curve_thr"]             # 카메라를 향해 누움 (경계가 반대쪽으로 불룩)
+    if cut and not toward_cam:
         # 선 병도 화면 밖으로 잘리면 짧게 보인다. 선 병은 카메라 바로 아래 점에서 멀어지는 방향으로 투영되므로
         # 축이 그 방향(±25도)이고 어느 한 끝이 화면 가장자리에 걸렸으면 구분할 수 없다 -> 선 병으로 둔다.
         # (누운 병을 선 병으로 보면 못 집을 뿐이지만, 선 병을 누운 병으로 보면 집게가 병 위로 내려온다)

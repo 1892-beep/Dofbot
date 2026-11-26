@@ -27,6 +27,8 @@ SHORT = {"battery": "bat", "wood_cube": "cube", "eraser": "eras", "vita500": "vi
 # 작업대 자리 (매트 X 오른쪽, Y 정면 mm): 관측 자세 화면에 들어오고 팔이 닿는 곳
 SLOTS = [(-55, 215), (5, 210), (-60, 275), (0, 270), (40, 282), (50, 225)]
 LIE_LEN, LIE_BODY, LIE_R = 141.0, 95.0, 22.5       # 누운 병: 전체 길이, 몸통 길이, 몸통 반지름 (mm)
+GLASS = (20, 45, 90)                                # 병 유리(갈색). 라벨(COLOR["vita500"] 주황)은 바닥에서 LABEL_Z 구간에 두른다
+LABEL_Z = (15.0, 80.0)
 DEFAULT_SCENE = ["wood_cube", "defect_dent", "vita500", "eraser", "defect_crush", "battery", "defect_stain",
                  "paper_cup", "defect_cap", "pingpong_ball", "defect_label", "wood_cube"]
 
@@ -77,13 +79,13 @@ class SimWorld(object):
     def table(self):
         return [o for o in self.objs if o["state"] == "table"]
 
-    def _lying_pts(self, o):
-        """누운 병의 겉면 점 (몸통 Ø45 x 95 mm + 병목 Ø28 x 46 mm). 반환: (몸통 점, 병목 점)"""
+    def _lying_pts(self, o, parts=((0.0, LIE_BODY, LIE_R), (LIE_BODY, LIE_LEN, 14.0))):
+        """누운 병의 겉면 점 (몸통 Ø45 x 95 mm + 병목 Ø28 x 46 mm). 반환: (몸통 점, 병목 점). parts 로 다른 구간(라벨 띠)도 뽑는다"""
         a = math.radians(o["lie"])
         ux, uy = math.cos(a), math.sin(a)
         bx, by = o["X"] - ux * LIE_LEN / 2.0, o["Y"] - uy * LIE_LEN / 2.0          # 바닥 끝
         out = []
-        for t0, t1, r in ((0.0, LIE_BODY, LIE_R), (LIE_BODY, LIE_LEN, 14.0)):
+        for t0, t1, r in parts:
             pts = []
             for t in (t0, t1):
                 for k in range(16):
@@ -178,6 +180,26 @@ class SimWorld(object):
         return o["state"] == "box:%s" % rules.resolve(st, C.DEFECT_BASE.get(o["cls"], o["cls"]), o["cls"])
 
     # ---- 영상 ----
+    def _cam(self):
+        """카메라 위치 (매트 mm)"""
+        m = self.P._mapper()
+        R, _ = cv2.Rodrigues(np.array(m.rvec, float))
+        return -R.T.dot(np.array(m.tvec, float).reshape(3))
+
+    def _band(self, ring_a, ring_b):
+        """원통 겉면의 띠(라벨)를 카메라에서 보이는 앞쪽 호로만 그린 다각형. ring_a/ring_b: (점, 바깥 법선) 목록, 같은 각도 순서.
+        볼록 껍질로 그리면 가려져야 할 뒤쪽 호가 드러나 실제와 반대로 휘어 보인다"""
+        cam = self._cam()
+        poly = []
+        for ring, rev in ((ring_a, False), (ring_b, True)):
+            dots = [float(np.dot(n, cam - np.array(p))) for p, n in ring]
+            k = int(np.argmax(dots))
+            n = len(ring)
+            idx = [(k + d) % n for d in range(-n // 4, n // 4 + 1)]            # 가장 잘 보이는 점을 중심으로 반 바퀴
+            pts = [ring[i][0] for i in idx if dots[i] > 0]
+            poly += pts[::-1] if rev else pts
+        return np.array(poly, float) if len(poly) >= 4 else None
+
     def _project(self, pts):
         m = self.P._mapper()
         uv, _ = cv2.projectPoints(np.array(pts, float).reshape(-1, 1, 3), m.rvec, m.tvec, m.K, m.dist)
@@ -198,16 +220,32 @@ class SimWorld(object):
             for o in sorted(self.table(), key=lambda o: -o["Y"]):               # 먼 것부터 그려 가까운 것이 위에
                 r0, r1, h = self._dims(o["cls"])
                 base = C.DEFECT_BASE.get(o["cls"], o["cls"])
-                if o.get("lie") is not None:                                     # 누운 병: 몸통과 병목을 따로 그린다
+                if o.get("lie") is not None:                                     # 누운 병: 몸통과 병목을 따로 그린다 (유리 + 라벨 띠)
                     for part in self._lying_pts(o):
                         hull = cv2.convexHull(self._project(part).astype(np.int32))
-                        cv2.fillConvexPoly(f, hull, COLOR[base])
+                        cv2.fillConvexPoly(f, hull, GLASS)
+                    a = math.radians(o["lie"])
+                    ux, uy = math.cos(a), math.sin(a)
+                    bx, by = o["X"] - ux * LIE_LEN / 2.0, o["Y"] - uy * LIE_LEN / 2.0
+                    rings = [[((bx + ux * tt - uy * LIE_R * math.cos(t), by + uy * tt + ux * LIE_R * math.cos(t), LIE_R + LIE_R * math.sin(t)),
+                               (-uy * math.cos(t), ux * math.cos(t), math.sin(t))) for t in th] for tt in LABEL_Z]
+                    band = self._band(rings[0], rings[1])
+                    if band is not None:
+                        cv2.fillPoly(f, [self._project(band).astype(np.int32).reshape(-1, 1, 2)], COLOR[base])
                     h = 2 * LIE_R
                 else:
                     pts = [[o["X"] + r0 * math.cos(t), o["Y"] + r0 * math.sin(t), 0] for t in th] + \
                           [[o["X"] + r1 * math.cos(t), o["Y"] + r1 * math.sin(t), h] for t in th]
                     hull = cv2.convexHull(self._project(pts).astype(np.int32))
-                    cv2.fillConvexPoly(f, hull, COLOR[base])
+                    if base == "vita500":                                        # 선 병: 갈색 유리에 주황 라벨 띠 (라벨 경계 굴곡 판정용)
+                        cv2.fillConvexPoly(f, hull, GLASS)
+                        rings = [[((o["X"] + r0 * math.cos(t), o["Y"] + r0 * math.sin(t), z), (math.cos(t), math.sin(t), 0.0)) for t in th]
+                                 for z in LABEL_Z]
+                        band = self._band(rings[0], rings[1])
+                        if band is not None:
+                            cv2.fillPoly(f, [self._project(band).astype(np.int32).reshape(-1, 1, 2)], COLOR[base])
+                    else:
+                        cv2.fillConvexPoly(f, hull, COLOR[base])
                     cv2.polylines(f, [hull], True, (30, 30, 30), 1)
                 top = self._project([[o["X"], o["Y"], h]])[0]
                 u, v = int(min(620, max(4, top[0] - 14))), int(min(470, max(12, top[1])))
