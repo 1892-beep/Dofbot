@@ -1,0 +1,135 @@
+{
+  "_설명": "L2 분류 설정. 밑줄(_)로 시작하는 항목은 설명이라 무시된다. 바꾼 뒤 프로그램을 다시 시작한다. 항목 뜻은 README.md 참고.",
+  "rule_text": "정상 제품은 우측, 결함 제품은 좌측",
+  "boxes": {
+    "_설명": "상자 중심의 로봇 좌표 [x 정면, y 왼쪽] mm. null 이면 그 상자로 가는 물체는 건너뛴다",
+    "right": [45, -215],
+    "left": [45, 215],
+    "center": null
+  },
+  "_tip_z_fix_mm": "그리퍼 끝 높이 보정 mm. 실물 끝이 계획보다 높으면 음수(-15 = 15 mm 더 내림). 물체별 z·safe·drop 모두에 적용된다. 범위 -30~30",
+  "tip_z_fix_mm": -15,
+  "conf": 0.6,
+  "cap_edge_px": 3,
+  "order": {
+    "_설명": "순서 비용 = w_near x (1번 축에서 물체까지 mm) + w_box x (물체에서 목적 상자까지 mm). 작은 것부터",
+    "w_near": 1.0,
+    "w_box": 1.0
+  },
+  "retries": 1,
+  "max_items": 12,
+  "clearance": {
+    "_설명": "track_mm: 들고 가는 길에서 이 거리 안의 물체는 넘어간다(이동 높이 = 집는 높이 + 그 물체 높이 + margin_mm). neighbor_mm: 집는 점에서 이 거리 안에 더 키 큰 물체가 있으면 그것부터",
+    "track_mm": 50,
+    "margin_mm": 15,
+    "neighbor_mm": 55
+  },
+  "objects": {
+    "_설명": "물체별 집기·놓기 값 (pick_yolo.OBJ 를 덮어씀). z 집는 높이(그리퍼 끝 mm), close 서보6 닫힘 각도, roll 손목 회전(서보5 = 90 + roll), safe 들고 이동하는 높이, drop 놓는 높이, off 집는 점 보정 [매트 X 오른쪽, Y 정면] mm, speed 속도 배율, rim_r 컵 테두리 반지름(있으면 중심이 아니라 테두리 벽을 집음). 정상 품목 값은 같은 품목의 불량에도 적용되고, defect_cap 처럼 불량 이름으로 따로 적으면 그 값이 우선한다.",
+    "battery": {
+      "z": 10,
+      "close": 168,
+      "roll": 0,
+      "safe": 80,
+      "drop": 95,
+      "speed": 1.0
+    },
+    "wood_cube": {
+      "z": 18,
+      "close": 139,
+      "roll": 0,
+      "safe": 80,
+      "drop": 95,
+      "speed": 1.0
+    },
+    "eraser": {
+      "z": 9,
+      "close": 168,
+      "roll": 0,
+      "safe": 80,
+      "drop": 95,
+      "speed": 1.0
+    },
+    "vita500": {
+      "z": 112,
+      "close": 156,
+      "roll": 0,
+      "safe": 185,
+      "drop": 160,
+      "off": [0, 18],
+      "speed": 1.0
+    },
+    "defect_dent": {
+      "_설명": "찌그러진 탁구공: 집는 점을 정면(먼 쪽)으로 10 mm (2026-11-24 실물 관찰). 나머지 값은 pingpong_ball 을 따른다",
+      "off": [0, 10]
+    },
+    "pingpong_ball": {
+      "_설명": "close_max 가 있으면 정한 각도 대신 막힐 때까지 조금씩 닫는다(찌그러진 공은 들어간 깊이가 제각각). close 122 에서 20도(약 10 mm) 더 닫히는 것까지 허용. 찌그러진 탁구공에도 적용된다",
+      "z": 20,
+      "close": 122,
+      "close_max": 142,
+      "roll": 0,
+      "safe": 80,
+      "drop": 95,
+      "speed": 1.0
+    },
+    "paper_cup": {
+      "z": 60,
+      "close": 180,
+      "roll": 90,
+      "safe": 135,
+      "drop": 120,
+      "speed": 1.0,
+      "rim_r": 35,
+      "off": [0, 5]
+    }
+  },
+  "lying": {
+    "_설명": "누운 병(비타500): 영상으로 병 축 방향과 몸통 가운데를 찾아 몸통(지름 45)을 위에서 가로로 잡는다. z 집는 높이, close 서보6 닫힘(한 번에 5도 넘게 올리지 않는다), safe 이동 높이, drop 놓는 높이, body_mm 병 바닥 끝에서 집는 점까지, roll_sign 손목이 반대로 돌면 -1, enable false 면 끔. 나머지 판정 값은 lying.py 의 DEFAULT 참고",
+    "enable": true,
+    "z": 18,
+    "close": 113,
+    "safe": 100,
+    "drop": 70,
+    "speed": 1.0,
+    "body_mm": 48,
+    "roll_sign": 1
+  },
+  "grip_feel": {
+    "_설명": "막힐 때까지 닫기(close_max 가 있는 물체): close - start_back 까지 한 번에 닫고 step 씩 닫으며 6번을 읽는다. 읽은 값이 명령보다 lag 이상 뒤처지면 멈추고 읽은 값 + squeeze 로 유지한다",
+    "start_back": 15,
+    "step": 3,
+    "lag": 4,
+    "squeeze": 5,
+    "_all": "all: close_max 가 없는 물체도 close(목표값)까지 조금씩 닫되 막히면 멈춰 읽은 값 + squeeze 로 유지한다. start_back_all: 목표보다 이만큼 앞에서부터 조금씩 닫는다",
+    "all": true,
+    "start_back_all": 35
+  },
+  "motion": {
+    "_설명": "v2 기본 이동(단계마다 경유점을 하나의 궤적으로 이어서 움직임). tick 명령 간격(초), ahead 몇 초 뒤의 위치를 보낼지(초), tol 이어서 움직이는 중 예상 위치와의 차이 허용(deg), carry_speed 물체를 든 동안의 속도 상한(deg/s), drop_deg 쥔 뒤 집게가 이만큼(deg) 더 닫히면 떨어뜨림 의심으로 정지, ramp 동작 시작·끝의 가속·감속 시간(초), min_dur 한 동작의 최소 이동 시간(초), settle 동작 끝에서 읽기 전 기다리는 시간(초), blend 이어진 단계가 꺾이는 모서리를 깎는 반지름(관절 deg, 0 이면 안 깎음), blend_mm 깎은 길이 그리퍼 끝이 모서리에서 벗어나도 되는 거리(mm). 2026-11-26 추가(실물 미시험, 모두 끄고 ramp 를 0.4 로 하면 11-24 의 v2 와 같다): scurve true 면 가속·감속을 5차 다항식(최소 저크)으로 해서 가속도가 계단처럼 바뀌지 않는다(최고 가속도 = 1.875 x 속도 / ramp), fine true 면 이어서 움직이는 명령을 1° 정수 대신 0.01° 로 보낸다(천천히 도는 관절이 1° 씩 건너뛰지 않음), fine_path true 면 경유점을 1° 로 반올림하기 전의 값으로 따라간다(반올림 때문에 경유점마다 관절 속도가 오르내리지 않음), fillet 경유점에서 꺾이는 방향을 둥글게 하는 창 너비(관절 deg, 0 이면 끔), pitch_ramp true 면 직선 구간에서 그리퍼 기울기를 한 경유점에서 5° 씩 바꾸지 않고 여러 경유점에 걸쳐 서서히 바꾼다(그리퍼 끝이 궤적 중간 경유점에서 멈춘 듯이 보이던 것. 계획 자체가 바뀌고 내려가기·들어올리기가 빨라진다. false 면 pick_yolo 의 계획 그대로), max_speed 이어서 움직이는 방식의 속도 상한(deg/s, 5~60). 이동 규칙(src/CLAUDE.md)의 상한은 30 이고 2026-11-26 사용자 요청으로 올릴 수 있게 했다. 실행할 때 --speed 로 이 값까지 줄 수 있다(기본 30). 올리면 서보가 명령을 못 따라와 tol 정지가 날 수 있고 막혔을 때 미는 힘·정지 거리가 커진다. 한 관절씩 방식은 이 값과 무관하게 30 이다",
+    "tick": 0.1,
+    "ahead": 0.2,
+    "tol": 15,
+    "carry_speed": 20,
+    "drop_deg": 4,
+    "ramp": 0.6,
+    "min_dur": 0.4,
+    "settle": 0.3,
+    "blend": 6,
+    "blend_mm": 10,
+    "scurve": true,
+    "fine": true,
+    "fine_path": true,
+    "fillet": 2.0,
+    "pitch_ramp": true,
+    "max_speed": 45
+  },
+  "learned": null,
+  "sim": {
+    "_설명": "--sim 가상 장면. tol_mm: 추정 중심이 실제 중심에서 이 안이면 잡은 것으로 봄. on_table: 한 번에 올려 두는 개수. scene: 물체 이름 목록(자리는 자동) 또는 [이름, 매트 X, 매트 Y]. 비우면 기본 12개",
+    "tol_mm": 12,
+    "jitter_px": 1.5,
+    "on_table": 5,
+    "scene": []
+  }
+}
