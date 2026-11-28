@@ -65,7 +65,7 @@ DEFAULT_CONFIG = {
     "learned": None,             # 시뮬레이션 학습 정책 파일 (pick_yolo --learned 와 같음)
     "sim": {"tol_mm": 12, "jitter_px": 1.5, "on_table": 5, "scene": []},
 }
-OBJECT_KEYS = ("h", "z", "close", "close_max", "roll", "safe", "drop", "off", "speed", "rim_r", "r", "r_top")
+OBJECT_KEYS = ("h", "z", "close", "close_max", "roll", "safe", "drop", "off", "speed", "rim_r", "r", "r_top", "soft")
 
 PY = None
 
@@ -818,7 +818,10 @@ class FlowRunner(object):
 
 
 MOTION = {"tick": 0.1, "ahead": 0.2, "tol": 15.0, "carry_speed": 15.0, "drop_deg": 4, "ramp": 0.6, "min_dur": 0.4, "settle": 0.3,
-          "blend": 6.0, "blend_mm": 10.0, "scurve": True, "fine": True, "fine_path": True, "fillet": 2.0, "pitch_ramp": True, "max_speed": 30.0}
+          "blend": 6.0, "blend_mm": 10.0, "scurve": True, "fine": True, "fine_path": True, "fillet": 2.0, "pitch_ramp": True, "max_speed": 30.0,
+          "grip_settle": 0.4}
+# grip_settle: 집기 단계 뒤 떨어뜨림 기준(grip_ref)을 읽기 전에 기다리는 시간(초). 유지 명령 직후에 읽으면 서보가 아직 가는 중이라
+#   기준이 낮게 잡혀, 유지 각도까지 가는 정상 동작을 "더 닫힘"으로 보았다(실물 2026-11-28 종이컵 162 -> 167).
 # sort_config.json 의 motion 으로 바꾼다. tick 명령 간격(초), ahead 몇 초 뒤의 위치를 목표로 보낼지, tol 이어서 움직이는 중 읽은 각도와
 # 예상 차이 허용(deg), carry_speed 물체를 든 동안의 속도 상한(deg/s), drop_deg 쥔 뒤 6번이 이만큼 더 닫히면 떨어뜨림 의심,
 # ramp 동작 시작·끝의 가속·감속 시간(초), min_dur 한 동작의 최소 이동 시간(초), settle 동작 끝에서 읽기 전 기다리는 시간(초),
@@ -1019,6 +1022,7 @@ class TrajRunner(FlowRunner):
         self.opt = dict(MOTION)
         self.opt.update({k: v for k, v in (opt or {}).items() if not k.startswith("_")})
         self.grip_ref = None                                          # 물체를 쥔 직후 읽은 6번 각도 (쥐고 있지 않으면 None)
+        self.soft = False                                             # 눌리는 물체(종이컵)를 쥐고 있음: 각도로 떨어뜨림을 보지 않음
         self.stats = {"traj": 0, "steps": 0, "ticks": 0}              # 이어서 움직인 동작 수, 그에 든 단계 수, 보낸 명령 수 (시험용)
         self.last_path, self.last_blends = [], []                     # 마지막 동작의 꺾은선과 모서리 깎기 결과 (시험용)
         self.last_fine = 0                                            # 마지막 동작에서 반올림 전 값으로 바꾼 경유점 수 (시험용)
@@ -1026,11 +1030,24 @@ class TrajRunner(FlowRunner):
 
     def _dropped(self, g, cmd6):
         """쥔 직후(grip_ref)보다 집게가 더 닫혔는가. 막힌 곳 + squeeze 로 쥐고 있으면 물체가 빠져도 유지 각도까지밖에
-        더 닫히지 않으므로, 유지 각도에 닿은 것도 의심으로 본다."""
-        if self.grip_ref is None or g is None:
+        더 닫히지 않으므로, 유지 각도에 닿은 것도 의심으로 본다.
+        단 눌리는 물체(soft: 종이컵)는 쥐고 있어도 조이는 만큼 눌려 유지 각도까지 가므로(실물 2026-11-28, 162 에서 막혀 167 유지
+        -> 165~167 로 읽힘) 각도로 떨어뜨림을 보지 않는다. 빠진 뒤에도 서보는 유지 각도까지만 가므로 각도만으로는 빠짐과 눌림을
+        구분할 수 없다. 그 물체의 놓침은 옮긴 뒤 원래 자리가 비었는지(SortWorker 의 자동 판정)로 잡는다."""
+        if self.grip_ref is None or g is None or self.soft:
             return False
         rise = g - self.grip_ref
         return rise >= self.opt["drop_deg"] or (rise >= 2 and int(cmd6) - self.grip_ref >= 3 and int(cmd6) - g <= 1)
+
+    def set_grip_ref(self, soft=False):
+        """집기 단계가 끝난 뒤 떨어뜨림 기준을 잡는다. 유지 명령이 끝나도록 grip_settle 초 기다린 뒤 6번을 읽는다.
+        못 읽으면 기준을 두지 않는다(그때는 떨어뜨림 검사를 하지 않고, 이동 중 읽기 실패는 따로 정지한다)."""
+        time.sleep(float(self.opt["grip_settle"]) / self.tscale)
+        self.readings[6] = self.bus.read(6)
+        self.grip_ref = self.angles()[5]
+        self.soft = bool(soft)
+        if self.soft:
+            self.log("  눌리는 물체: 각도로 떨어뜨림을 보지 않음 (놓침은 옮긴 뒤 원래 자리로 판정)")
 
     def _confirm_drop(self, cmd6):
         """6번을 다시 읽어 떨어뜨림을 확인한다 (한 번 튄 값일 수 있다). 확인되면 Stopped."""
@@ -1274,6 +1291,7 @@ def feel_for(spec, opt=None):
     """물체 값 -> run_plan 의 feel (close, 닫는 한계, 설정). 막힐 때까지 닫기를 쓰지 않으면 None."""
     o = dict(GRIP_FEEL)
     o.update({k: v for k, v in (opt or {}).items() if not k.startswith("_")})
+    o["soft"] = bool(spec.get("soft"))                         # 눌리는 물체: TrajRunner 가 각도로 떨어뜨림을 보지 않음
     if spec.get("close_max"):
         return spec["close"], spec["close_max"], o
     if o["all"]:
@@ -1369,8 +1387,8 @@ def run_plan(plan, start, run, on_label=None, feel=None, can_chain=None):
                     run.go(s6, order, prev, carrying)
                 prev = list(s6)
             i += 1
-        if label.startswith("집기") and hasattr(run, "grip_ref"):
-            run.grip_ref = run.angles()[5]
+        if label.startswith("집기") and hasattr(run, "set_grip_ref"):
+            run.set_grip_ref(bool(feel and feel[2].get("soft")))
         if on_label:
             on_label(label, "after")
     return prev

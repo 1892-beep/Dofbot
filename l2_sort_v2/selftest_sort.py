@@ -422,6 +422,36 @@ def test_traj(cfg):
     run.go(look[:5] + [114], (5,), look[:5] + [114], True)
     check("떨어뜨림: 목표까지 닫힌 물체는 2도 변화로 멈추지 않음", True)
     run, stop = runner()
+    run.grip_ref, run.soft = 162, True   # 종이컵(soft): 162 에서 막혀 167 유지, 눌리면서 167 까지 닫힘 (실물 2026-11-28) - 쥐고 있는 것
+    run.bus.arm.push(6, 167 - P.GRIP_OPEN)
+    run.readings = run.bus.read_all()
+    try:
+        run.go(look[:5] + [167], (5,), look[:5] + [167], True)
+        why = None
+    except C.Stopped as e:
+        why = str(e)
+    check("떨어뜨림: 눌리는 물체(soft)는 유지 각도까지 닫혀도 멈추지 않음", why is None, why)
+    run.soft = False                     # 다음 물체(딱딱한 것)에서는 다시 검사한다
+    run.bus.arm.push(6, 4)
+    run.readings = run.bus.read_all()
+    try:
+        run.go(look[:5] + [171], (5,), look[:5] + [171], True)
+        why = None
+    except C.Stopped as e:
+        why = str(e)
+    check("떨어뜨림: soft 를 끄면 다시 검사 (162 -> 171 정지)", why is not None and "떨어뜨림" in why, why)
+    run, stop = runner()
+    run.bus.arm.push(6, 162 - P.GRIP_OPEN)
+    run.readings = run.bus.read_all()
+    run.bus.arm._go(6, 167, 350)         # 유지 명령이 가는 중에 set_grip_ref 를 부르면 끝난 뒤 값(167)을 기준으로 잡아야 한다
+    t1 = time.time()
+    run.set_grip_ref(True)
+    check("떨어뜨림 기준: 유지 명령이 끝난 뒤 읽음 (grip_settle)", run.grip_ref is not None and abs(run.grip_ref - 167) <= 1 and run.soft and time.time() - t1 >= 0.35,
+          "grip_ref %s, %.2f초" % (run.grip_ref, time.time() - t1))
+    # soft 가 feel 을 거쳐 전달되는지: 종이컵 spec -> feel_for -> run_plan -> run.soft
+    feel_cup = C.feel_for({"close": 180, "soft": True})
+    check("soft: feel_for 가 종이컵 spec 의 soft 를 넘김", feel_cup is not None and feel_cup[2].get("soft") is True and not C.feel_for({"close": 168})[2].get("soft"))
+    run, stop = runner()
     same = [(look, (), 0.0)]
     now = run.traj([("시험", same)], look, False)
     check("이어서 이동: 관절 변화가 없는 단계는 한 번에 보냄", run.stats["traj"] == 0 and now[:5] == look[:5], now)
