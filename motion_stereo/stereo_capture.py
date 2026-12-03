@@ -330,7 +330,7 @@ def main():
                     help="여러 쌍 스캔: 1번 회전 중심 목록(도, 쉼표). 예 -50,-25,0,25,50 → 중심마다 ±YAW 쌍을 찍고 한 맵으로 합친다 (정면 약 120°)")
     ap.add_argument("--merge-only", metavar="DIR", help="이미 찍은 스캔 폴더(DIR/scan/c*/)를 다시 계산해 합치기만")
     ap.add_argument("--no-clean", action="store_true", help="경계 번짐 후처리와 strict SGBM 끄기 (비교용)")
-    ap.add_argument("--axis-fit", action="store_true", help="--merge-only 에서 fit_scan_axis.py 로 스캔 전체의 1번 축·자세를 먼저 맞추고 그 자세로 쌍을 계산 (2026-12-04)")
+    ap.add_argument("--axis-fit", action="store_true", help="스캔 합치기(--scan 직후, --merge-only) 전에 fit_scan_axis.py 로 스캔 전체의 1번 축·자세를 맞추고 그 자세로 쌍을 계산 (2026-12-04 권장)")
     ap.add_argument("--fill-bad", action="store_true", help="합칠 때 평탄 기준에 걸린 쌍을 버리지 않고 테이블 층 점만 빈 셀에 보충 (2026-12-04)")
     ap.add_argument("--yaw", type=float, default=None, help="yaw 모드에서 1번 회전 ±각도 (기본 %d). 10 이면 베이스라인 17 mm, 유효 영역은 줄어든다" % YAW_B)
     a = ap.parse_args()
@@ -348,12 +348,7 @@ def main():
     if a.pair_only:
         return run_pair(a.pair_only)
     if a.merge_only:
-        if a.axis_fit:
-            import subprocess
-            rc = subprocess.call([sys.executable, os.path.join(HERE, "fit_scan_axis.py"), a.merge_only])
-            if rc != 0:
-                sys.exit("fit_scan_axis.py 실패 (%d)" % rc)
-        return merge_scan(a.merge_only)
+        return merge_scan(a.merge_only, axis_fit=a.axis_fit)
     A, B = plan(P, K)
     look = list(LOOK)
     centers = None
@@ -434,7 +429,7 @@ def main():
             print("스캔 촬영 완료: %d 쌍, %.0f 초 → %s/scan/" % (len(pairs), time.time() - t_start, a.out))
             cam.shutdown()
             cam.join(3)                       # 카메라 스레드가 cv2.read 중에 인터프리터가 끝나면 "FATAL: exception not rethrown" 으로 죽는다 (2026-12-03)
-            return 0 if a.no_pair else merge_scan(a.out)
+            return 0 if a.no_pair else merge_scan(a.out, axis_fit=a.axis_fit)
         if A != look:
             go(run, P, cur[:5], A, grip, "A 자세 %s" % A)
         times["A_arrived"] = time.time()
@@ -735,10 +730,16 @@ def run_pair(out_dir, quiet=False):
     return 0
 
 
-def merge_scan(out_dir):
-    """DIR/scan/c*/ 의 쌍을 각각 계산해 매트 좌표에서 합친다 → DIR/points_table.npy, points_rgb.npy, height_map.npy, web/."""
+def merge_scan(out_dir, axis_fit=False):
+    """DIR/scan/c*/ 의 쌍을 각각 계산해 매트 좌표에서 합친다 → DIR/points_table.npy, points_rgb.npy, height_map.npy, web/.
+    axis_fit: 먼저 fit_scan_axis.py 로 스캔 전체의 1번 축·자세를 맞추고(scan/c*/poses_fit.json) 그 자세로 쌍을 계산한다 (2026-12-04 권장)."""
     import glob
     import json
+    if axis_fit:
+        import subprocess
+        rc = subprocess.call([sys.executable, os.path.join(HERE, "fit_scan_axis.py"), out_dir])
+        if rc != 0:
+            sys.exit("fit_scan_axis.py 실패 (%d)" % rc)
     import jetson_adapter as JA
     import motion_stereo as ms
     subs = sorted(glob.glob(os.path.join(out_dir, "scan", "c*")))
