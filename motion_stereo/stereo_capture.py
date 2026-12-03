@@ -563,7 +563,13 @@ def run_pair(out_dir, quiet=False):
         theta0 = readB - readA
         objA, pixA, idsA = marker_points(A, mm, ms)
         objB, pixB, idsB = marker_points(B, mm, ms)
-        if pA is not None and pB is not None and len(idsA) >= 2 and len(idsB) >= 2:
+        # 7자유도 맞춤 조건 완화(2026-12-03): 양쪽 2개씩이 아니라 합쳐서 3개(각각 1개 이상)면 미지수 7개에 식 24개라 충분하다.
+        # 따로 푼 자세가 없는 쪽은 관측 자세 모델로 초기값을 만든다.
+        if len(idsA) >= 1 and len(idsB) >= 1 and len(idsA) + len(idsB) >= 3:
+            if pA is None:
+                pA = yaw_pose(JA.extrinsics_pose(ms), readA, axis_xy, ms)
+            if pB is None:
+                pB = yaw_pose(JA.extrinsics_pose(ms), readB, axis_xy, ms)
             pA_sep, pB_sep = pA, pB
             pA, pB, theta, rms = fit_yaw_pair(objA, pixA, objB, pixB, cam, pA_sep, theta0, axis_xy, ms)
             run_pair.fit_note = "7자유도 맞춤, 회전각 %.2f°, 재투영 RMS %.2f px" % (theta, rms)
