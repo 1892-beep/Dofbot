@@ -716,6 +716,13 @@ def merge_scan(out_dir):
     import jetson_adapter as JA
     import motion_stereo as ms
     subs = sorted(glob.glob(os.path.join(out_dir, "scan", "c*")))
+    sj = os.path.join(out_dir, "scan.json")
+    if os.path.exists(sj):                                         # 이번 스캔의 중심만 (이전 스캔의 폴더가 남아 있을 수 있다, 2026-12-03 19:02)
+        want = set("c%+03d" % int(v) for v in json.load(open(sj))["centers"])
+        stale = [s for s in subs if os.path.basename(s) not in want]
+        subs = [s for s in subs if os.path.basename(s) in want]
+        if stale:
+            print("이번 스캔(scan.json)에 없는 폴더는 제외: %s" % [os.path.basename(s) for s in stale])
     if not subs:
         sys.exit("%s/scan/ 에 쌍 폴더가 없습니다." % out_dir)
     pts, rgbs, fits, cams, pid = [], [], [], [], []
