@@ -199,9 +199,28 @@ def messages(command, scene):
 
 
 # ------------------------------------------------------------------ LLM 호출
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_MODEL = "claude-opus-5-5"
+ANTHROPIC_VERSION = "2023-06-01"
+
+
 def backend(cfg=None):
-    """(url, model, key) 또는 None. cfg["llm"] 의 url/model 이 환경 변수보다 우선."""
+    """LLM 연결 설정 dict 또는 None.
+    kind "anthropic": Claude Messages API 를 직접 호출 (Jetson Python 3.6 에는 SDK 가 없어 urllib). 키는 ANTHROPIC_API_KEY (없으면 DOFBOT_LLM_KEY).
+    kind "openai":    OpenAI 호환 chat/completions (팀 규약: DOFBOT_LLM_URL / DOFBOT_LLM_MODEL / DOFBOT_LLM_KEY).
+    고르는 법: cfg["llm"]["backend"] 또는 환경 변수 DOFBOT_LLM_BACKEND 가 "anthropic" 이면 anthropic. "cloud"(기본)면 ANTHROPIC_API_KEY 가 있으면
+    anthropic, 아니면 DOFBOT_LLM_URL 이 있으면 openai, 둘 다 없으면 None(규칙 파서)."""
     l = (cfg or {}).get("llm") or {}
+    kind = os.getenv("DOFBOT_LLM_BACKEND") or l.get("backend", "cloud")
+    if kind == "rules":
+        return None
+    akey = os.getenv("ANTHROPIC_API_KEY") or os.getenv("DOFBOT_LLM_KEY")
+    if kind == "anthropic" or (kind == "cloud" and os.getenv("ANTHROPIC_API_KEY")):
+        if not akey:
+            return None
+        url = l.get("url") or os.getenv("DOFBOT_LLM_URL") or ANTHROPIC_URL
+        model = l.get("model") or os.getenv("DOFBOT_LLM_MODEL") or ANTHROPIC_MODEL
+        return {"kind": "anthropic", "url": url, "model": model, "key": akey, "effort": l.get("effort", "low")}
     url = l.get("url") or os.getenv("DOFBOT_LLM_URL", "")
     model = l.get("model") or os.getenv("DOFBOT_LLM_MODEL", "")
     key = os.getenv(l.get("key_env") or "DOFBOT_LLM_KEY")
@@ -210,7 +229,7 @@ def backend(cfg=None):
     u = _urlparse.urlsplit(url)
     if not (u.scheme == "https" or (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1"))):
         raise ValueError("LLM 주소는 HTTPS 또는 로컬 HTTP 여야 합니다: %s" % url)
-    return url, model, key
+    return {"kind": "openai", "url": url, "model": model, "key": key}
 
 
 def parse_json(text):
@@ -226,32 +245,55 @@ def parse_json(text):
         return json.loads(m.group(0))
 
 
-def call_llm(msgs, cfg=None, timeout=None, max_tokens=400):
-    """OpenAI 호환 chat/completions 한 번. (파싱한 dict, 모델 이름, 걸린 초). 실패하면 예외."""
-    b = backend(cfg)
-    if b is None:
-        raise RuntimeError("LLM 미설정 (DOFBOT_LLM_URL / DOFBOT_LLM_MODEL)")
-    url, model, key = b
-    l = (cfg or {}).get("llm") or {}
-    timeout = float(timeout or l.get("timeout_s") or 3.0)
-    payload = {"model": model, "temperature": 0, "stream": False, "messages": msgs, "max_tokens": int(l.get("max_tokens") or max_tokens)}
-    if l.get("json_mode", True):
-        payload["response_format"] = {"type": "json_object"}
-    headers = {"Content-Type": "application/json"}
-    if key:
-        headers["Authorization"] = "Bearer " + key
+def _post(url, headers, payload, timeout):
     req = _urlreq.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=headers)
-    t0 = time.time()
     try:
         with _urlreq.urlopen(req, timeout=timeout) as resp:
             raw = resp.read(1048577)
     except _urlerr.HTTPError as e:
-        raise RuntimeError("LLM HTTP %s" % e.code)
+        body = ""
+        try:
+            body = e.read(500).decode("utf-8", "replace")
+        except Exception:
+            pass
+        raise RuntimeError("LLM HTTP %s %s" % (e.code, body[:200]))
     if len(raw) > 1048576:
         raise RuntimeError("LLM 응답이 너무 김")
-    body = json.loads(raw.decode("utf-8"))
+    return json.loads(raw.decode("utf-8"))
+
+
+def call_llm(msgs, cfg=None, timeout=None, max_tokens=400):
+    """LLM 한 번. (파싱한 dict, 모델 이름, 걸린 초). 실패하면 예외. msgs 는 OpenAI 꼴 [{"role": system|user|assistant, "content": 글}]."""
+    b = backend(cfg)
+    if b is None:
+        raise RuntimeError("LLM 미설정 (ANTHROPIC_API_KEY 또는 DOFBOT_LLM_URL / DOFBOT_LLM_MODEL)")
+    l = (cfg or {}).get("llm") or {}
+    timeout = float(timeout or l.get("timeout_s") or 3.0)
+    max_tokens = int(l.get("max_tokens") or max_tokens)
+    t0 = time.time()
+    if b["kind"] == "anthropic":
+        # Claude Messages API: system 은 따로, 나머지는 user/assistant 로. 생각 깊이는 output_config.effort (기본 low: 3초 안에 답해야 함).
+        system = "\n\n".join(m["content"] for m in msgs if m["role"] == "system")
+        turns = [{"role": m["role"], "content": m["content"]} for m in msgs if m["role"] != "system"]
+        payload = {"model": b["model"], "max_tokens": max_tokens, "system": system, "messages": turns,
+                   "output_config": {"effort": b.get("effort") or "low"}}
+        headers = {"Content-Type": "application/json", "x-api-key": b["key"], "anthropic-version": ANTHROPIC_VERSION}
+        body = _post(b["url"], headers, payload, timeout)
+        if body.get("stop_reason") == "refusal":
+            raise RuntimeError("LLM 이 거부함 (refusal)")
+        content = "".join(blk.get("text", "") for blk in body.get("content", []) if blk.get("type") == "text")
+        if not content:
+            raise RuntimeError("LLM 응답에 글이 없음 (stop_reason %s)" % body.get("stop_reason"))
+        return parse_json(content), body.get("model", b["model"]), time.time() - t0
+    payload = {"model": b["model"], "temperature": 0, "stream": False, "messages": msgs, "max_tokens": max_tokens}
+    if l.get("json_mode", True):
+        payload["response_format"] = {"type": "json_object"}
+    headers = {"Content-Type": "application/json"}
+    if b.get("key"):
+        headers["Authorization"] = "Bearer " + b["key"]
+    body = _post(b["url"], headers, payload, timeout)
     content = body["choices"][0]["message"]["content"]
-    return parse_json(content), model, time.time() - t0
+    return parse_json(content), b["model"], time.time() - t0
 
 
 def warmup(cfg=None, log=None):
@@ -261,10 +303,10 @@ def warmup(cfg=None, log=None):
             if log:
                 log("LLM 미설정: 규칙 파서만 씁니다")
             return False, 0.0
-        _, model, dt = call_llm([{"role": "system", "content": "JSON 만 출력"}, {"role": "user", "content": '{"ping":1} 을 그대로 출력'}],
+        _, model, dt = call_llm([{"role": "system", "content": "JSON 만 출력"}, {"role": "user", "content": '{"ping":1} 을 그대로 출력하라'}],
                                 cfg, timeout=max(5.0, float(((cfg or {}).get("llm") or {}).get("timeout_s") or 3.0) * 3), max_tokens=20)
         if log:
-            log("LLM 예열 %s %.1f초" % (model, dt))
+            log("LLM 예열 %s(%s) %.1f초" % (model, backend(cfg)["kind"], dt))
         return True, dt
     except Exception as e:
         if log:

@@ -194,7 +194,7 @@ class FakeLLM(object):
     def __init__(self):
         from http.server import HTTPServer, BaseHTTPRequestHandler
         srv = self
-        self.calls = []
+        self.calls, self.headers = [], []
         self.answer = None
         self.delay = 0.0
 
@@ -205,7 +205,11 @@ class FakeLLM(object):
                 srv.calls.append(body)
                 time.sleep(srv.delay)
                 ans = srv.answer(body) if callable(srv.answer) else srv.answer
-                out = json.dumps({"choices": [{"message": {"content": ans}}]}).encode("utf-8")
+                srv.headers.append({k.lower(): v for k, v in self.headers.items()})
+                if "/v1/messages" in self.path:                 # Claude Messages API 꼴
+                    out = json.dumps({"model": body.get("model"), "stop_reason": "end_turn", "content": [{"type": "text", "text": ans}]}).encode("utf-8")
+                else:
+                    out = json.dumps({"choices": [{"message": {"content": ans}}]}).encode("utf-8")
                 try:
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
@@ -258,6 +262,28 @@ def test_llm(cfg):
         check("재계획: 검증 오류가 LLM 에 전달됨", err and "validation_error" in f.calls[-1]["messages"][-1]["content"], err)
         ok, dt = PL.warmup(lcfg)
         check("예열 호출", ok is True)
+        # Claude Messages API 백엔드 (가짜 서버의 /v1/messages)
+        acfg = dict(cfg, llm=dict(cfg["llm"], backend="anthropic", url=f.url.replace("/v1/chat/completions", "/v1/messages"), model="claude-test", timeout_s=1.0))
+        os.environ["ANTHROPIC_API_KEY"] = "sk-test"
+        try:
+            f.answer = json.dumps({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}], "report": "r"})
+            out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, acfg)
+            body, hdr = f.calls[-1], f.headers[-1]
+            check("anthropic 백엔드: system 분리, user/assistant 교대, x-api-key, effort",
+                  info["source"] == "llm" and body.get("system") and all(m["role"] in ("user", "assistant") for m in body["messages"])
+                  and body["messages"][0]["role"] == "user" and hdr.get("x-api-key") == "sk-test" and hdr.get("anthropic-version")
+                  and body.get("output_config", {}).get("effort") == "low" and "temperature" not in body and VL.pairs(out) == [("battery_1", "left")],
+                  (info, sorted(body.keys()), hdr.get("x-api-key")))
+            f.answer = lambda b: json.dumps({"status": "refuse", "steps": [], "reason": "x"})
+            os.environ.pop("ANTHROPIC_API_KEY")
+            check("anthropic 백엔드: 키 없으면 미설정 → 규칙 파서", PL.backend(acfg) is None)
+            os.environ["ANTHROPIC_API_KEY"] = "sk-test"
+            check("cloud 기본: ANTHROPIC_API_KEY 가 있으면 anthropic", PL.backend(dict(cfg, llm=dict(cfg["llm"], backend="cloud")))["kind"] == "anthropic")
+            os.environ["DOFBOT_LLM_BACKEND"] = "openai"
+            check("DOFBOT_LLM_BACKEND=openai 면 openai (URL 있을 때)", PL.backend(lcfg)["kind"] == "openai")
+        finally:
+            os.environ.pop("ANTHROPIC_API_KEY", None)
+            os.environ.pop("DOFBOT_LLM_BACKEND", None)
     finally:
         f.close()
 

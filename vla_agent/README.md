@@ -37,8 +37,11 @@ python3 agent.py --execute --stereo            # 명령 앞에 스테레오 스�
 ```
 - 실제 팔은 `--execute` 가 있어야 움직이고, 처음에 확인을 받는다. 관측 자세가 아니면 첫 명령 때 관측 자세로 먼저 간다(팔 주변을 비운다).
 - Ctrl+C 는 정지 요청: 읽은 위치에 멈춘다.
-- LLM: 환경 변수 `DOFBOT_LLM_URL`(chat/completions 전체 주소, HTTPS 또는 로컬 HTTP), `DOFBOT_LLM_MODEL`, 필요하면 `DOFBOT_LLM_KEY`.
-  없거나 `llm.timeout_s`(3초)를 넘기거나 JSON 이 아니면 규칙 파서로 넘어가고 기록에 `plan_source` 로 남는다. `--no-llm` 이면 처음부터 규칙 파서.
+- LLM 백엔드 둘 중 하나. 없거나 `llm.timeout_s`(6초)를 넘기거나 JSON 이 아니면 규칙 파서로 넘어가고 기록에 `plan_source` 로 남는다. `--no-llm` 이면 처음부터 규칙 파서.
+  - **Claude (Messages API 직접 호출)**: `export ANTHROPIC_API_KEY="sk-ant-..."` 만 있으면 된다. 모델 기본 `claude-opus-5-5`(`DOFBOT_LLM_MODEL` 로 바꿈), 생각 깊이 `llm.effort`(기본 low: 빨리 답해야 함).
+    Jetson Python 3.6 에는 공식 SDK 가 설치되지 않아 urllib 로 직접 보낸다. `stop_reason` 이 `refusal` 이면 규칙 파서로 넘어간다.
+  - **OpenAI 호환 chat/completions**(로컬 Ollama·다른 서버): `DOFBOT_LLM_URL`(전체 주소, HTTPS 또는 로컬 HTTP), `DOFBOT_LLM_MODEL`, 필요하면 `DOFBOT_LLM_KEY`.
+  - 둘 다 설정돼 있으면 Claude 가 우선. `DOFBOT_LLM_BACKEND=openai|anthropic|rules` 또는 `agent_config.json` 의 `llm.backend` 로 못 박는다.
 
 ## 단계별 동작
 
