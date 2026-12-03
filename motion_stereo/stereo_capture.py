@@ -653,7 +653,11 @@ def run_pair(out_dir, quiet=False):
             print("관측 자세 기준 맞춤(상대 회전 %.3f x 명령 고정, 마커 A %s B %s): θA %.2f° θB %.2f° (명령 %.0f°/%.0f°), 회전각 %.2f°, 재투영 RMS %.2f px"
                   % (YAW_SCALE, idsA, idsB, thA, thB, readA, readB, thB - thA, rms))
     fit_note = run_pair.fit_note if hasattr(run_pair, "fit_note") else ""
-    if MODE == "yaw" and FLATTEN:
+    used_fit = MODE == "yaw" and os.path.exists(os.path.join(out_dir, "poses_fit.json"))
+    if used_fit and FLATTEN:
+        # 스캔 전체 축 맞춤 자세는 상대 회전각이 이미 결정돼 있어 평탄도 탐색(SGBM 12회, 쌍마다 약 3초)이 각도를 바꾸지 않았다(2026-12-04 두 스캔 모두). 건너뛴다.
+        print("평탄도 탐색 생략 (스캔 전체 축 맞춤 자세)")
+    if MODE == "yaw" and FLATTEN and not used_fit:
         # 베이스라인 12 mm 에서는 상대 회전 0.2° 가 시차 3 px, 먼 쪽 테이블 높이 15~20 mm 로 번진다(2026-12-03 스캔 측면 쌍: 가장자리가 떠 보임).
         # 마커 맞춤의 각도 정밀도가 그보다 거칠므로, 매트(테이블)가 가장 평평해지는 상대 회전각을 ±0.6° 안에서 0.1° 씩 찾아 쓴다.
         import calib_bridge as _cb
