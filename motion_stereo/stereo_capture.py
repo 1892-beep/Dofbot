@@ -119,6 +119,14 @@ def level_table(p, thr=25.0, iters=3, min_pts=2000, max_tilt=5.0, max_off=40.0):
     return q, dict(applied=True, tilt=round(tilt, 2), offset=round(off, 1), n_table=int(sel.sum()))
 
 
+MERGE_MAX_DIST = 420.0                         # 스캔 합칠 때 카메라에서 이보다 먼 점은 버린다 (먼 쪽은 시차가 탐색 하한에 걸려 엉뚱한 깊이가 된다)
+
+
+def drop_finger2(p, *extras):
+    keep = ~((p[:, 1] < FINGER_ZONE[0]) & (p[:, 2] > FINGER_ZONE[1]))
+    return p[keep], tuple(e[keep] for e in extras)
+
+
 def drop_finger(p, extra=None):
     """그리퍼 손가락으로 생기는 가짜 점 제거. extra 는 같은 길이의 배열(색 등)로 같이 거른다."""
     keep = ~((p[:, 1] < FINGER_ZONE[0]) & (p[:, 2] > FINGER_ZONE[1]))
@@ -524,6 +532,41 @@ def fit_yaw_from_look(look_pose, objA, pixA, objB, pixB, cam, thA0, thB0, axis_x
     return (yaw_pose(look_pose, thA, axis_xy, ms), yaw_pose(look_pose, thB, axis_xy, ms), thA, thB, rms)
 
 
+FLATTEN = True
+
+
+def flatten_yaw(A, B, cam, pA, pB, axis_xy, ms, span=0.6, step=0.1, max_dist=400.0):
+    """pB 를 pA 둘레(1번 축) 회전각만 바꿔 가며 테이블(|z|<40 점)의 |z|<6 mm 비율이 최대인 각을 찾는다. 반환 (pB', Δ, 전 %, 후 %)."""
+    import math
+    # pA 기준 현재 상대 회전각
+    R, _ = ms.relative_pose(pA, pB)
+    th0 = math.degrees(math.atan2(R[1, 0], R[0, 0]))          # z 축 둘레 성분 (yaw 모드에서는 이것이 전부)
+    # yaw_pose 는 look 자세를 돌리므로 pA 를 기준으로 th 만큼 돌린 자세를 만든다
+    def score(pb):
+        res = ms.stereo_pair(A, B, cam, pA, pb, z_range_mm=(80.0, 450.0), alpha=-1)
+        p = res.points_table
+        if len(p) == 0:
+            return 0.0
+        d = np.linalg.norm(p - pA.cam_center_in_table(), axis=1)
+        p = p[d < max_dist]
+        low = p[np.abs(p[:, 2]) < 40]
+        if len(low) < 500:
+            return 0.0
+        return float((np.abs(low[:, 2]) < 6).mean() * 100)
+    base = score(pB)
+    best = (0.0, base, pB)
+    for dd in np.arange(-span, span + 1e-9, step):
+        if abs(dd) < 1e-9:
+            continue
+        pb = yaw_pose(pA, th0 + dd, axis_xy, ms)              # pA 를 1번 축 둘레로 th0+dd 돌린 자세
+        s = score(pb)
+        if s > best[1] + 1e-6:
+            best = (float(dd), s, pb)
+    if best[1] < base + 10.0:                                   # 10 %p 이상 좋아질 때만 바꾼다
+        return pB, 0.0, base, base
+    return best[2], best[0], base, best[1]
+
+
 def run_pair(out_dir, quiet=False):
     import cv2
     import json
@@ -588,6 +631,14 @@ def run_pair(out_dir, quiet=False):
             print("관측 자세 기준 맞춤(상대 회전 %.3f x 명령 고정, 마커 A %s B %s): θA %.2f° θB %.2f° (명령 %.0f°/%.0f°), 회전각 %.2f°, 재투영 RMS %.2f px"
                   % (YAW_SCALE, idsA, idsB, thA, thB, readA, readB, thB - thA, rms))
     fit_note = run_pair.fit_note if hasattr(run_pair, "fit_note") else ""
+    if MODE == "yaw" and FLATTEN:
+        # 베이스라인 12 mm 에서는 상대 회전 0.2° 가 시차 3 px, 먼 쪽 테이블 높이 15~20 mm 로 번진다(2026-12-03 스캔 측면 쌍: 가장자리가 떠 보임).
+        # 마커 맞춤의 각도 정밀도가 그보다 거칠므로, 매트(테이블)가 가장 평평해지는 상대 회전각을 ±0.6° 안에서 0.1° 씩 찾아 쓴다.
+        import calib_bridge as _cb
+        pB, dd, f0, f1 = flatten_yaw(A, B, cam, pA, pB, _cb.BASE_IN_MAT, ms)
+        if dd != 0.0:
+            fit_note += " | 테이블 평탄도로 회전각 %+.1f° 조정 (평탄 %.0f → %.0f %%)" % (dd, f0, f1)
+            print("테이블 평탄도 조정: 상대 회전각 %+.1f° (|z|<6 mm 비율 %.0f → %.0f %%)" % (dd, f0, f1))
     cA, cB = pA.cam_center_in_table(), pB.cam_center_in_table()
     print("camA %s camB %s  baseline %.1f mm  extrinsics(LOOK) %s" % (cA.round(1), cB.round(1), np.linalg.norm(cA - cB), JA.extrinsics_cam_center().round(1)))
     # 기하 검사: 상대 회전이 크거나 베이스라인이 광축에 가까우면 정류가 무너지므로 SGBM 전에 멈춘다 (2026-12-03 첫 실물에서 9.5° / 70°)
@@ -667,7 +718,7 @@ def merge_scan(out_dir):
     subs = sorted(glob.glob(os.path.join(out_dir, "scan", "c*")))
     if not subs:
         sys.exit("%s/scan/ 에 쌍 폴더가 없습니다." % out_dir)
-    pts, rgbs, fits = [], [], []
+    pts, rgbs, fits, cams, pid = [], [], [], [], []
     for sub in subs:
         print("\n=== %s" % os.path.relpath(sub, out_dir))
         try:
@@ -676,15 +727,36 @@ def merge_scan(out_dir):
             print("  건너뜀:", e)
             continue
         r = run_pair.last
-        pts.append(r["points"])
-        rgbs.append(r["rgb"])
+        camc = np.array(r["meta"]["camA"])
+        dist = np.linalg.norm(r["points"] - camc, axis=1)
+        keep = dist < MERGE_MAX_DIST
+        pts.append(r["points"][keep])
+        rgbs.append(r["rgb"][keep])
+        cams.append(camc)
+        pid.append(np.full(int(keep.sum()), len(fits), np.int32))
         fits.append(dict(center=os.path.basename(sub), fit=r["meta"]["fit"], baseline=round(r["meta"]["baseline"], 1), valid=round(r["meta"]["valid"], 1),
                          markers=[r["meta"]["markers_A"], r["meta"]["markers_B"]]))
     if not pts:
         sys.exit("합칠 쌍이 없습니다.")
     p = np.concatenate(pts)
     rgb = np.concatenate(rgbs)
-    p, rgb = drop_finger(p, rgb)
+    pid = np.concatenate(pid)
+    p, (rgb, pid) = drop_finger2(p, rgb, pid)
+    # 셀(10 mm)마다 그 셀을 가장 가까이서 본 쌍의 점만 남긴다 (먼 쪽 가장자리의 부풀림을 이웃 쌍의 가까운 관측으로 덮는다)
+    cell = 10.0
+    (bx0, bx1), (by0, by1) = MAP_BOUNDS
+    nx = int((bx1 - bx0) / cell) + 1
+    key = ((p[:, 1] - by0) / cell).astype(int) * nx + ((p[:, 0] - bx0) / cell).astype(int)
+    dist = np.linalg.norm(p - np.array(cams)[pid], axis=1)
+    order = np.lexsort((dist, key))
+    key_s, pid_s = key[order], pid[order]
+    first = np.r_[True, key_s[1:] != key_s[:-1]]
+    best_pid = {}
+    for k, q in zip(key_s[first], pid_s[first]):
+        best_pid[int(k)] = int(q)
+    keep = np.array([best_pid.get(int(k), -1) == int(q) for k, q in zip(key, pid)])
+    print("가까운 쌍 우선 합치기: 점 %d → %d" % (len(p), int(keep.sum())))
+    p, rgb = p[keep], rgb[keep]
     if CLEAN:
         p, rgb, n_skirt = remove_skirt(p, rgb)
         print("합친 뒤 치마 제거 %d 점" % n_skirt)
