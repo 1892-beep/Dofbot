@@ -487,7 +487,7 @@ def run_pair(out_dir):
         export_web(out_dir, res, hm, dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), mode=MODE, yaw=[YAW_A, YAW_B], fit=fit_note,
                                           baseline=float(res.baseline_mm), rel_rot=float(rel_rot), base_angle=float(base_angle), valid=float(valid),
                                           markers_A=iA["markers_used"], markers_B=iB["markers_used"], camA=[float(v) for v in cA], camB=[float(v) for v in cB]))
-        print("뷰어: %s/web/index.html 을 브라우저로 열면 3D 로 볼 수 있습니다" % out_dir)
+        print("뷰어: ./view.sh %s  (Chromium 은 --disable-gpu 가 필요해 스크립트로 연다)" % out_dir)
     except Exception as exc:
         print("web/ 내보내기 실패 (결과 파일은 그대로):", exc)
     print("저장:", out_dir)
