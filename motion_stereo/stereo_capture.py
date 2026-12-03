@@ -409,7 +409,8 @@ def run_pair(out_dir):
     valid = np.isfinite(res.disparity).mean() * 100
     print("axis=%s B=%.1fmm zoom=%.2fx valid=%.1f%% disp %d..%d  정류+SGBM %.0f ms" % (
         res.axis, res.baseline_mm, res.rect["zoom"], valid, res.rect["min_disp"], res.rect["min_disp"] + res.rect["num_disp"], t_sgbm * 1000))
-    hm = ms.build_height_map(res.points_table, bounds=((-150, 150), (120, 320)), cell_mm=5.0)
+    # y 하한 160: 화면 아래 그리퍼 손가락이 매트 y 125~160, 높이 165~175 mm 의 가짜 덩어리로 나오므로 뺀다 (2026-12-03 실물 4회 모두)
+    hm = ms.build_height_map(res.points_table, bounds=((-150, 150), (160, 320)), cell_mm=5.0)
     np.save(os.path.join(out_dir, "height_map.npy"), hm.height)
     np.save(os.path.join(out_dir, "points_table.npy"), res.points_table)
     for name, img in (("rect_ref.png", res.rect["rect_ref"]), ("rect_oth.png", res.rect["rect_oth"])):
