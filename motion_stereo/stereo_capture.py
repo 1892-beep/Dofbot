@@ -119,6 +119,7 @@ def level_table(p, thr=25.0, iters=3, min_pts=2000, max_tilt=5.0, max_off=40.0):
     return q, dict(applied=True, tilt=round(tilt, 2), offset=round(off, 1), n_table=int(sel.sum()))
 
 
+MERGE_MIN_FLAT = 40.0                          # 스캔 합칠 때 테이블(|z|<40) 점 중 |z|<6 mm 비율이 이보다 낮은 쌍은 깊이가 틀린 것으로 보고 뺀다 (2026-12-03 c+35: 16 %)
 MERGE_MAX_DIST = 420.0                         # 스캔 합칠 때 카메라에서 이보다 먼 점은 버린다 (먼 쪽은 시차가 탐색 하한에 걸려 엉뚱한 깊이가 된다)
 
 
@@ -734,13 +735,20 @@ def merge_scan(out_dir):
             print("  건너뜀:", e)
             continue
         r = run_pair.last
+        low = r["points"][np.abs(r["points"][:, 2]) < 40]
+        flat = float((np.abs(low[:, 2]) < 6).mean() * 100) if len(low) else 0.0
+        if flat < MERGE_MIN_FLAT:
+            print("  제외: 테이블 평탄 비율 %.0f %% < %.0f %% (깊이가 틀린 쌍. 이웃 쌍이 덮는다)" % (flat, MERGE_MIN_FLAT))
+            fits.append(dict(center=os.path.basename(sub) + "(제외)", fit="평탄 %.0f %% 로 제외" % flat, baseline=round(r["meta"]["baseline"], 1), valid=round(r["meta"]["valid"], 1), markers=[r["meta"]["markers_A"], r["meta"]["markers_B"]]))
+            continue
+        print("  테이블 평탄 비율 %.0f %%" % flat)
         camc = np.array(r["meta"]["camA"])
         dist = np.linalg.norm(r["points"] - camc, axis=1)
         keep = dist < MERGE_MAX_DIST
         pts.append(r["points"][keep])
         rgbs.append(r["rgb"][keep])
         cams.append(camc)
-        pid.append(np.full(int(keep.sum()), len(fits), np.int32))
+        pid.append(np.full(int(keep.sum()), len(cams) - 1, np.int32))
         fits.append(dict(center=os.path.basename(sub), fit=r["meta"]["fit"], baseline=round(r["meta"]["baseline"], 1), valid=round(r["meta"]["valid"], 1),
                          markers=[r["meta"]["markers_A"], r["meta"]["markers_B"]]))
     if not pts:
@@ -774,9 +782,9 @@ def merge_scan(out_dir):
     obs = np.isfinite(hm.height)
     tab = hm.height[obs]
     print("\n합친 맵: 쌍 %d, 점 %d, 관측 셀 %.1f%%, 테이블(<10mm) 중앙값 %.1f mm, 장애물 셀(>10mm) %d" % (
-        len(pts), len(p), obs.mean() * 100, np.median(tab[tab < 10]) if (tab < 10).any() else float("nan"), int(hm.obstacle_mask().sum())))
+        len(cams), len(p), obs.mean() * 100, np.median(tab[tab < 10]) if (tab < 10).any() else float("nan"), int(hm.obstacle_mask().sum())))
     look = JA.extrinsics_cam_center()
-    meta = dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), mode="scan", yaw=[YAW_A, YAW_B], fit="스캔 %d 쌍 합침: " % len(fits) + "; ".join("%s %s" % (f["center"], f["fit"]) for f in fits),
+    meta = dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), mode="scan", yaw=[YAW_A, YAW_B], fit="스캔 %d 쌍 합침: " % len(cams) + "; ".join("%s %s" % (f["center"], f["fit"]) for f in fits),
                 baseline=float(np.mean([f["baseline"] for f in fits])), rel_rot=0.0, base_angle=90.0, valid=float(np.mean([f["valid"] for f in fits])),
                 markers_A=sorted(set(i for f in fits for i in f["markers"][0])), markers_B=sorted(set(i for f in fits for i in f["markers"][1])),
                 camA=[float(v) for v in look], camB=[float(v) for v in look], pairs=fits)
