@@ -20,6 +20,9 @@
   python3 stereo_capture.py --execute             # LOOK → A 촬영 → B 촬영 → LOOK, 그 뒤 pair 실행
   python3 stereo_capture.py --execute --no-pair   # 촬영만
   python3 stereo_capture.py --pair-only out_pair  # 이미 찍은 A.jpg B.jpg 로 pair 만
+  python3 stereo_capture.py --execute --scan=-50,-25,0,25,50   # 정면 약 120° 스캔: 1번 중심마다 ±8° 쌍을 찍어 한 맵으로 합침 (약 40 초)
+  python3 stereo_capture.py --merge-only out_pair             # 찍어 둔 스캔(out_pair/scan/c*/)을 다시 계산해 합치기만
+  (--scan 값이 - 로 시작하면 반드시 = 로 붙여 쓴다. 측면 쌍은 마커가 안 보일 수 있고 그때는 관측 자세 보정값 + 1번 명령 각도로 자세를 잡는다)
 주의: 4번이 0° 아래인 자세들이다. 처음 실행할 때 링크·그리퍼가 걸리지 않는지 지켜보고, 걸리는 소리가 나면 Ctrl+C.
 """
 from __future__ import print_function
@@ -240,6 +243,9 @@ def main():
     ap.add_argument("--out", default=os.path.join(HERE, "out_pair"))
     ap.add_argument("--no-pair", action="store_true")
     ap.add_argument("--pair-only", metavar="DIR", help="DIR 의 A.jpg B.jpg 로 pair 만 실행")
+    ap.add_argument("--scan", default=None, metavar="CENTERS",
+                    help="여러 쌍 스캔: 1번 회전 중심 목록(도, 쉼표). 예 -50,-25,0,25,50 → 중심마다 ±YAW 쌍을 찍고 한 맵으로 합친다 (정면 약 120°)")
+    ap.add_argument("--merge-only", metavar="DIR", help="이미 찍은 스캔 폴더(DIR/scan/c*/)를 다시 계산해 합치기만")
     ap.add_argument("--yaw", type=float, default=None, help="yaw 모드에서 1번 회전 ±각도 (기본 %d). 10 이면 베이스라인 17 mm, 유효 영역은 줄어든다" % YAW_B)
     a = ap.parse_args()
     if a.yaw is not None:
@@ -251,11 +257,31 @@ def main():
 
     if a.pair_only:
         return run_pair(a.pair_only)
+    if a.merge_only:
+        return merge_scan(a.merge_only)
     A, B = plan(P, K)
     look = list(LOOK)
-    check_free(P, look, A, "LOOK -> A")
-    check_free(P, A, B, "A -> B")
-    check_free(P, B, look, "B -> LOOK")
+    centers = None
+    if a.scan:
+        if MODE != "yaw":
+            sys.exit("--scan 은 yaw 모드에서만 됩니다.")
+        centers = [int(round(float(v))) for v in a.scan.split(",")]
+        pairs = [(c, [look[0] + c + YAW_A] + look[1:], [look[0] + c + YAW_B] + look[1:]) for c in centers]
+        for c, pa, pb in pairs:
+            if not (0 <= pa[0] <= 180 and 0 <= pb[0] <= 180):
+                sys.exit("1번 범위 밖: 중심 %+d° → 서보 %d / %d" % (c, pa[0], pb[0]))
+        print("스캔: 중심 %s, 쌍마다 1번 %+d/%+d° → 서보 1번 %s" % (centers, YAW_A, YAW_B, [(pa[0], pb[0]) for _, pa, pb in pairs]))
+        print("  예상 시간: 이동 %d 번 약 %.0f 초 + 촬영·계산" % (2 * len(pairs) + 1, sum(abs(centers[0]) + 2 * abs(YAW_B - YAW_A) * len(centers) + abs(centers[-1]) for _ in [0]) / a.speed + 1.2 * (2 * len(pairs) + 1)))
+        prev = look
+        for _, pa, pb in pairs:
+            check_free(P, prev, pa, "-> A(%d)" % pa[0])
+            check_free(P, pa, pb, "A -> B")
+            prev = pb
+        check_free(P, prev, look, "B -> LOOK")
+    else:
+        check_free(P, look, A, "LOOK -> A")
+        check_free(P, A, B, "A -> B")
+        check_free(P, B, look, "B -> LOOK")
     print("경로 검사 통과 (끝 높이 %.0f mm 이상, 5 mm 넘게 내려가지 않음)" % P.Z_FLOOR)
     if not a.execute:
         print("\n계획만 출력했습니다 (--execute 로 실행).")
@@ -280,7 +306,7 @@ def main():
         if cam.latest()[0] is None:
             sys.exit("[정지] 카메라를 열지 못했습니다: %s" % cam.latest()[2])
         print("구동: 1~5번 함께 write6, 속도 %.0f도/초, 6번 %d도 유지" % (run.speed, grip))
-        if touch_test.ask("팔 주변을 비우고 LOOK → A → B → LOOK 으로 움직이려면 MOVE 입력: ") != "MOVE":
+        if touch_test.ask("팔 주변을 비우고 %s 으로 움직이려면 MOVE 입력: " % ("스캔 %d 쌍 → LOOK" % len(pairs) if centers else "LOOK → A → B → LOOK")) != "MOVE":
             sys.exit("취소했습니다.")
         import json
         import jetson_adapter as JA
@@ -289,6 +315,29 @@ def main():
         log = print
         times, recs = {}, []
         iters = 0 if MODE == "yaw" else TILT_ITERS      # yaw 는 기울기가 안 바뀌므로 4번 보정 없음
+        if centers:
+            prev = cur[:5]
+            t_start = time.time()
+            for c, pa, pb in pairs:
+                sub = os.path.join(a.out, "scan", "c%+03d" % c)
+                os.makedirs(sub, exist_ok=True)
+                recs = []
+                go(run, P, prev, pa, grip, "중심 %+d° A 자세 %s" % (c, pa))
+                A2, rec = capture_checked(run, P, cam, pa, grip, "A", a.settle, os.path.join(sub, "A.jpg"), ms, JA, cam_model, mm, log, 0)
+                recs.append(rec)
+                go(run, P, A2, pb, grip, "중심 %+d° B 자세 %s" % (c, pb))
+                B2, rec = capture_checked(run, P, cam, pb, grip, "B", a.settle, os.path.join(sub, "B.jpg"), ms, JA, cam_model, mm, log, 0)
+                recs.append(rec)
+                with open(os.path.join(sub, "poses.json"), "w") as f:
+                    json.dump({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": MODE, "center": c, "yaw": [YAW_A, YAW_B], "poses": recs}, f, ensure_ascii=False, indent=1)
+                prev = B2
+            go(run, P, prev, look, grip, "관측 자세로")
+            with open(os.path.join(a.out, "scan.json"), "w") as f:
+                json.dump({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "centers": centers, "yaw": [YAW_A, YAW_B]}, f)
+            print("스캔 촬영 완료: %d 쌍, %.0f 초 → %s/scan/" % (len(pairs), time.time() - t_start, a.out))
+            cam.shutdown()
+            run.close()
+            return 0 if a.no_pair else merge_scan(a.out)
         if A != look:
             go(run, P, cur[:5], A, grip, "A 자세 %s" % A)
         times["A_arrived"] = time.time()
@@ -390,7 +439,7 @@ def fit_yaw_from_look(look_pose, objA, pixA, objB, pixB, cam, thA0, thB0, axis_x
             thA, thB, float(np.sqrt(np.mean(res ** 2))))
 
 
-def run_pair(out_dir):
+def run_pair(out_dir, quiet=False):
     import cv2
     import json
     import jetson_adapter as JA
@@ -420,8 +469,9 @@ def run_pair(out_dir):
         if os.path.exists(pj):
             rec = json.load(open(pj))["poses"]
             try:
-                readA = float(rec[0]["tries"][-1]["servo_read"][0]) - LOOK[0]
-                readB = float(rec[1]["tries"][-1]["servo_read"][0]) - LOOK[0]
+                # 명령 값을 쓴다: 2026-12-03 run2 에서 ArUco 실측 -7.27/+7.45° 에 명령 ±8 은 0.6° 차이, 읽은 값(-6/+7)은 1~2° 차이
+                readA = float(rec[0]["tries"][-1]["servo_cmd"][0]) - LOOK[0]
+                readB = float(rec[1]["tries"][-1]["servo_cmd"][0]) - LOOK[0]
             except (KeyError, IndexError, TypeError):
                 pass
         if readA is None:
@@ -491,10 +541,16 @@ def run_pair(out_dir):
     tab = hm.height[obs]
     print("height map: 관측 셀 %.1f%%, 테이블(<10mm) 중앙값 %.1f mm, 장애물 셀(>10mm) %d" % (
         obs.mean() * 100, np.median(tab[tab < 10]) if (tab < 10).any() else float("nan"), int(hm.obstacle_mask().sum())))
+    m = np.isfinite(res.disparity).ravel()
+    rgb = res.rect["rect_ref"].reshape(-1, 3)[m][:, ::-1] if m.sum() == len(res.points_table) else np.full((len(res.points_table), 3), 128, np.uint8)
+    meta = dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), mode=MODE, yaw=[YAW_A, YAW_B], fit=fit_note,
+                baseline=float(res.baseline_mm), rel_rot=float(rel_rot), base_angle=float(base_angle), valid=float(valid),
+                markers_A=iA["markers_used"], markers_B=iB["markers_used"], camA=[float(v) for v in cA], camB=[float(v) for v in cB])
+    run_pair.last = dict(points=res.points_table, rgb=rgb, hm=hm, meta=meta)
+    if quiet:
+        return 0
     try:
-        export_web(out_dir, res, hm, dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), mode=MODE, yaw=[YAW_A, YAW_B], fit=fit_note,
-                                          baseline=float(res.baseline_mm), rel_rot=float(rel_rot), base_angle=float(base_angle), valid=float(valid),
-                                          markers_A=iA["markers_used"], markers_B=iB["markers_used"], camA=[float(v) for v in cA], camB=[float(v) for v in cB]))
+        export_web(out_dir, res.points_table, rgb, hm, meta)
         print("뷰어: ./view.sh %s  (Chromium 은 --disable-gpu 가 필요해 스크립트로 연다)" % out_dir)
     except Exception as exc:
         print("web/ 내보내기 실패 (결과 파일은 그대로):", exc)
@@ -502,7 +558,56 @@ def run_pair(out_dir):
     return 0
 
 
-def export_web(out_dir, res, hm, meta, n_points=80000):
+def merge_scan(out_dir):
+    """DIR/scan/c*/ 의 쌍을 각각 계산해 매트 좌표에서 합친다 → DIR/points_table.npy, points_rgb.npy, height_map.npy, web/."""
+    import glob
+    import json
+    import jetson_adapter as JA
+    import motion_stereo as ms
+    subs = sorted(glob.glob(os.path.join(out_dir, "scan", "c*")))
+    if not subs:
+        sys.exit("%s/scan/ 에 쌍 폴더가 없습니다." % out_dir)
+    pts, rgbs, fits = [], [], []
+    for sub in subs:
+        print("\n=== %s" % os.path.relpath(sub, out_dir))
+        try:
+            run_pair(sub, quiet=True)
+        except SystemExit as e:
+            print("  건너뜀:", e)
+            continue
+        r = run_pair.last
+        pts.append(r["points"])
+        rgbs.append(r["rgb"])
+        fits.append(dict(center=os.path.basename(sub), fit=r["meta"]["fit"], baseline=round(r["meta"]["baseline"], 1), valid=round(r["meta"]["valid"], 1),
+                         markers=[r["meta"]["markers_A"], r["meta"]["markers_B"]]))
+    if not pts:
+        sys.exit("합칠 쌍이 없습니다.")
+    p = np.concatenate(pts)
+    rgb = np.concatenate(rgbs)
+    p, rgb = drop_finger(p, rgb)
+    hm = ms.build_height_map(p, bounds=MAP_BOUNDS, cell_mm=5.0)
+    np.save(os.path.join(out_dir, "points_table.npy"), p)
+    np.save(os.path.join(out_dir, "points_rgb.npy"), rgb.astype(np.uint8))
+    np.save(os.path.join(out_dir, "height_map.npy"), hm.height)
+    obs = np.isfinite(hm.height)
+    tab = hm.height[obs]
+    print("\n합친 맵: 쌍 %d, 점 %d, 관측 셀 %.1f%%, 테이블(<10mm) 중앙값 %.1f mm, 장애물 셀(>10mm) %d" % (
+        len(pts), len(p), obs.mean() * 100, np.median(tab[tab < 10]) if (tab < 10).any() else float("nan"), int(hm.obstacle_mask().sum())))
+    look = JA.extrinsics_cam_center()
+    meta = dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), mode="scan", yaw=[YAW_A, YAW_B], fit="스캔 %d 쌍 합침: " % len(fits) + "; ".join("%s %s" % (f["center"], f["fit"]) for f in fits),
+                baseline=float(np.mean([f["baseline"] for f in fits])), rel_rot=0.0, base_angle=90.0, valid=float(np.mean([f["valid"] for f in fits])),
+                markers_A=sorted(set(i for f in fits for i in f["markers"][0])), markers_B=sorted(set(i for f in fits for i in f["markers"][1])),
+                camA=[float(v) for v in look], camB=[float(v) for v in look], pairs=fits)
+    try:
+        export_web(out_dir, p, rgb, hm, meta, n_points=120000)
+        print("뷰어: ./view.sh %s" % out_dir)
+    except Exception as exc:
+        print("web/ 내보내기 실패 (결과 파일은 그대로):", exc)
+    print("저장:", out_dir)
+    return 0
+
+
+def export_web(out_dir, points, rgb_in, hm, meta, n_points=80000):
     """브라우저로 바로 여는 3D 뷰어용 데이터: web/scene.js (5 mm·2 mm 격자, 색 점군, 자동 물체 표) + viewer/index.html 복사."""
     import base64
     import json
@@ -510,9 +615,7 @@ def export_web(out_dir, res, hm, meta, n_points=80000):
     import cv2
     web = os.path.join(out_dir, "web")
     os.makedirs(web, exist_ok=True)
-    p = res.points_table
-    m = np.isfinite(res.disparity).ravel()
-    rgb = res.rect["rect_ref"].reshape(-1, 3)[m][:, ::-1] if m.sum() == len(p) else np.full((len(p), 3), 128, np.uint8)
+    p, rgb = points, rgb_in
     (bx0, bx1), (by0, by1) = MAP_BOUNDS
     keep = (p[:, 0] > bx0) & (p[:, 0] < bx1) & (p[:, 1] > by0) & (p[:, 1] < by1) & (p[:, 2] > -25) & (p[:, 2] < 200)
     p, rgb = drop_finger(p[keep], rgb[keep])
