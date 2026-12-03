@@ -10,7 +10,7 @@
   - 대신 팔 평면(매트 Y-Z) 안에서 광축(수평 아래 49.8°)에 수직인 방향 perp = (0, 0.765, 0.644) 으로 그리퍼 기울기(pitch)를
     유지한 채 TCP 를 옮긴다. 카메라도 같은 양만큼 평행이동하고 시선은 그대로다 (영상 세로 방향 베이스라인).
       (처음 계획: A +15 / B -40 → 실물에서 B 의 기울기가 9.5° 어긋나 실패. 지금 값은 SHIFT_A / SHIFT_B 주석 참고)
-      세 번째(위 값)는 3번 8° 에서 모터 하우징이 걸렸다. 지금 기본(MODE="roll")은 5번(손목 회전)만 ±30° 돌린다 - MODE 주석 참고
+      세 번째(위 값)는 3번 8° 에서 모터 하우징이 걸렸다. 지금 기본(MODE="yaw")은 1번(베이스 회전)만 ±8° 돌린다 - MODE 주석 참고
 구동: touch_test.py 와 같은 방식 (경유점마다 1~5번 write6, 속도 45°/s 이하, hardware.lock, 경유점마다 읽어 8° 넘게 다르면 정지,
   실행 전 끝 높이 검사). 관측 자세(LOOK)에서 시작해야 하고, 끝나면 LOOK 으로 돌아온다. 6번(그리퍼)은 읽은 값을 그대로 보낸다.
 카메라: servo_ui/camera_view.Camera 스레드로 계속 읽고, 멈춘 뒤 --settle 초 기다린 다음 카운터가 2번 바뀐 프레임을 저장한다.
@@ -39,15 +39,16 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 LOOK = [90, 130, 38, -39, 90]
-MODE = "roll"                           # "roll": 5번(손목 회전)만 돌려 베이스라인 (기본, 아래 설명). "lift": 2·3·4번으로 TCP 를 옮기는 이전 방식
-ROLL_A, ROLL_B = -15, 15                # roll: 관측 자세에서 5번을 이만큼 돌린 자세 (deg). 5번 범위 0~270, 관측 자세 90
+MODE = "yaw"                            # "yaw": 1번(베이스 회전)만 돌려 베이스라인 (기본, 아래 설명). "lift": 2·3·4번으로 TCP 를 옮기는 이전 방식
+YAW_A, YAW_B = -8, 8                    # yaw: 관측 자세에서 1번을 이만큼 돌린 자세 (deg). 관측 자세 90
 # 2026-12-03 세 번째 실물(lift, B = TCP (-20, -33) → 서보 [90,158,8,-37,90]): 3번 8° 근처에서 모터 하우징끼리 걸려 더 못 갔다(사용자 관찰).
-#   그래서 2·3·4번은 쓰지 않는다. 5번 회전 축은 카메라 광축과 2.7° 차이이고 카메라 중심은 그 축에서 48 mm 떨어져 있어(extrinsics + FK 계산),
-#   5번만 돌리면 카메라가 광축에 수직인 원 위를 움직인다(광축과 88°). 2번 유격·처짐은 영향이 없다.
-#   영상이 서로 2x 각도만큼 돌아가 있어 정류가 각 영상을 그만큼 돌리므로 유효 영역이 줄어든다(합성 계산, alpha=-1):
-#     ±15° 베이스라인 25 mm, 유효 505x309 px, 시차 1 px 당 깊이 3.9 mm (300 mm 거리)  ← 기본
-#     ±20° 베이스라인 33 mm, 유효 449x243 px / ±30° 48 mm, 유효 328x107 px (너무 좁음)
-#   합성 장면(매트 무늬 + 95 mm 컵 윗면)에서 ±15°·±20° 모두 테이블 z 중앙값 -0.1 mm, |z|<5 mm 96~100 %. 보이는 마커는 자세마다 3개.
+#   그래서 2·3·4번은 쓰지 않는다. 5번(손목 회전)은 카메라가 4번-5번 연결부에 고정되어 있어 카메라가 돌지 않으므로 쓸 수 없다(사용자 확인).
+#   남는 것은 1번 회전: 관측 자세에서 카메라가 1번 축에서 48 mm 떨어져 있어 ±8° 면 카메라가 13 mm 옆으로 가고 두 광축이 10° 벌어진다.
+#   합성 장면(매트 무늬 + 95 mm 컵 윗면, 실제 보정값·카메라 자세)으로 확인(2026-12-03): 확대 없는 정류(alpha=-1) 로
+#     ±8°  베이스라인 13 mm, 유효 531x396 px, 테이블 |z|<5 mm 96 %, 컵 윗면 94.9 mm, 장애물 셀 99/153   ← 기본
+#     ±10° 베이스라인 17 mm, 유효 503x369 px, 96 %, 94.9 mm, 83/153 / ±15° 는 유효 영역이 좁아져 26/153
+#   시차 1 px 당 깊이는 ±8° 에서 약 7 mm(300 mm 거리)라 거칠지만 장애물(10 mm 이상) 판정에는 쓸 수 있다. 1번 유격은 ArUco 자세로 흡수된다.
+#   보이는 마커는 자세마다 2~3개(12·13 이 옆으로 빠질 수 있음). 2개(8점)로도 PnP 는 되지만 정밀도가 떨어지므로 재투영 오차를 본다.
 SHIFT_A = 0.0                           # lift: A = 관측 자세 그대로
 SHIFT_B = (-20.0, -33.0)                # B = 관측 자세 TCP 를 (매트 Y 정면, Z 위) 로 이만큼 옮긴 자세 (mm), 그리퍼 기울기 유지
 # 2026-12-03 실물 두 번 (A +15 / B -40, A 0 / B -30 을 광축 수직 방향 (0, 0.765, 0.644) 로 계획):
@@ -57,7 +58,7 @@ SHIFT_B = (-20.0, -33.0)                # B = 관측 자세 TCP 를 (매트 Y �
 #   기울기 차이는 도착 뒤 ArUco 로 재서 4번을 고친다(아래). 이 자세는 4번이 -37° 라 -8° 까지 고칠 여유가 있다(전에는 -43° 라 못 고쳤다).
 #   앞·위(+) 로 가면 마커 12·13 이 화면 아래로 빠져 + 쪽은 쓰지 않는다.
 TILT_TOL, TILT_ITERS = 2.0, 2
-MAX_REL_ROT, MIN_BASE_ANGLE = 3.0, 80.0  # pair 전 검사: A-B 상대 회전(deg) 상한, 베이스라인과 광축 사이 각(deg) 하한
+MAX_REL_ROT, MIN_BASE_ANGLE = (14.0, 78.0) if MODE == "yaw" else (3.0, 80.0)  # pair 전 검사: A-B 상대 회전(deg) 상한, 베이스라인과 광축 사이 각(deg) 하한
 SPEED = 45.0
 SETTLE = 0.5
 TOL_SERVO4 = (-47, 180)
@@ -92,6 +93,11 @@ def math_sin(deg):
     return abs(math.sin(math.radians(deg / 2.0)))
 
 
+def JA_cam_center():
+    import jetson_adapter as JA
+    return JA.extrinsics_cam_center()
+
+
 def pose_for_delta(K, dy, dz):
     """LOOK 의 TCP 를 매트 Y(정면) dy, Z dz 만큼 옮긴 서보 각도 (정수 5개), 기울기 유지."""
     x, y, z, pitch = K.fk(K.servo_to_q(LOOK))
@@ -106,12 +112,15 @@ def pose_for_delta(K, dy, dz):
 
 def plan(P, K):
     perp, axis = optical_perp()
-    if MODE == "roll":
+    if MODE == "yaw":
         A, B = list(LOOK), list(LOOK)
-        A[4], B[4] = LOOK[4] + ROLL_A, LOOK[4] + ROLL_B
-        print("광축(매트) %s  (5번 회전 축과 2.7° 차이 - 손목 회전이 광축 수직 베이스라인이 된다)" % axis.round(3))
-        print("  자세 A: 서보 %s (5번 %+d°)   자세 B: 서보 %s (5번 %+d°)" % (A, ROLL_A, B, ROLL_B))
-        print("  예상 베이스라인 %.0f mm (카메라-5번 축 거리 48 mm 기준), 영상 사이 회전 %d°" % (2 * 48.3 * abs(math_sin(ROLL_B - ROLL_A)), ROLL_B - ROLL_A))
+        A[0], B[0] = LOOK[0] + YAW_A, LOOK[0] + YAW_B
+        import math
+        C = JA_cam_center()
+        r = math.hypot(C[0], C[1])
+        print("광축(매트) %s  카메라-1번 축 거리 %.0f mm" % (axis.round(3), r))
+        print("  자세 A: 서보 %s (1번 %+d°)   자세 B: 서보 %s (1번 %+d°)" % (A, YAW_A, B, YAW_B))
+        print("  예상 베이스라인 %.0f mm (가로 방향), 두 광축 사이 각 약 %.0f°" % (2 * r * math_sin(YAW_B - YAW_A), (YAW_B - YAW_A) * 0.64))
         return A, B
     A = pose_for_shift(K, SHIFT_A, perp)
     B = pose_for_delta(K, SHIFT_B[0], SHIFT_B[1])
@@ -266,7 +275,7 @@ def main():
         cam_model, mm = JA.load_defaults()
         log = print
         times, recs = {}, []
-        iters = 0 if MODE == "roll" else TILT_ITERS     # roll 은 기울기가 안 바뀌므로 4번 보정 없음
+        iters = 0 if MODE == "yaw" else TILT_ITERS      # yaw 는 기울기가 안 바뀌므로 4번 보정 없음
         if A != look:
             go(run, P, cur[:5], A, grip, "A 자세 %s" % A)
         times["A_arrived"] = time.time()
@@ -278,7 +287,7 @@ def main():
         recs.append(rec)
         go(run, P, B2, look, grip, "관측 자세로")
         with open(os.path.join(a.out, "poses.json"), "w") as f:
-            json.dump({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": MODE, "roll": [ROLL_A, ROLL_B], "shift": [SHIFT_A, list(SHIFT_B)], "poses": recs}, f, ensure_ascii=False, indent=1)
+            json.dump({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": MODE, "yaw": [YAW_A, YAW_B], "shift": [SHIFT_A, list(SHIFT_B)], "poses": recs}, f, ensure_ascii=False, indent=1)
         print("촬영 완료: %s/A.jpg, B.jpg, poses.json  (A→B 이동 %.1f s)" % (a.out, times["B_arrived"] - times["A_arrived"]))
         cam.shutdown()
     except (RuntimeError, KeyboardInterrupt) as e:
@@ -310,7 +319,7 @@ def run_pair(out_dir):
     print("camA %s camB %s  baseline %.1f mm  extrinsics(LOOK) %s" % (cA.round(1), cB.round(1), np.linalg.norm(cA - cB), JA.extrinsics_cam_center().round(1)))
     # 기하 검사: 상대 회전이 크거나 베이스라인이 광축에 가까우면 정류가 무너지므로 SGBM 전에 멈춘다 (2026-12-03 첫 실물에서 9.5° / 70°)
     import math
-    # 상대 회전은 두 광축 사이의 각으로 잰다 (roll 모드는 광축 둘레로 60° 돌아 있지만 그것은 정류가 처리하므로 문제가 아니다)
+    # 상대 회전은 두 광축 사이의 각으로 잰다 (yaw 모드는 광축이 약 10° 벌어지는 수렴 배치이고 합성에서 확인했으므로 상한을 14° 로 둔다)
     base = cB - cA
     axisA = pA.R.T @ np.array([0.0, 0.0, 1.0])
     axisB = pB.R.T @ np.array([0.0, 0.0, 1.0])
@@ -322,7 +331,7 @@ def run_pair(out_dir):
         sys.exit("[중단] 두 자세의 기하가 스테레오에 맞지 않습니다 (광축 사이 각 %.1f°, 베이스라인 각 %.1f°). poses.json 을 확인하세요."
                  % (rel_rot, base_angle))
     t = time.time()
-    res = ms.stereo_pair(A, B, cam, pA, pB, z_range_mm=(120.0, 500.0), alpha=(-1 if MODE == "roll" else 0))   # roll: 확대 없이 유효 ROI 만
+    res = ms.stereo_pair(A, B, cam, pA, pB, z_range_mm=(120.0, 500.0), alpha=(-1 if MODE == "yaw" else 0))   # yaw: 확대 없이 유효 ROI 만
     t_sgbm = time.time() - t
     valid = np.isfinite(res.disparity).mean() * 100
     print("axis=%s B=%.1fmm zoom=%.2fx valid=%.1f%% disp %d..%d  정류+SGBM %.0f ms" % (
