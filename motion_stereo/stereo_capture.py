@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""정면 한 방향 모션 스테레오 한 쌍 촬영 (JETSON_TEST_REQUEST.md 2-3) 와 pair 실행 (2-4). Python 3.6.
+
+기본 실행은 계획만 출력한다 (팔·카메라와 통신하지 않음). --execute 가 있어야 움직이고, MOVE 를 입력해야 한다.
+
+자세 A/B 를 고른 근거 (2026-12-03, dofbot_kin 계산 + extrinsics.yaml 의 카메라 자세):
+  - 요청 문서의 "TCP 를 매트 X ±30 mm 평행이동" 은 이 로봇에서 1번 관절 ±18.8° 회전이 된다 (LOOK 의 TCP 가 1번 축에서
+    88 mm, 카메라는 48 mm 뿐). 카메라는 15 mm 만 옆으로 가고 시선이 19° 돌아가 "1번 관절 회전" 과 같은 사용 불가 조건이다.
+  - 대신 팔 평면(매트 Y-Z) 안에서 광축(수평 아래 49.8°)에 수직인 방향 perp = (0, 0.765, 0.644) 으로 그리퍼 기울기(pitch)를
+    유지한 채 TCP 를 옮긴다. 카메라도 같은 양만큼 평행이동하고 시선은 그대로다 (영상 세로 방향 베이스라인).
+      A = LOOK 에서 +15 mm (앞·위)  → 서보 [90, 119, 51, -40, 90]
+      B = LOOK 에서 -40 mm (뒤·아래) → 서보 [90, 154, 20, -45, 90]   (4번 -47° 한계 안, 끝 높이 94 mm)
+    베이스라인 55 mm. 두 자세 모두에서 마커 12·13·18·19 가 화면 안에 들어온다 (투영 계산). +20 이상은 12·13 이 아래로 빠지고
+    -46 은 4번 한계 밖이다.
+구동: touch_test.py 와 같은 방식 (경유점마다 1~5번 write6, 속도 45°/s 이하, hardware.lock, 경유점마다 읽어 8° 넘게 다르면 정지,
+  실행 전 끝 높이 검사). 관측 자세(LOOK)에서 시작해야 하고, 끝나면 LOOK 으로 돌아온다. 6번(그리퍼)은 읽은 값을 그대로 보낸다.
+카메라: servo_ui/camera_view.Camera 스레드로 계속 읽고, 멈춘 뒤 --settle 초 기다린 다음 카운터가 2번 바뀐 프레임을 저장한다.
+
+  cd ~/src/motion_stereo
+  python3 stereo_capture.py                       # 계획만 (자세 A/B, 경로, 예상 베이스라인)
+  python3 stereo_capture.py --execute             # LOOK → A 촬영 → B 촬영 → LOOK, 그 뒤 pair 실행
+  python3 stereo_capture.py --execute --no-pair   # 촬영만
+  python3 stereo_capture.py --pair-only out_pair  # 이미 찍은 A.jpg B.jpg 로 pair 만
+주의: 4번이 0° 아래인 자세들이다. 처음 실행할 때 링크·그리퍼가 걸리지 않는지 지켜보고, 걸리는 소리가 나면 Ctrl+C.
+"""
+from __future__ import print_function
+import argparse
+import os
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+for sub in ("servo_ui", os.path.join("calib", "homography"), "calib"):
+    p = os.path.join(os.path.expanduser("~/src"), sub)
+    if p not in sys.path:
+        sys.path.insert(0, p)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+LOOK = [90, 130, 38, -39, 90]
+SHIFT_A, SHIFT_B = 15.0, -40.0          # 광축에 수직인 방향으로 옮기는 거리 (mm, + = 앞·위)
+SPEED = 45.0
+SETTLE = 0.5
+TOL_SERVO4 = (-47, 180)
+
+
+def optical_perp():
+    """extrinsics.yaml 의 카메라 광축에 수직이고 팔 평면(매트 Y-Z) 안에 있는 단위 벡터 (매트 좌표). 위쪽 성분이 + 가 되게."""
+    import cv2
+    import calib_all
+    rvec, tvec, _ = calib_all.load_ext(os.path.expanduser("~/src/calib/extrinsics.yaml"))
+    R, _ = cv2.Rodrigues(rvec)
+    axis = R.T @ np.array([0.0, 0.0, 1.0])
+    perp = np.array([0.0, axis[2], -axis[1]])
+    perp /= np.linalg.norm(perp)
+    return perp if perp[2] >= 0 else -perp, axis
+
+
+def pose_for_shift(K, d, perp):
+    """LOOK 의 TCP 를 perp 방향으로 d mm 옮긴 서보 각도 (정수 5개). 기구학 x(정면) = 매트 Y, z 는 같다."""
+    x, y, z, pitch = K.fk(K.servo_to_q(LOOK))
+    sol = K.ik(x + perp[1] * d, y, z + perp[2] * d, pitch, +1)
+    if sol is None:
+        raise RuntimeError("IK 해 없음: shift %+.0f mm" % d)
+    sv = [int(round(v)) for v in K.q_to_servo(sol + [0.0])]
+    if not (TOL_SERVO4[0] <= sv[3] <= TOL_SERVO4[1]) or not all(0 <= v <= 180 for v in sv[:3]):
+        raise RuntimeError("서보 범위 밖: shift %+.0f mm -> %s" % (d, sv))
+    return sv
+
+
+def plan(P, K):
+    perp, axis = optical_perp()
+    A, B = pose_for_shift(K, SHIFT_A, perp), pose_for_shift(K, SHIFT_B, perp)
+    print("광축(매트) %s  수직 방향 %s" % (axis.round(3), perp.round(3)))
+    for name, sv, d in (("A", A, SHIFT_A), ("B", B, SHIFT_B)):
+        print("  자세 %s (shift %+.0f mm): 서보 %s  끝 높이 %.0f mm" % (name, d, sv, K.fk(K.servo_to_q(sv))[2]))
+    print("  예상 베이스라인 %.0f mm (영상 세로 방향)" % abs(SHIFT_A - SHIFT_B))
+    return A, B
+
+
+def check_free(P, s5_from, s5_to, label):
+    """touch_test.check_free 와 같은 검사: 경유점 사이를 5등분해 끝 높이를 본다."""
+    prev = list(s5_from)
+    for s5 in P.joint_path(prev, list(s5_to)):
+        za, zb = K_tip(P, prev), K_tip(P, s5)
+        zmin = min(K_tip(P, [a + (b - a) * k / 5.0 for a, b in zip(prev, s5)]) for k in range(6))
+        if zmin < P.Z_FLOOR or zmin < min(za, zb) - P.Z_DIP:
+            raise RuntimeError("%s: 이동 중 작업대에 닿을 위험 (끝 높이 %.0f mm)" % (label, zmin))
+        prev = s5
+
+
+def K_tip(P, s5):
+    return P.tip_z(list(s5) + [0])
+
+
+def fresh_frame(camera, settle=SETTLE, min_new=2, wait=3.0):
+    time.sleep(settle)
+    _, c0, status, _ = camera.latest()
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        frame, c, status, _ = camera.latest()
+        if frame is not None and c >= c0 + min_new:
+            return frame.copy()
+        time.sleep(0.01)
+    raise RuntimeError("카메라 프레임 없음 (%s)" % status)
+
+
+def go(run, P, s5_from, s5_to, grip, label):
+    print("  > %s" % label)
+    for s5 in P.joint_path(list(s5_from), list(s5_to)):
+        run.move5([int(v) for v in s5] + [grip])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--execute", action="store_true")
+    ap.add_argument("--speed", type=float, default=SPEED)
+    ap.add_argument("--settle", type=float, default=SETTLE)
+    ap.add_argument("--out", default=os.path.join(HERE, "out_pair"))
+    ap.add_argument("--no-pair", action="store_true")
+    ap.add_argument("--pair-only", metavar="DIR", help="DIR 의 A.jpg B.jpg 로 pair 만 실행")
+    a = ap.parse_args()
+
+    import pick_yolo as P                 # 팔과 통신하지 않는 import
+    import dofbot_kin as K
+    import touch_test
+
+    if a.pair_only:
+        return run_pair(a.pair_only)
+    A, B = plan(P, K)
+    look = list(LOOK)
+    check_free(P, look, A, "LOOK -> A")
+    check_free(P, A, B, "A -> B")
+    check_free(P, B, look, "B -> LOOK")
+    print("경로 검사 통과 (끝 높이 %.0f mm 이상, 5 mm 넘게 내려가지 않음)" % P.Z_FLOOR)
+    if not a.execute:
+        print("\n계획만 출력했습니다 (--execute 로 실행).")
+        return 0
+
+    from camera_view import Camera
+    os.makedirs(a.out, exist_ok=True)
+    run = touch_test.make_free_runner(P, a.speed)
+    try:
+        now = run.angles()
+        if not run.usable() or any(v is None for v in now):
+            sys.exit("[정지] 위치를 모르는 관절이 있습니다. servo_ui 로 확인하세요.")
+        cur = [int(v) for v in now]
+        if max(abs(c - l) for c, l in zip(cur[:5], look)) > P.LOOK_TOL:
+            sys.exit("[정지] 관측 자세 %s 가 아닙니다 (지금 %s). servo_ui 의 '관측 자세로' 로 옮긴 뒤 다시 실행하세요." % (look, cur[:5]))
+        grip = cur[5]
+        cam = Camera()
+        cam.start()
+        t0 = time.time()
+        while cam.latest()[0] is None and time.time() - t0 < 5:
+            time.sleep(0.05)
+        if cam.latest()[0] is None:
+            sys.exit("[정지] 카메라를 열지 못했습니다: %s" % cam.latest()[2])
+        print("구동: 1~5번 함께 write6, 속도 %.0f도/초, 6번 %d도 유지" % (run.speed, grip))
+        if touch_test.ask("팔 주변을 비우고 LOOK → A → B → LOOK 으로 움직이려면 MOVE 입력: ") != "MOVE":
+            sys.exit("취소했습니다.")
+        import cv2
+        times = {}
+        go(run, P, cur[:5], A, grip, "A 자세 (shift %+.0f mm)" % SHIFT_A)
+        times["A_arrived"] = time.time()
+        cv2.imwrite(os.path.join(a.out, "A.jpg"), fresh_frame(cam, a.settle))
+        go(run, P, A, B, grip, "B 자세 (shift %+.0f mm)" % SHIFT_B)
+        times["B_arrived"] = time.time()
+        cv2.imwrite(os.path.join(a.out, "B.jpg"), fresh_frame(cam, a.settle))
+        go(run, P, B, look, grip, "관측 자세로")
+        print("촬영 완료: %s/A.jpg, B.jpg  (A→B 이동 %.1f s)" % (a.out, times["B_arrived"] - times["A_arrived"]))
+        cam.shutdown()
+    except (RuntimeError, KeyboardInterrupt) as e:
+        print("\n[정지] %s\n팔은 지금 위치에 있습니다. servo_ui 로 확인한 뒤 관측 자세로 올려 주세요." % e)
+        return 1
+    finally:
+        run.close()
+    if not a.no_pair:
+        return run_pair(a.out)
+    return 0
+
+
+def run_pair(out_dir):
+    import cv2
+    import jetson_adapter as JA
+    import motion_stereo as ms
+    cam, mm = JA.load_defaults()
+    A, B = cv2.imread(os.path.join(out_dir, "A.jpg")), cv2.imread(os.path.join(out_dir, "B.jpg"))
+    if A is None or B is None:
+        sys.exit("%s 에 A.jpg / B.jpg 가 없습니다." % out_dir)
+    t = time.time()
+    pA, iA = ms.estimate_pose_aruco(A, cam, mm)
+    pB, iB = ms.estimate_pose_aruco(B, cam, mm)
+    t_aruco = time.time() - t
+    print("poseA:", iA, "\nposeB:", iB, "\nArUco %.0f ms (두 장)" % (t_aruco * 1000))
+    if pA is None or pB is None:
+        sys.exit("ArUco 자세 추정 실패 (마커 2개 이상 필요). 2-2 부터 다시 확인.")
+    cA, cB = pA.cam_center_in_table(), pB.cam_center_in_table()
+    print("camA %s camB %s  baseline %.1f mm  extrinsics(LOOK) %s" % (cA.round(1), cB.round(1), np.linalg.norm(cA - cB), JA.extrinsics_cam_center().round(1)))
+    t = time.time()
+    res = ms.stereo_pair(A, B, cam, pA, pB, z_range_mm=(120.0, 500.0))
+    t_sgbm = time.time() - t
+    valid = np.isfinite(res.disparity).mean() * 100
+    print("axis=%s B=%.1fmm zoom=%.2fx valid=%.1f%% disp %d..%d  정류+SGBM %.0f ms" % (
+        res.axis, res.baseline_mm, res.rect["zoom"], valid, res.rect["min_disp"], res.rect["min_disp"] + res.rect["num_disp"], t_sgbm * 1000))
+    hm = ms.build_height_map(res.points_table, bounds=((-150, 150), (120, 320)), cell_mm=5.0)
+    np.save(os.path.join(out_dir, "height_map.npy"), hm.height)
+    np.save(os.path.join(out_dir, "points_table.npy"), res.points_table)
+    for name, img in (("rect_ref.png", res.rect["rect_ref"]), ("rect_oth.png", res.rect["rect_oth"])):
+        cv2.imwrite(os.path.join(out_dir, name), img)
+    d = np.where(np.isfinite(res.disparity), res.disparity, 0).astype(np.float32)
+    d = cv2.normalize(d, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    cv2.imwrite(os.path.join(out_dir, "disparity.png"), cv2.applyColorMap(d, cv2.COLORMAP_JET))
+    vis = np.where(np.isfinite(hm.height), hm.height, -1)
+    vis = (np.clip(vis, 0, 150) / 150.0 * 255).astype(np.uint8)
+    vis = cv2.resize(vis, None, fx=4, fy=4, interpolation=cv2.INTER_NEAREST)
+    cv2.imwrite(os.path.join(out_dir, "height_map.png"), cv2.applyColorMap(np.flipud(vis), cv2.COLORMAP_VIRIDIS))
+    obs = np.isfinite(hm.height)
+    tab = hm.height[obs]
+    print("height map: 관측 셀 %.1f%%, 테이블(<10mm) 중앙값 %.1f mm, 장애물 셀(>10mm) %d" % (
+        obs.mean() * 100, np.median(tab[tab < 10]) if (tab < 10).any() else float("nan"), int(hm.obstacle_mask().sum())))
+    print("저장:", out_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

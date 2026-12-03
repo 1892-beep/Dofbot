@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-03
+
+### 추가
+- `motion_stereo/`: 모션 스테레오 모듈(합성 검증 완료본, `~/Downloads/motion_stereo.zip`)을 저장소에 넣고 Jetson 에서 돌게 고쳤다(`JETSON_TEST_REQUEST.md` 2-1·2-2).
+  - `motion_stereo.py` Jetson 호환 수정: `cv2.aruco` 가 없으면 import 자체가 죽던 것(`ARUCO_DICT` 를 모듈 상단에서 참조), numpy 1.13 에 없는 `nan_to_num(nan=)`·`default_rng`·`argsort(kind="stable")`, OpenCV FileStorage 형식(`%YAML:1.0`, `camera_calib.yaml`)을 `yaml.safe_load` 가 못 읽던 것. 계산 방법은 바꾸지 않았다.
+  - `jetson_adapter.py`: `calib_all.py` 내장 ArUco 검출기를 `set_marker_detector` 규약으로 등록, `~/src/calib` 의 보정 파일 로더. 코너 순서는 `calib_all` 이 레이아웃(TL,TR,BR,BL)과 같은 순서로 쓰고 있어 그대로 둔다.
+  - `stereo_capture.py`: 자세 A/B 촬영(2-3) + pair 실행(2-4). 요청 문서의 "TCP 를 매트 X ±30 mm 평행이동" 은 이 로봇에서는 1번 관절 ±18.8° 회전이 되어(LOOK 의 TCP 가 1번 축에서 88 mm, 카메라 48 mm) 문서가 사용 불가로 꼽은 "1번 회전" 과 같아진다. 대신 팔 평면 안에서 광축(수평 아래 49.8°)에 수직인 방향으로 기울기를 유지한 채 A = +15 mm `[90,119,51,-40,90]`, B = -40 mm `[90,154,21,-46,90]` (베이스라인 55 mm, 영상 세로 방향, 두 자세 모두 마커 12·13·18·19 가 화면 안, 4번 -47° 한계 안). 구동은 `touch_test.make_free_runner`(write6, 45°/s, hardware.lock, 경로 검사) 를 쓴다.
+  - 시험(팔 안 움직임): 2-2 자세 추정 - 관측 자세 사진(`calib/extrinsics_check.jpg`, 마커 4개)에서 카메라 위치 (0.7, 46.3, 247.1) vs `extrinsics.yaml` (1.0, 47.7, 246.6) → 1.5 mm 차이, `calib_all.solve_pose` 와 같은 코너로 동일한 값. 재투영 오차 2.3 px 는 그 사진의 표시선 때문(깨끗한 사진 0.7~1.0 px). ArUco 약 145 ms/장, 정류+SGBM 450 ms (Jetson CPU). `stereo_capture.py` 계획 출력(dry-run) 과 `--pair-only` 끝까지 실행 확인.
+  - 미시험: 실제 팔로 A/B 촬영(`--execute`). 4번이 0° 아래인 자세라 처음엔 지켜보며 실행한다. `stereo_capture.py` 는 미커밋 상태인 `calib/homography/touch_test.py` 에 의존한다.
+
 ## 2026-11-28
 
 ### 수정(버그)
