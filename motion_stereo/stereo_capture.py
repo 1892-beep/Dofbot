@@ -41,7 +41,13 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 LOOK = [90, 130, 38, -39, 90]
-SHIFT_A, SHIFT_B = 15.0, -40.0          # 광축에 수직인 방향으로 옮기는 거리 (mm, + = 앞·위)
+SHIFT_A, SHIFT_B = 0.0, -30.0           # 광축에 수직인 방향으로 옮기는 거리 (mm, + = 앞·위). A = 관측 자세 그대로
+# 2026-12-03 첫 실물(A +15, B -40): B 에서 카메라 기울기가 계획보다 9.5° 얕고(49.8 → 39.3°) 위치가 10 mm 뒤·12 mm 위였다.
+#   정류가 무너져(확대 3.3배) 결과가 없었다. 4번이 -46° 로 한계(-47°) 근처라 보정할 여유도 없었다. 그래서
+#   A 는 관측 자세(+0), B 는 -30 (4번 -43°, 여유 4°) 으로 줄이고, 도착한 뒤 ArUco 로 잰 기울기가 관측 자세와 TILT_TOL 넘게 다르면
+#   4번을 그 차이만큼 고쳐 다시 찍는다(TILT_ITERS 번까지). 앞·위(+) 로 가면 마커 12·13 이 화면 아래로 빠져 + 쪽은 쓰지 않는다.
+TILT_TOL, TILT_ITERS = 2.0, 2
+MAX_REL_ROT, MIN_BASE_ANGLE = 3.0, 80.0  # pair 전 검사: A-B 상대 회전(deg) 상한, 베이스라인과 광축 사이 각(deg) 하한
 SPEED = 45.0
 SETTLE = 0.5
 TOL_SERVO4 = (-47, 180)
@@ -110,8 +116,64 @@ def fresh_frame(camera, settle=SETTLE, min_new=2, wait=3.0):
 
 def go(run, P, s5_from, s5_to, grip, label):
     print("  > %s" % label)
+    now = None
     for s5 in P.joint_path(list(s5_from), list(s5_to)):
-        run.move5([int(v) for v in s5] + [grip])
+        now = run.move5([int(v) for v in s5] + [grip])
+    return [int(v) for v in now] if now else None
+
+
+def cam_tilt(pose):
+    """카메라 광축이 수평 아래로 기운 각 (deg)."""
+    import math
+    axis = pose.R.T @ np.array([0.0, 0.0, 1.0])
+    return math.degrees(math.asin(-float(axis[2])))
+
+
+def look_tilt():
+    _, axis = optical_perp()
+    import math
+    return math.degrees(math.asin(-float(axis[2])))
+
+
+def capture_checked(run, P, cam, s5, grip, label, settle, out_path, ms, JA, cam_model, mm, log):
+    """자세 s5 에 도착한 상태에서 찍고 ArUco 로 기울기를 잰다. 관측 자세의 기울기와 TILT_TOL 넘게 다르면
+    4번을 그 차이만큼 고쳐(한계 안에서) 다시 찍는다. 반환: (마지막 서보 5개, 기록 dict)."""
+    import cv2
+    from arm_io import LIMITS
+    want = look_tilt()
+    s5 = list(s5)
+    rec = {"label": label, "planned": list(s5), "tries": []}
+    for k in range(TILT_ITERS + 1):
+        frame = fresh_frame(cam, settle)
+        cv2.imwrite(out_path, frame)
+        pose, info = ms.estimate_pose_aruco(frame, cam_model, mm)
+        read = run.angles()
+        t = {"servo_cmd": list(s5), "servo_read": read, "markers": info["markers_used"], "reproj_px": info["reproj_err_px"]}
+        if pose is None:
+            t["tilt"] = None
+            rec["tries"].append(t)
+            log("  %s: ArUco 마커 %s - 자세 추정 실패, 보정 없이 둠" % (label, info["markers_used"]))
+            break
+        tilt = cam_tilt(pose)
+        t.update(tilt=tilt, cam=[float(v) for v in pose.cam_center_in_table()])
+        rec["tries"].append(t)
+        log("  %s: 명령 %s 읽음 %s | 카메라 %s 기울기 %.1f° (관측 자세 %.1f°) 마커 %s 재투영 %.2f px"
+            % (label, s5, read, np.round(t["cam"], 1).tolist(), tilt, want, info["markers_used"], info["reproj_err_px"]))
+        d = want - tilt
+        if abs(d) <= TILT_TOL or k == TILT_ITERS:
+            break
+        # 기울기가 얕으면(tilt < want) 더 숙여야 한다: q4 ↑ = 서보4 ↓
+        s4 = int(round(s5[3] - d))
+        lo, hi = LIMITS[4]
+        if not lo <= s4 <= hi:
+            log("  4번 보정 %+.1f° 는 범위 %d~%d 밖 (%d) - 보정 없이 둠" % (-d, lo, hi, s4))
+            break
+        log("  4번 %d → %d 로 보정해 다시 찍음" % (s5[3], s4))
+        new = list(s5)
+        new[3] = s4
+        go(run, P, s5, new, grip, "%s 4번 보정" % label)
+        s5 = new
+    return s5, rec
 
 
 def main():
@@ -161,16 +223,25 @@ def main():
         print("구동: 1~5번 함께 write6, 속도 %.0f도/초, 6번 %d도 유지" % (run.speed, grip))
         if touch_test.ask("팔 주변을 비우고 LOOK → A → B → LOOK 으로 움직이려면 MOVE 입력: ") != "MOVE":
             sys.exit("취소했습니다.")
-        import cv2
-        times = {}
-        go(run, P, cur[:5], A, grip, "A 자세 (shift %+.0f mm)" % SHIFT_A)
+        import json
+        import jetson_adapter as JA
+        import motion_stereo as ms
+        cam_model, mm = JA.load_defaults()
+        log = print
+        times, recs = {}, []
+        if A != look:
+            go(run, P, cur[:5], A, grip, "A 자세 (shift %+.0f mm)" % SHIFT_A)
         times["A_arrived"] = time.time()
-        cv2.imwrite(os.path.join(a.out, "A.jpg"), fresh_frame(cam, a.settle))
-        go(run, P, A, B, grip, "B 자세 (shift %+.0f mm)" % SHIFT_B)
+        A2, rec = capture_checked(run, P, cam, A, grip, "A", a.settle, os.path.join(a.out, "A.jpg"), ms, JA, cam_model, mm, log)
+        recs.append(rec)
+        go(run, P, A2, B, grip, "B 자세 (shift %+.0f mm)" % SHIFT_B)
         times["B_arrived"] = time.time()
-        cv2.imwrite(os.path.join(a.out, "B.jpg"), fresh_frame(cam, a.settle))
-        go(run, P, B, look, grip, "관측 자세로")
-        print("촬영 완료: %s/A.jpg, B.jpg  (A→B 이동 %.1f s)" % (a.out, times["B_arrived"] - times["A_arrived"]))
+        B2, rec = capture_checked(run, P, cam, B, grip, "B", a.settle, os.path.join(a.out, "B.jpg"), ms, JA, cam_model, mm, log)
+        recs.append(rec)
+        go(run, P, B2, look, grip, "관측 자세로")
+        with open(os.path.join(a.out, "poses.json"), "w") as f:
+            json.dump({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "shift": [SHIFT_A, SHIFT_B], "poses": recs}, f, ensure_ascii=False, indent=1)
+        print("촬영 완료: %s/A.jpg, B.jpg, poses.json  (A→B 이동 %.1f s)" % (a.out, times["B_arrived"] - times["A_arrived"]))
         cam.shutdown()
     except (RuntimeError, KeyboardInterrupt) as e:
         print("\n[정지] %s\n팔은 지금 위치에 있습니다. servo_ui 로 확인한 뒤 관측 자세로 올려 주세요." % e)
@@ -199,6 +270,18 @@ def run_pair(out_dir):
         sys.exit("ArUco 자세 추정 실패 (마커 2개 이상 필요). 2-2 부터 다시 확인.")
     cA, cB = pA.cam_center_in_table(), pB.cam_center_in_table()
     print("camA %s camB %s  baseline %.1f mm  extrinsics(LOOK) %s" % (cA.round(1), cB.round(1), np.linalg.norm(cA - cB), JA.extrinsics_cam_center().round(1)))
+    # 기하 검사: 상대 회전이 크거나 베이스라인이 광축에 가까우면 정류가 무너지므로 SGBM 전에 멈춘다 (2026-12-03 첫 실물에서 9.5° / 70°)
+    import math
+    R, _ = ms.relative_pose(pA, pB)
+    rel_rot = math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(R) - 1) / 2))))
+    base = cB - cA
+    axisA = pA.R.T @ np.array([0.0, 0.0, 1.0])
+    base_angle = math.degrees(math.acos(min(1.0, abs(float(base @ axisA)) / max(1e-9, np.linalg.norm(base)))))
+    print("기울기 A %.1f° B %.1f° | A-B 상대 회전 %.2f° (상한 %.0f) | 베이스라인-광축 각 %.1f° (하한 %.0f)"
+          % (cam_tilt(pA), cam_tilt(pB), rel_rot, MAX_REL_ROT, base_angle, MIN_BASE_ANGLE))
+    if rel_rot > MAX_REL_ROT or base_angle < MIN_BASE_ANGLE:
+        sys.exit("[중단] 두 자세의 기하가 스테레오에 맞지 않습니다 (회전 %.1f°, 베이스라인 각 %.1f°). 자세 B 의 4번 보정 기록(poses.json)을 확인하세요."
+                 % (rel_rot, base_angle))
     t = time.time()
     res = ms.stereo_pair(A, B, cam, pA, pB, z_range_mm=(120.0, 500.0))
     t_sgbm = time.time() - t
