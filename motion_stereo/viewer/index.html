@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>모션 스테레오 3D 뷰어</title>
+<style>
+/* Jetson 에서 파일로 바로 여는 뷰어. 데이터는 같은 폴더의 scene.js (stereo_capture.export_web 이 만든다) */
+:root{ --bg:#f3f4f2; --panel:#fff; --fg:#1d2320; --muted:#5f6a64; --line:#d9ddd9; --accent:#0b6e4f; --accent-soft:#d6ebe2; --warn:#b45309;
+  --floor:#e9ebe6; --grid:#cfd4ce; --marker:#2a2f2c; --cam:#1d4ed8; --font:system-ui,-apple-system,"Segoe UI","Noto Sans KR",sans-serif; --mono:ui-monospace,Menlo,Consolas,monospace }
+@media (prefers-color-scheme: dark){ :root{ --bg:#15191a; --panel:#1e2426; --fg:#e6e9e6; --muted:#9aa49e; --line:#333b3c; --accent:#4cc39a; --accent-soft:#1f3a31; --warn:#f0a04b;
+  --floor:#262c2d; --grid:#3a4344; --marker:#0b0d0c; --cam:#7aa2ff; color-scheme:dark } }
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);padding:16px;line-height:1.5}
+h1{font-size:1.25rem;font-weight:600;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:.9rem}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+@media (max-width:860px){.wrap{grid-template-columns:1fr}}
+.stage{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+canvas{display:block;width:100%;touch-action:none;cursor:grab}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+.bar label{font-size:.85rem;color:var(--muted)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{font:inherit;font-size:.88rem;padding:6px 10px;border:1px solid var(--line);background:transparent;color:var(--fg);border-radius:4px;cursor:pointer}
+.tabs button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent)}
+input[type=range]{width:120px}
+.legend{display:flex;align-items:center;gap:8px;font-size:.8rem;color:var(--muted);margin-left:auto}
+.ramp{width:110px;height:10px;border-radius:2px;background:linear-gradient(90deg,#3b2f6b,#2f6f9f,#2ea88a,#a8d64b,#f6e24a)}
+.panel{min-width:0;display:flex;flex-direction:column;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.card h2{font-size:.95rem;margin:0 0 8px;font-weight:600}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:.86rem;margin:0}
+.kv dt{color:var(--muted)}.kv dd{margin:0;font-family:var(--mono);font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-size:.82rem}
+th,td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500}
+td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tip{position:absolute;pointer-events:none;background:var(--fg);color:var(--bg);font:.78rem var(--mono);padding:4px 7px;border-radius:3px;transform:translate(10px,-28px);white-space:nowrap}
+.stagebox{position:relative}
+.hint{font-size:.8rem;color:var(--muted);padding:8px 12px}
+.note{font-size:.8rem;color:var(--muted);margin:8px 0 0}
+</style>
+</head>
+<body>
+<h1>모션 스테레오 3D 뷰어</h1>
+<p class="sub" id="sub">scene.js 를 읽는 중</p>
+<div class="wrap">
+  <div class="stage">
+    <div class="bar">
+      <div class="tabs" id="modes" role="group" aria-label="표시 방식">
+        <button id="m-hm5" aria-pressed="true">높이 맵 5 mm</button>
+        <button id="m-hm2" aria-pressed="false">높이 맵 2 mm</button>
+        <button id="m-cloud" aria-pressed="false">색 점군</button>
+      </div>
+      <label for="thr">장애물 문턱 <span id="thrv">10</span> mm</label>
+      <input type="range" id="thr" min="0" max="60" step="5" value="10">
+      <label><input type="checkbox" id="flat"> 평면으로 보기</label>
+      <div class="legend"><span>0</span><div class="ramp"></div><span>150 mm</span></div>
+    </div>
+    <div class="stagebox"><canvas id="c" width="900" height="620"></canvas><div class="tip" id="tip" hidden></div></div>
+    <div class="hint">드래그로 회전, 휠로 확대. 셀 위에 올리면 매트 좌표(X 오른쪽, Y 정면, mm)와 높이가 나옵니다. 검은 사각형은 ArUco 마커, 파란 점은 자세 A·B 의 카메라. 높이 분해능은 시차 1 px 당 약 8 mm(±8°) 라 점군에 층이 보입니다.</div>
+  </div>
+  <div class="panel">
+    <div class="card"><h2>촬영 조건</h2><dl class="kv" id="meta"></dl></div>
+    <div class="card"><h2>자동 검출 물체 (20 mm 넘는 덩어리)</h2><div style="overflow-x:auto"><table id="objs"></table></div>
+      <p class="note">높이는 5 mm 셀 값의 50 / 75 / 90 % 와 최대. 단색 면은 낮게 나올 수 있고, 맞닿은 물체는 한 덩어리로 묶입니다.</p></div>
+  </div>
+</div>
+<script src="scene.js"></script>
+<script>
+(function(){
+if (typeof SCENE === "undefined") { document.getElementById("sub").textContent = "scene.js 가 없습니다. stereo_capture.py 를 실행한 결과 폴더의 web/ 안에서 여세요."; return; }
+const S = SCENE, M = S.meta;
+const cv = document.getElementById("c"), ctx = cv.getContext("2d"), tip = document.getElementById("tip");
+const thr = document.getElementById("thr"), thrv = document.getElementById("thrv"), flat = document.getElementById("flat");
+let az = -0.55, el = 0.62, zoom = 1, hover = null, mode = "hm5";
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function b64(s, T){ const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new T(u.buffer); }
+const CLOUD = { n: S.cloud.n, xyz: b64(S.cloud.xyz, Int16Array), rgb: b64(S.cloud.rgb, Uint8Array) };
+document.getElementById("sub").textContent = (M.time || "") + " · " + (M.mode === "yaw" ? "1번 회전 " + M.yaw[0] + "° / " + M.yaw[1] + "°" : M.mode) + " · " + (M.fit || "");
+document.getElementById("meta").innerHTML = [["베이스라인", M.baseline.toFixed(1) + " mm"], ["광축 사이 각", M.rel_rot.toFixed(2) + "°"], ["베이스라인-광축 각", M.base_angle.toFixed(1) + "°"],
+  ["유효 시차", M.valid.toFixed(1) + " %"], ["관측 셀", M.observed + " %"], ["테이블 RMS", (M.table_rms == null ? "-" : M.table_rms + " mm")], ["마커 A / B", M.markers_A.join(",") + " / " + M.markers_B.join(",")],
+  ["카메라 A", "(" + M.camA.map(v => v.toFixed(0)).join(", ") + ")"], ["카메라 B", "(" + M.camB.map(v => v.toFixed(0)).join(", ") + ")"], ["점군", M.n_cloud + " 점"]]
+  .map(([k, v]) => "<dt>" + k + "</dt><dd>" + v + "</dd>").join("");
+document.getElementById("objs").innerHTML = "<tr><th>#</th><th>중심 (X, Y)</th><th>범위 X / Y</th><th>셀</th><th>높이 50/75/90/max</th></tr>" +
+  (S.objects.length ? S.objects.map((o, i) => "<tr><td>" + (i + 1) + "</td><td class=num>(" + o.cx + ", " + o.cy + ")</td><td class=num>" + o.x[0] + "~" + o.x[1] + " / " + o.y[0] + "~" + o.y[1] + "</td><td class=num>" + o.cells + "</td><td class=num>" + o.z50 + " / " + o.z75 + " / " + o.z90 + " / " + o.zmax + "</td></tr>").join("") : "<tr><td colspan=5>20 mm 넘는 덩어리 없음</td></tr>");
+
+document.getElementById("modes").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; mode = b.id.slice(2);
+  [...document.getElementById("modes").children].forEach(x => x.setAttribute("aria-pressed", x === b)); hover = null; draw(); });
+function ramp(z){ const t = Math.max(0, Math.min(1, z / 150)); const st = [[59,47,107],[47,111,159],[46,168,138],[168,214,75],[246,226,74]];
+  const i = Math.min(3, Math.floor(t * 4)), f = t * 4 - i, a = st[i], b = st[i + 1]; return "rgb(" + a.map((v, j) => Math.round(v + (b[j] - v) * f)).join(",") + ")"; }
+function proj(x, y, z){ const X = x, Y = y - 240, Z = flat.checked ? 0 : z; const ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
+  const rx = X * ca - Y * sa, ry = X * sa + Y * ca; const s = 2.2 * zoom * (cv.width / 900);
+  return [cv.width / 2 + rx * s, cv.height * 0.56 + (-ry * se - Z * ce) * s, ry * ce - Z * se]; }
+function draw(){
+  const R = mode === "hm2" ? S.hm2 : S.hm5, W = cv.width, H = cv.height; ctx.clearRect(0, 0, W, H);
+  const floor = css("--floor"), grid = css("--grid"), mk = css("--marker"), fg = css("--fg"), muted = css("--muted"), camc = css("--cam"), warn = css("--warn");
+  const x0 = R.x0, x1 = R.x0 + R.nx * R.cell, y0 = R.y0, y1 = R.y0 + R.ny * R.cell;
+  const poly = (pts, fill, stroke) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.stroke(); } };
+  poly([proj(x0, y0, 0), proj(x1, y0, 0), proj(x1, y1, 0), proj(x0, y1, 0)], floor, grid);
+  ctx.lineWidth = 1; ctx.strokeStyle = grid;
+  for (let x = x0; x <= x1; x += 50) { const a = proj(x, y0, 0), b = proj(x, y1, 0); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+  for (let y = y0; y <= y1; y += 50) { const a = proj(x0, y, 0), b = proj(x1, y, 0); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+  ctx.fillStyle = muted; ctx.font = "11px " + css("--mono");
+  for (let x = x0; x <= x1; x += 50) { const p = proj(x, y0 - 8, 0); ctx.fillText(x, p[0] - 8, p[1] + 12); }
+  for (let y = y0; y <= y1; y += 50) { const p = proj(x1 + 6, y, 0); ctx.fillText(y, p[0] + 2, p[1] + 4); }
+  Object.entries(S.markers || {}).forEach(([id, c]) => { poly(c.map(p => proj(p[0], p[1], 0.5)), mk); const m = proj((c[0][0] + c[2][0]) / 2, (c[0][1] + c[2][1]) / 2, 1); ctx.fillStyle = "#fff"; ctx.font = "bold 11px " + css("--mono"); ctx.fillText(id, m[0] - 7, m[1] + 4); });
+  if (mode === "cloud") { const C = CLOUD, o = new Array(C.n);
+    for (let i = 0; i < C.n; i++) { const p = proj(C.xyz[3*i] / 2, C.xyz[3*i+1] / 2, C.xyz[3*i+2] / 2); o[i] = [p[0], p[1], p[2], i]; }
+    o.sort((a, b) => b[2] - a[2]); const sz = Math.max(1.5, 2.2 * zoom);
+    for (const q of o) { const i = q[3]; ctx.fillStyle = "rgb(" + C.rgb[3*i] + "," + C.rgb[3*i+1] + "," + C.rgb[3*i+2] + ")"; ctx.fillRect(q[0], q[1], sz, sz); }
+    draw.cells = []; cams(); return; }
+  const t = +thr.value, cells = [];
+  for (let iy = 0; iy < R.ny; iy++) for (let ix = 0; ix < R.nx; ix++) { const z = R.z[iy][ix]; if (z === null) continue;
+    const x = x0 + ix * R.cell, y = y0 + iy * R.cell; cells.push({ x, y, z: Math.max(0, z), raw: z, d: proj(x + R.cell / 2, y + R.cell / 2, 0)[2] }); }
+  cells.sort((a, b) => b.d - a.d);
+  const c = R.cell, dark = (col, k) => col.replace("rgb(", "rgba(").replace(")", "," + k + ")");
+  cells.forEach(q => { const z = flat.checked ? 0 : q.z, col = ramp(q.raw);
+    const p000 = proj(q.x, q.y, 0), p100 = proj(q.x + c, q.y, 0), p110 = proj(q.x + c, q.y + c, 0), p010 = proj(q.x, q.y + c, 0);
+    const p001 = proj(q.x, q.y, z), p101 = proj(q.x + c, q.y, z), p111 = proj(q.x + c, q.y + c, z), p011 = proj(q.x, q.y + c, z);
+    if (z > 1 && !flat.checked) { poly([p000, p100, p101, p001], dark(col, .55)); poly([p100, p110, p111, p101], dark(col, .75)); poly([p000, p010, p011, p001], dark(col, .75)); poly([p010, p110, p111, p011], dark(col, .55)); }
+    poly([p001, p101, p111, p011], col, q.raw > t && t > 0 ? warn : null); q.sx = (p001[0] + p111[0]) / 2; q.sy = (p001[1] + p111[1]) / 2; });
+  draw.cells = cells; cams();
+  if (hover) { ctx.strokeStyle = fg; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hover.sx, hover.sy, 6, 0, 7); ctx.stroke(); ctx.lineWidth = 1; }
+  function cams(){ [["A", M.camA], ["B", M.camB]].forEach(([n, cc]) => { const p = proj(cc[0], cc[1], cc[2]), g = proj(cc[0], cc[1], 0);
+      ctx.strokeStyle = camc; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(g[0], g[1]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = camc; ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, 7); ctx.fill(); ctx.font = "12px " + css("--font"); ctx.fillText("카메라 " + n, p[0] + 8, p[1] + 4); });
+    const o = proj(0, 0, 0); ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(o[0], o[1], 4, 0, 7); ctx.fill(); ctx.fillText("베이스 축 (0,0)", o[0] + 7, o[1] + 4); }
+}
+let drag = null;
+cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, az, el }; cv.setPointerCapture(e.pointerId); cv.style.cursor = "grabbing"; });
+cv.addEventListener("pointermove", e => { const r = cv.getBoundingClientRect(), k = cv.width / r.width;
+  if (drag) { az = drag.az + (e.clientX - drag.x) * 0.01; el = Math.max(0.05, Math.min(1.5, drag.el + (e.clientY - drag.y) * 0.01)); draw(); return; }
+  const mx = (e.clientX - r.left) * k, my = (e.clientY - r.top) * k; let best = null, bd = 144;
+  (draw.cells || []).forEach(q => { const d = (q.sx - mx) ** 2 + (q.sy - my) ** 2; if (d < bd) { bd = d; best = q; } });
+  if (best !== hover) { hover = best; draw(); }
+  if (best) { const hc = (mode === "hm2" ? S.hm2.cell : S.hm5.cell) / 2; tip.hidden = false; tip.style.left = (e.clientX - r.left) + "px"; tip.style.top = (e.clientY - r.top) + "px"; tip.textContent = "X " + (best.x + hc) + "  Y " + (best.y + hc) + "  높이 " + best.raw.toFixed(0) + " mm"; } else tip.hidden = true; });
+cv.addEventListener("pointerup", () => { drag = null; cv.style.cursor = "grab"; });
+cv.addEventListener("pointerleave", () => { if (!drag) { hover = null; tip.hidden = true; draw(); } });
+cv.addEventListener("wheel", e => { e.preventDefault(); zoom = Math.max(0.5, Math.min(3, zoom * (e.deltaY < 0 ? 1.1 : 0.9))); draw(); }, { passive: false });
+thr.addEventListener("input", () => { thrv.textContent = thr.value; draw(); });
+flat.addEventListener("change", draw);
+function fit(){ const w = cv.parentElement.clientWidth || 900; cv.width = Math.max(360, w); cv.height = Math.round(cv.width * 0.69); draw(); }
+window.addEventListener("resize", fit); fit();
+})();
+</script>
+</body>
+</html>

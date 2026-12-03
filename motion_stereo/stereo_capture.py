@@ -39,6 +39,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 LOOK = [90, 130, 38, -39, 90]
+CALIB_DIR_WEB = os.environ.get("DOFBOT_CALIB_DIR", os.path.expanduser("~/src/calib"))
 MODE = "yaw"                            # "yaw": 1번(베이스 회전)만 돌려 베이스라인 (기본, 아래 설명). "lift": 2·3·4번으로 TCP 를 옮기는 이전 방식
 YAW_A, YAW_B = -8, 8                    # yaw: 관측 자세에서 1번을 이만큼 돌린 자세 (deg). 관측 자세 90
 # 2026-12-03 세 번째 실물(lift, B = TCP (-20, -33) → 서보 [90,158,8,-37,90]): 3번 8° 근처에서 모터 하우징끼리 걸려 더 못 갔다(사용자 관찰).
@@ -423,6 +424,7 @@ def run_pair(out_dir):
         if pA is not None and pB is not None and len(idsA) >= 2 and len(idsB) >= 2:
             pA_sep, pB_sep = pA, pB
             pA, pB, theta, rms = fit_yaw_pair(objA, pixA, objB, pixB, cam, pA_sep, theta0, axis_xy, ms)
+            run_pair.fit_note = "7자유도 맞춤, 회전각 %.2f°, 재투영 RMS %.2f px" % (theta, rms)
             print("1번 회전 제약 맞춤(7자유도): 회전각 %.2f° (서보 차이 %.0f°), 재투영 RMS %.2f px, 축 %s | 따로 푼 자세와의 차이 A %.1f mm, B %.1f mm"
                   % (theta, theta0, rms, axis_xy, np.linalg.norm(pA.cam_center_in_table() - pA_sep.cam_center_in_table()),
                      np.linalg.norm(pB.cam_center_in_table() - pB_sep.cam_center_in_table())))
@@ -431,8 +433,10 @@ def run_pair(out_dir):
                 sys.exit("두 영상 모두 마커가 없어 자세를 맞출 수 없습니다 (마커 1개 이상 필요).")
             look_pose = JA.extrinsics_pose(ms)
             pA, pB, thA, thB, rms = fit_yaw_from_look(look_pose, objA, pixA, objB, pixB, cam, readA, readB, axis_xy, ms)
+            run_pair.fit_note = "2자유도 맞춤(마커 A %s B %s), 회전각 %.2f°, 재투영 RMS %.2f px" % (idsA, idsB, thB - thA, rms)
             print("관측 자세 기준 회전각 맞춤(2자유도, 마커 A %s B %s): θA %.2f° θB %.2f° (서보 %.0f°/%.0f°), 회전각 %.2f°, 재투영 RMS %.2f px"
                   % (idsA, idsB, thA, thB, readA, readB, thB - thA, rms))
+    fit_note = run_pair.fit_note if hasattr(run_pair, "fit_note") else ""
     cA, cB = pA.cam_center_in_table(), pB.cam_center_in_table()
     print("camA %s camB %s  baseline %.1f mm  extrinsics(LOOK) %s" % (cA.round(1), cB.round(1), np.linalg.norm(cA - cB), JA.extrinsics_cam_center().round(1)))
     # 기하 검사: 상대 회전이 크거나 베이스라인이 광축에 가까우면 정류가 무너지므로 SGBM 전에 멈춘다 (2026-12-03 첫 실물에서 9.5° / 70°)
@@ -479,8 +483,87 @@ def run_pair(out_dir):
     tab = hm.height[obs]
     print("height map: 관측 셀 %.1f%%, 테이블(<10mm) 중앙값 %.1f mm, 장애물 셀(>10mm) %d" % (
         obs.mean() * 100, np.median(tab[tab < 10]) if (tab < 10).any() else float("nan"), int(hm.obstacle_mask().sum())))
+    try:
+        export_web(out_dir, res, hm, dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), mode=MODE, yaw=[YAW_A, YAW_B], fit=fit_note,
+                                          baseline=float(res.baseline_mm), rel_rot=float(rel_rot), base_angle=float(base_angle), valid=float(valid),
+                                          markers_A=iA["markers_used"], markers_B=iB["markers_used"], camA=[float(v) for v in cA], camB=[float(v) for v in cB]))
+        print("뷰어: %s/web/index.html 을 브라우저로 열면 3D 로 볼 수 있습니다" % out_dir)
+    except Exception as exc:
+        print("web/ 내보내기 실패 (결과 파일은 그대로):", exc)
     print("저장:", out_dir)
     return 0
+
+
+def export_web(out_dir, res, hm, meta, n_points=80000):
+    """브라우저로 바로 여는 3D 뷰어용 데이터: web/scene.js (5 mm·2 mm 격자, 색 점군, 자동 물체 표) + viewer/index.html 복사."""
+    import base64
+    import json
+    import shutil
+    import cv2
+    web = os.path.join(out_dir, "web")
+    os.makedirs(web, exist_ok=True)
+    p = res.points_table
+    m = np.isfinite(res.disparity).ravel()
+    rgb = res.rect["rect_ref"].reshape(-1, 3)[m][:, ::-1] if m.sum() == len(p) else np.full((len(p), 3), 128, np.uint8)
+    keep = (p[:, 0] > -160) & (p[:, 0] < 160) & (p[:, 1] > 150) & (p[:, 1] < 340) & (p[:, 2] > -25) & (p[:, 2] < 200)
+    p, rgb = p[keep], rgb[keep]
+    if len(p) > n_points:
+        idx = np.random.RandomState(0).choice(len(p), n_points, replace=False)
+        p, rgb = p[idx], rgb[idx]
+    xyz = np.round(p * 2).astype(np.int16)                                   # 0.5 mm 단위
+
+    def grid(cell, x0=-150, y0=160, nx=None, ny=None, min_count=2):
+        nx = nx or int(300 / cell)
+        ny = ny or int(160 / cell)
+        ix = ((p[:, 0] - x0) / cell).astype(int)
+        iy = ((p[:, 1] - y0) / cell).astype(int)
+        ok = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+        h = np.full(nx * ny, np.nan, np.float32)
+        key = iy[ok] * nx + ix[ok]
+        z = p[ok, 2]
+        order = np.argsort(key, kind="mergesort")
+        key, z = key[order], z[order]
+        if len(key):
+            starts = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+            ends = np.r_[starts[1:], len(key)]
+            for s, e in zip(starts, ends):
+                if e - s >= min_count:
+                    h[key[s]] = np.percentile(z[s:e], 90)
+        h = h.reshape(ny, nx)
+        return dict(x0=x0, y0=y0, cell=cell, nx=nx, ny=ny, z=[[None if not np.isfinite(v) else round(float(v), 1) for v in row] for row in h]), h
+
+    hm5, h5 = dict(x0=hm.x0, y0=hm.y0, cell=hm.cell, nx=hm.height.shape[1], ny=hm.height.shape[0],
+                   z=[[None if not np.isfinite(v) else round(float(v), 1) for v in row] for row in hm.height]), hm.height
+    hm2, _ = grid(2.0)
+    # 자동 물체 표: 5 mm 격자에서 20 mm 넘는 셀의 덩어리
+    zz = np.where(np.isfinite(h5), h5, 0)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(((zz > 20)).astype(np.uint8))
+    objs = []
+    for i in range(1, n):
+        if stats[i, 4] < 5:
+            continue
+        sel = lab == i
+        iy, ix = np.where(sel)
+        x = hm.x0 + (ix + 0.5) * hm.cell
+        y = hm.y0 + (iy + 0.5) * hm.cell
+        z = zz[sel]
+        objs.append(dict(cells=int(sel.sum()), cx=round(float(x.mean()), 0), cy=round(float(y.mean()), 0),
+                         x=[float(x.min()), float(x.max())], y=[float(y.min()), float(y.max())],
+                         z50=round(float(np.percentile(z, 50)), 1), z75=round(float(np.percentile(z, 75)), 1), z90=round(float(np.percentile(z, 90)), 1), zmax=round(float(z.max()), 1)))
+    objs.sort(key=lambda o: -o["cells"])
+    tab = h5[np.isfinite(h5) & (np.abs(zz) < 15)]
+    meta.update(table_rms=round(float(np.sqrt(np.mean(tab ** 2))), 1) if len(tab) else None, observed=round(float(np.isfinite(h5).mean() * 100), 1), n_cloud=int(len(p)))
+    layout = os.path.join(CALIB_DIR_WEB, "aruco_mat_layout.json")
+    markers = {}
+    if os.path.exists(layout):
+        markers = {str(mm["id"]): mm["corners"] for mm in json.load(open(layout))["markers"] if mm["id"] in (12, 13, 18, 19)}
+    scene = dict(meta=meta, hm5=hm5, hm2=hm2, objects=objs, markers=markers,
+                 cloud=dict(n=int(len(p)), xyz=base64.b64encode(xyz.tobytes()).decode("ascii"), rgb=base64.b64encode(rgb.astype(np.uint8).tobytes()).decode("ascii")))
+    with open(os.path.join(web, "scene.js"), "w", encoding="utf-8") as f:
+        f.write("const SCENE = " + json.dumps(scene, ensure_ascii=False, separators=(",", ":")) + ";\n")
+    src = os.path.join(HERE, "viewer", "index.html")
+    if os.path.exists(src):
+        shutil.copy(src, os.path.join(web, "index.html"))
 
 
 if __name__ == "__main__":
