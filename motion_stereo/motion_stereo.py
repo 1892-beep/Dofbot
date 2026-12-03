@@ -236,16 +236,18 @@ def _sgbm(num_disp, min_disp, block = 5):
 
 
 def stereo_pair(img1, img2, cam, pose1, pose2,
-                z_range_mm = (150.0, 700.0), block=5):
+                z_range_mm = (150.0, 700.0), block=5, alpha=0):
     """
     두 프레임 + 두 자세 → 테이블 좌표계 점군.
     베이스라인 방향(수평/수직)과 카메라 순서는 자동 판정.
+    alpha: cv2.stereoRectify 의 alpha. 0 = 유효 영역만 남게 잘라 확대(기본). 두 영상이 광축 둘레로 많이 돌아 있으면(손목 회전 베이스라인)
+      0 은 확대율이 폭발하므로 -1(확대 없음, 두 영상 모두 유효한 ROI 밖은 무효 처리) 을 쓴다. 2026-12-03 Jetson 실물 대응.
     """
     R, t = relative_pose(pose1, pose2)
     w, h = cam.size
     R1, R2, P1, P2, Q, roi1, roi2 = cv2.stereoRectify(
         cam.K, cam.dist, cam.K, cam.dist, (w, h), R, t.reshape(3, 1),
-        flags=cv2.CALIB_ZERO_DISPARITY, alpha=0)
+        flags=cv2.CALIB_ZERO_DISPARITY, alpha=alpha)
 
     # 베이스라인 축: P2[idx,3] = f * Tb, Tb = 정류된 cam1 좌표계에서 본 cam2 의 상대 이동(부호 포함)
     idx = 0 if abs(P2[0, 3]) > abs(P2[1, 3]) else 1
@@ -261,10 +263,12 @@ def stereo_pair(img1, img2, cam, pose1, pose2,
         ref = 0
         Rr, Ro, Pr, Po = R1, R2, P1, P2
         img_ref, img_oth, pose_ref = img1, img2, pose1
+        roi_ref = roi1
     else:
         ref = 1
         Rr, Ro, Pr, Po = R2, R1, P2, P1
         img_ref, img_oth, pose_ref = img2, img1, pose2
+        roi_ref = roi2
 
     mapRx, mapRy = cv2.initUndistortRectifyMap(cam.K, cam.dist, Rr, Pr, (w, h), cv2.CV_32FC1)
     mapOx, mapOy = cv2.initUndistortRectifyMap(cam.K, cam.dist, Ro, Po, (w, h), cv2.CV_32FC1)
@@ -298,7 +302,7 @@ def stereo_pair(img1, img2, cam, pose1, pose2,
         empty = np.full((h, w), np.nan, np.float32)
         return StereoResult(np.zeros((0, 3)), empty, empty, 0, float(B), axis,
                             {"R1": R1, "R2": R2, "P1": P1, "P2": P2, "R_ref": Rr, "P_ref": Pr,
-                             "min_disp": min_disp, "num_disp": num_disp, "rect_ref": rect_ref, "rect_oth": rect_oth, "zoom": float(zoom)})
+                             "min_disp": min_disp, "num_disp": num_disp, "rect_ref": rect_ref, "rect_oth": rect_oth, "zoom": float(zoom), "roi_ref": roi_ref})
 
     sgbm = _sgbm(num_disp, min_disp, block)
     # SGBM 은 왼쪽 (min+num)px 를 무효 처리 → 왼쪽에 패딩을 붙여 계산 후 잘라냄
@@ -310,6 +314,11 @@ def stereo_pair(img1, img2, cam, pose1, pose2,
         disp = np.ascontiguousarray(disp.T)
 
     valid = disp > min_disp
+    if alpha != 0 and roi_ref is not None and roi_ref[2] > 0 and roi_ref[3] > 0:
+        rx, ry, rw, rh = roi_ref                      # 정류 뒤 기준 영상에서 유효한 사각형 밖(검은 띠)은 매칭 결과를 버린다
+        m = np.zeros_like(valid)
+        m[ry:ry + rh, rx:rx + rw] = True
+        valid &= m
     disp[~valid] = np.nan
 
     fx, fy = Pr[0, 0], Pr[1, 1]
@@ -328,7 +337,7 @@ def stereo_pair(img1, img2, cam, pose1, pose2,
         points_table=pts_table, depth_ref=Z, disparity=disp, ref_index=ref,
         baseline_mm=float(B), axis=axis,
         rect={"R1": R1, "R2": R2, "P1": P1, "P2": P2, "rect_ref": rect_ref, "rect_oth": rect_oth,
-              "R_ref": Rr, "P_ref": Pr, "min_disp": min_disp, "num_disp": num_disp, "zoom": float(zoom)},
+              "R_ref": Rr, "P_ref": Pr, "min_disp": min_disp, "num_disp": num_disp, "zoom": float(zoom), "roi_ref": roi_ref},
     )
 
 
