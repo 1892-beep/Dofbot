@@ -413,7 +413,7 @@ def main():
                 json.dump({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "centers": centers, "yaw": [YAW_A, YAW_B]}, f)
             print("스캔 촬영 완료: %d 쌍, %.0f 초 → %s/scan/" % (len(pairs), time.time() - t_start, a.out))
             cam.shutdown()
-            run.close()
+            cam.join(3)                       # 카메라 스레드가 cv2.read 중에 인터프리터가 끝나면 "FATAL: exception not rethrown" 으로 죽는다 (2026-12-03)
             return 0 if a.no_pair else merge_scan(a.out)
         if A != look:
             go(run, P, cur[:5], A, grip, "A 자세 %s" % A)
@@ -429,6 +429,7 @@ def main():
             json.dump({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": MODE, "yaw": [YAW_A, YAW_B], "shift": [SHIFT_A, list(SHIFT_B)], "poses": recs}, f, ensure_ascii=False, indent=1)
         print("촬영 완료: %s/A.jpg, B.jpg, poses.json  (A→B 이동 %.1f s)" % (a.out, times["B_arrived"] - times["A_arrived"]))
         cam.shutdown()
+        cam.join(3)
     except (RuntimeError, KeyboardInterrupt) as e:
         print("\n[정지] %s\n팔은 지금 위치에 있습니다. servo_ui 로 확인한 뒤 관측 자세로 올려 주세요." % e)
         return 1
