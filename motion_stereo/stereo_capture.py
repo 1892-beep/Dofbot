@@ -43,6 +43,11 @@ if HERE not in sys.path:
 
 LOOK = [90, 130, 38, -39, 90]
 CALIB_DIR_WEB = os.environ.get("DOFBOT_CALIB_DIR", os.path.expanduser("~/src/calib"))
+YAW_SCALE = 1.0                                # 1번 명령 회전각 → 실제 회전각 비율(마커 없는 쌍에만 쓰임).
+# 2026-12-03: 단일 쌍(LOOK→A 내려갔다 B 로 올라감, 방향 반전)은 7자유도 맞춤 실측이 14.7°(명령 16°) 로 0.919 였지만, 스캔(한 방향으로 계속 돎)은
+#   마커 기준 약 16° 였다. 1번 유격이 방향 반전 때만 1.3° 를 먹는 것으로 보인다. 그래서 스캔은 A 자세를 항상 같은 방향(아래→위)에서
+#   접근하게 하고(APPROACH_BACK) 비율은 1.0 으로 둔다. 0.919 로 고정해 스캔을 합치자 테이블이 -18 mm 로 더 나빠졌다(기록용).
+APPROACH_BACK = 6                              # 스캔에서 A 자세로 가기 전에 1번을 이만큼 아래로 갔다가 올라온다(유격을 한쪽으로 몰아 두기)
 CLEAN = True                                   # 경계 번짐(치마) 후처리와 strict SGBM. --no-clean 으로 끈다 (2026-12-03)
 MAP_BOUNDS = ((-300.0, 300.0), (0.0, 300.0))   # 높이 맵·뷰어의 전체 범위 (매트 mm). 2026-12-03 사용자 요청으로 X ±300, Y 0~300 으로 확장
 FINGER_ZONE = (170.0, 100.0)                   # 화면 아래 그리퍼 손가락: 매트 y < 170 이면서 높이 > 100 mm 인 점은 버린다 (실물 4회 모두 y 125~160, 165~175 mm)
@@ -392,7 +397,9 @@ def main():
                 sub = os.path.join(a.out, "scan", "c%+03d" % c)
                 os.makedirs(sub, exist_ok=True)
                 recs = []
-                go(run, P, prev, pa, grip, "중심 %+d° A 자세 %s" % (c, pa))
+                pre = [max(0, pa[0] - APPROACH_BACK)] + pa[1:]           # A 보다 조금 아래로 먼저 가서 올라오며 도착 (1번 유격 방향 통일)
+                go(run, P, prev, pre, grip, "중심 %+d° 접근 %s" % (c, pre))
+                go(run, P, pre, pa, grip, "중심 %+d° A 자세 %s" % (c, pa))
                 A2, rec = capture_checked(run, P, cam, pa, grip, "A", a.settle, os.path.join(sub, "A.jpg"), ms, JA, cam_model, mm, log, 0)
                 recs.append(rec)
                 go(run, P, A2, pb, grip, "중심 %+d° B 자세 %s" % (c, pb))
@@ -484,10 +491,13 @@ def fit_yaw_pair(objA, pixA, objB, pixB, cam, pA0, theta0, axis_xy, ms, window=4
 
 
 def fit_yaw_from_look(look_pose, objA, pixA, objB, pixB, cam, thA0, thB0, axis_xy, ms, window=4.0):
-    """관측 자세(extrinsics)를 1번 축 둘레로 θA, θB 돌린 것이 A, B 라고 보고 두 각만 맞춘다. 마커가 없는 쪽은 서보 값으로 고정.
-    반환 (poseA, poseB, θA, θB, rms_px)."""
+    """관측 자세(extrinsics)를 1번 축 둘레로 돌린 것이 A, B 라고 본다. 두 자세 사이 회전각은 YAW_SCALE x (명령 차이) 로 고정하고
+    (스테레오 기하에 중요한 값. 마커 1개로는 못 잰다 - 2026-12-03 스캔에서 1.2° 틀려 테이블 전체가 떴다), 두 영상의 마커를 모두 써서
+    공통 오프셋 θA 하나만 맞춘다. 마커가 전혀 없으면 θA = YAW_SCALE x 명령. 반환 (poseA, poseB, θA, θB, rms_px)."""
     import cv2
     from scipy.optimize import least_squares
+    dth = YAW_SCALE * (thB0 - thA0)
+    thA_init = YAW_SCALE * thA0
 
     def proj(theta, obj):
         p = yaw_pose(look_pose, theta, axis_xy, ms)
@@ -495,17 +505,21 @@ def fit_yaw_from_look(look_pose, objA, pixA, objB, pixB, cam, thA0, thB0, axis_x
         r, _ = cv2.projectPoints(obj, rv, p.t, cam.K, cam.dist)
         return r.reshape(-1, 2)
 
-    def solve(theta0, obj, pix):
-        if len(obj) == 0:
-            return theta0, None
-        f = lambda x: (proj(x[0], obj) - pix).ravel()
-        sol = least_squares(f, np.array([theta0]), bounds=([theta0 - window], [theta0 + window]), loss="huber", f_scale=2.0)
-        return float(sol.x[0]), f(sol.x)
+    def resid(x):
+        parts = []
+        if len(objA):
+            parts.append((proj(x[0], objA) - pixA).ravel())
+        if len(objB):
+            parts.append((proj(x[0] + dth, objB) - pixB).ravel())
+        return np.concatenate(parts)
 
-    thA, rA = solve(thA0, objA, pixA)
-    thB, rB = solve(thB0, objB, pixB)
-    parts = [r for r in (rA, rB) if r is not None]
-    rms = float(np.sqrt(np.mean(np.concatenate(parts) ** 2))) if parts else float("nan")
+    if len(objA) == 0 and len(objB) == 0:
+        thA, rms = thA_init, float("nan")
+    else:
+        sol = least_squares(resid, np.array([thA_init]), bounds=([thA_init - window], [thA_init + window]), loss="huber", f_scale=2.0)
+        thA = float(sol.x[0])
+        rms = float(np.sqrt(np.mean(resid(sol.x) ** 2)))
+    thB = thA + dth
     return (yaw_pose(look_pose, thA, axis_xy, ms), yaw_pose(look_pose, thB, axis_xy, ms), thA, thB, rms)
 
 
@@ -563,9 +577,9 @@ def run_pair(out_dir, quiet=False):
                 print("경고: 두 영상 모두 마커가 없어 관측 자세 보정값 + 1번 명령 각도(%.0f°/%.0f°)로만 자세를 잡습니다 (스캔 측면 쌍)" % (readA, readB))
             look_pose = JA.extrinsics_pose(ms)
             pA, pB, thA, thB, rms = fit_yaw_from_look(look_pose, objA, pixA, objB, pixB, cam, readA, readB, axis_xy, ms)
-            run_pair.fit_note = "2자유도 맞춤(마커 A %s B %s), 회전각 %.2f°, 재투영 RMS %.2f px" % (idsA, idsB, thB - thA, rms)
-            print("관측 자세 기준 회전각 맞춤(2자유도, 마커 A %s B %s): θA %.2f° θB %.2f° (서보 %.0f°/%.0f°), 회전각 %.2f°, 재투영 RMS %.2f px"
-                  % (idsA, idsB, thA, thB, readA, readB, thB - thA, rms))
+            run_pair.fit_note = "상대 회전 고정 맞춤(마커 A %s B %s), 회전각 %.2f°, 재투영 RMS %.2f px" % (idsA, idsB, thB - thA, rms)
+            print("관측 자세 기준 맞춤(상대 회전 %.3f x 명령 고정, 마커 A %s B %s): θA %.2f° θB %.2f° (명령 %.0f°/%.0f°), 회전각 %.2f°, 재투영 RMS %.2f px"
+                  % (YAW_SCALE, idsA, idsB, thA, thB, readA, readB, thB - thA, rms))
     fit_note = run_pair.fit_note if hasattr(run_pair, "fit_note") else ""
     cA, cB = pA.cam_center_in_table(), pB.cam_center_in_table()
     print("camA %s camB %s  baseline %.1f mm  extrinsics(LOOK) %s" % (cA.round(1), cB.round(1), np.linalg.norm(cA - cB), JA.extrinsics_cam_center().round(1)))
