@@ -35,9 +35,18 @@ LAYOUT_JSON = os.path.join(CALIB_DIR, "aruco_mat_layout.json")
 EXT_YAML = os.path.join(CALIB_DIR, "extrinsics.yaml")
 
 
+AUX_JSON = os.path.join(CALIB_DIR, "aux_markers.json")
+
+
 def load_defaults():
-    """(CameraModel, marker_map) 를 ~/src/calib 기본 파일에서."""
-    return motion_stereo.load_calib(CAMERA_YAML), motion_stereo.load_markers(LAYOUT_JSON)
+    """(CameraModel, marker_map) 를 ~/src/calib 기본 파일에서. aux_markers.json(register_aux.py 로 등록한 보조 마커)이 있으면 합친다."""
+    mm = motion_stereo.load_markers(LAYOUT_JSON)
+    if os.path.exists(AUX_JSON):
+        import json
+        for k, v in json.load(open(AUX_JSON))["markers"].items():
+            c = np.asarray(v, float)
+            mm[int(k)] = np.c_[c, np.zeros(4)] if c.shape[1] == 2 else c
+    return motion_stereo.load_calib(CAMERA_YAML), mm
 
 
 def extrinsics_cam_center():
