@@ -459,6 +459,13 @@ def run_pair(out_dir):
     hm = ms.build_height_map(res.points_table, bounds=((-150, 150), (160, 320)), cell_mm=5.0)
     np.save(os.path.join(out_dir, "height_map.npy"), hm.height)
     np.save(os.path.join(out_dir, "points_table.npy"), res.points_table)
+    # 점마다 기준(정류) 영상의 색을 붙여 저장 (색 점군 보기용). stereo_pair 는 시차가 유효한 픽셀을 행 우선으로 점군에 넣는다
+    m = np.isfinite(res.disparity).ravel()
+    rgb = res.rect["rect_ref"].reshape(-1, 3)[m][:, ::-1]
+    if len(rgb) == len(res.points_table):
+        np.save(os.path.join(out_dir, "points_rgb.npy"), rgb.astype(np.uint8))
+    else:
+        print("색 점군 저장 생략: 점 %d 개와 유효 픽셀 %d 개가 다름" % (len(res.points_table), len(rgb)))
     for name, img in (("rect_ref.png", res.rect["rect_ref"]), ("rect_oth.png", res.rect["rect_oth"])):
         cv2.imwrite(os.path.join(out_dir, name), img)
     d = np.where(np.isfinite(res.disparity), res.disparity, 0).astype(np.float32)
