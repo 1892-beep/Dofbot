@@ -43,8 +43,75 @@ if HERE not in sys.path:
 
 LOOK = [90, 130, 38, -39, 90]
 CALIB_DIR_WEB = os.environ.get("DOFBOT_CALIB_DIR", os.path.expanduser("~/src/calib"))
+CLEAN = True                                   # 경계 번짐(치마) 후처리와 strict SGBM. --no-clean 으로 끈다 (2026-12-03)
 MAP_BOUNDS = ((-300.0, 300.0), (0.0, 300.0))   # 높이 맵·뷰어의 전체 범위 (매트 mm). 2026-12-03 사용자 요청으로 X ±300, Y 0~300 으로 확장
 FINGER_ZONE = (170.0, 100.0)                   # 화면 아래 그리퍼 손가락: 매트 y < 170 이면서 높이 > 100 mm 인 점은 버린다 (실물 4회 모두 y 125~160, 165~175 mm)
+
+
+def ramp_keep(disp, max_grad=1.0, grow=1):
+    """시차 영상에서 경사(ramp)·불연속 가장자리를 뺀다. 평면은 기울기가 작고(테이블 약 0.17 px/px) 물체 경계의 번짐은 0.7~1 이다.
+    반환: 유효 픽셀(시차 finite)과 같은 순서의 keep 마스크 (points_table 과 길이가 같다)."""
+    import cv2
+    d = np.where(np.isfinite(disp), disp, 0).astype(np.float32)
+    gx = np.abs(cv2.Sobel(d, cv2.CV_32F, 1, 0, ksize=3)) / 8.0
+    gy = np.abs(cv2.Sobel(d, cv2.CV_32F, 0, 1, ksize=3)) / 8.0
+    bad = ((gx > max_grad) | (gy > max_grad)).astype(np.uint8)
+    bad = cv2.dilate(bad, np.ones((2 * grow + 1, 2 * grow + 1), np.uint8))
+    return (bad.ravel() == 0)[np.isfinite(disp).ravel()]
+
+
+def remove_skirt(p, rgb, cell=5.0, high=15.0, frac=0.6, min_pts=4, grow=1):
+    """물체 발자국 밖에 떠 있는 점(치마) 제거. 5 mm 셀마다 높은(>high) 점의 비율이 frac 이상이면 물체 셀로 보고 grow 셀 넓힌다.
+    그 밖의 높은 점은 버린다. 반환 (p, rgb, 버린 점 수)."""
+    import cv2
+    if len(p) == 0:
+        return p, rgb, 0
+    (x0, x1), (y0, y1) = MAP_BOUNDS
+    nx, ny = int((x1 - x0) / cell) + 1, int((y1 - y0) / cell) + 1
+    ix = np.clip(((p[:, 0] - x0) / cell).astype(int), 0, nx - 1)
+    iy = np.clip(((p[:, 1] - y0) / cell).astype(int), 0, ny - 1)
+    key = iy * nx + ix
+    tot = np.bincount(key, minlength=nx * ny)
+    hi = np.bincount(key[p[:, 2] > high], minlength=nx * ny)
+    obj = ((tot >= min_pts) & (hi >= frac * np.maximum(tot, 1))).reshape(ny, nx).astype(np.uint8)
+    obj = cv2.dilate(obj, np.ones((2 * grow + 1, 2 * grow + 1), np.uint8)).ravel() > 0
+    keep = ~((p[:, 2] > high) & ~obj[key])
+    return p[keep], rgb[keep], int((~keep).sum())
+
+
+def level_table(p, thr=25.0, iters=3, min_pts=2000, max_tilt=5.0, max_off=40.0):
+    """점군에서 테이블 평면(z≈0 근처 점)을 맞춰 그 평면이 정확히 z=0 이 되게 점군 전체를 돌리고 옮긴다.
+    스캔의 측면 쌍은 관측 자세 보정값으로 자세를 잡아 쌍마다 몇 mm~20 mm 의 높이 오프셋과 약간의 기울기가 남았다(2026-12-03 실물).
+    매트가 화면 대부분을 차지하므로 평면 맞춤이 안정적이다. 반환 (p, info dict) - 못 맞추면 그대로 돌려준다."""
+    import math
+    if len(p) < min_pts:
+        return p, dict(applied=False, reason="점 부족")
+    sel = np.abs(p[:, 2]) < thr
+    coef = None
+    for _ in range(iters):
+        q = p[sel]
+        if len(q) < min_pts:
+            return p, dict(applied=False, reason="테이블 점 부족")
+        A = np.c_[q[:, 0], q[:, 1], np.ones(len(q))]
+        coef = np.linalg.lstsq(A, q[:, 2], rcond=-1)[0]
+        resid = p[:, 2] - (coef[0] * p[:, 0] + coef[1] * p[:, 1] + coef[2])
+        s = max(6.0, 2.0 * float(np.std(resid[sel])))
+        sel = np.abs(resid) < s
+    a, b, d = [float(v) for v in coef]
+    tilt = math.degrees(math.atan(math.hypot(a, b)))
+    off = a * 0.0 + b * 200.0 + d                       # 작업 영역 가운데(y 200) 에서의 높이 오프셋
+    if tilt > max_tilt or abs(off) > max_off:
+        return p, dict(applied=False, reason="기울기 %.1f° / 오프셋 %.0f mm 가 한계 밖" % (tilt, off), tilt=tilt, offset=off)
+    n = np.array([-a, -b, 1.0]); n /= np.linalg.norm(n)
+    ez = np.array([0.0, 0.0, 1.0])
+    axis = np.cross(n, ez); sa = np.linalg.norm(axis); ca = float(n @ ez)
+    if sa < 1e-9:
+        R = np.eye(3)
+    else:
+        k = axis / sa; K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+        R = np.eye(3) + sa * K + (1 - ca) * K @ K
+    q = (p - np.array([0.0, 0.0, d])) @ R.T
+    return q, dict(applied=True, tilt=round(tilt, 2), offset=round(off, 1), n_table=int(sel.sum()))
 
 
 def drop_finger(p, extra=None):
@@ -235,7 +302,7 @@ def capture_checked(run, P, cam, s5, grip, label, settle, out_path, ms, JA, cam_
 
 
 def main():
-    global YAW_A, YAW_B
+    global YAW_A, YAW_B, CLEAN
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--speed", type=float, default=SPEED)
@@ -246,8 +313,11 @@ def main():
     ap.add_argument("--scan", default=None, metavar="CENTERS",
                     help="여러 쌍 스캔: 1번 회전 중심 목록(도, 쉼표). 예 -50,-25,0,25,50 → 중심마다 ±YAW 쌍을 찍고 한 맵으로 합친다 (정면 약 120°)")
     ap.add_argument("--merge-only", metavar="DIR", help="이미 찍은 스캔 폴더(DIR/scan/c*/)를 다시 계산해 합치기만")
+    ap.add_argument("--no-clean", action="store_true", help="경계 번짐 후처리와 strict SGBM 끄기 (비교용)")
     ap.add_argument("--yaw", type=float, default=None, help="yaw 모드에서 1번 회전 ±각도 (기본 %d). 10 이면 베이스라인 17 mm, 유효 영역은 줄어든다" % YAW_B)
     a = ap.parse_args()
+    if a.no_clean:
+        CLEAN = False
     if a.yaw is not None:
         YAW_A, YAW_B = -int(round(abs(a.yaw))), int(round(abs(a.yaw)))   # 서보 각도는 정수
 
@@ -514,22 +584,31 @@ def run_pair(out_dir, quiet=False):
                  % (rel_rot, base_angle))
     t = time.time()
     # zmin 80: 카메라 높이 246 mm 에서 비타500(141 mm) 뚜껑까지 약 105 mm 라 120 이면 범위 밖이었다 (2026-12-03)
-    res = ms.stereo_pair(A, B, cam, pA, pB, z_range_mm=(80.0, 500.0), alpha=(-1 if MODE == "yaw" else 0))   # yaw: 확대 없이 유효 ROI 만
+    res = ms.stereo_pair(A, B, cam, pA, pB, z_range_mm=(80.0, 500.0), alpha=(-1 if MODE == "yaw" else 0), strict=False)   # yaw: 확대 없이 유효 ROI 만. strict SGBM 은 실물에서 치마가 늘어 안 쓴다(2026-12-03)
     t_sgbm = time.time() - t
     valid = np.isfinite(res.disparity).mean() * 100
     print("axis=%s B=%.1fmm zoom=%.2fx valid=%.1f%% disp %d..%d  정류+SGBM %.0f ms" % (
         res.axis, res.baseline_mm, res.rect["zoom"], valid, res.rect["min_disp"], res.rect["min_disp"] + res.rect["num_disp"], t_sgbm * 1000))
     # 전체 범위 MAP_BOUNDS. 화면 아래 그리퍼 손가락(매트 y 125~160, 높이 165~175 mm 의 가짜 덩어리)은 drop_finger 로 점 단계에서 뺀다
-    hm = ms.build_height_map(drop_finger(res.points_table), bounds=MAP_BOUNDS, cell_mm=5.0)
-    np.save(os.path.join(out_dir, "height_map.npy"), hm.height)
-    np.save(os.path.join(out_dir, "points_table.npy"), res.points_table)
-    # 점마다 기준(정류) 영상의 색을 붙여 저장 (색 점군 보기용). stereo_pair 는 시차가 유효한 픽셀을 행 우선으로 점군에 넣는다
     m = np.isfinite(res.disparity).ravel()
-    rgb = res.rect["rect_ref"].reshape(-1, 3)[m][:, ::-1]
-    if len(rgb) == len(res.points_table):
-        np.save(os.path.join(out_dir, "points_rgb.npy"), rgb.astype(np.uint8))
+    rgb = res.rect["rect_ref"].reshape(-1, 3)[m][:, ::-1] if m.sum() == len(res.points_table) else np.full((len(res.points_table), 3), 128, np.uint8)
+    pts = res.points_table
+    if CLEAN:
+        n0 = len(pts)
+        keep = ramp_keep(res.disparity)
+        pts, rgb = pts[keep], rgb[keep]
+        pts, rgb = drop_finger(pts, rgb)
+        pts, lv = level_table(pts)
+        pts, rgb, n_skirt = remove_skirt(pts, rgb)
+        print("후처리: 경사·가장자리 %d 점, 치마 %d 점 제거 → %d 점 남음 (%.0f%%) | 테이블 평면 보정 %s" % (
+            n0 - int(keep.sum()), n_skirt, len(pts), 100.0 * len(pts) / max(1, n0),
+            ("기울기 %.2f° 오프셋 %.1f mm" % (lv["tilt"], lv["offset"])) if lv["applied"] else "안 함(%s)" % lv["reason"]))
     else:
-        print("색 점군 저장 생략: 점 %d 개와 유효 픽셀 %d 개가 다름" % (len(res.points_table), len(rgb)))
+        pts, rgb = drop_finger(pts, rgb)
+    hm = ms.build_height_map(pts, bounds=MAP_BOUNDS, cell_mm=5.0)
+    np.save(os.path.join(out_dir, "height_map.npy"), hm.height)
+    np.save(os.path.join(out_dir, "points_table.npy"), pts)
+    np.save(os.path.join(out_dir, "points_rgb.npy"), rgb.astype(np.uint8))   # 점마다 기준(정류) 영상의 색 (색 점군 보기용)
     for name, img in (("rect_ref.png", res.rect["rect_ref"]), ("rect_oth.png", res.rect["rect_oth"])):
         cv2.imwrite(os.path.join(out_dir, name), img)
     d = np.where(np.isfinite(res.disparity), res.disparity, 0).astype(np.float32)
@@ -543,16 +622,14 @@ def run_pair(out_dir, quiet=False):
     tab = hm.height[obs]
     print("height map: 관측 셀 %.1f%%, 테이블(<10mm) 중앙값 %.1f mm, 장애물 셀(>10mm) %d" % (
         obs.mean() * 100, np.median(tab[tab < 10]) if (tab < 10).any() else float("nan"), int(hm.obstacle_mask().sum())))
-    m = np.isfinite(res.disparity).ravel()
-    rgb = res.rect["rect_ref"].reshape(-1, 3)[m][:, ::-1] if m.sum() == len(res.points_table) else np.full((len(res.points_table), 3), 128, np.uint8)
-    meta = dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), mode=MODE, yaw=[YAW_A, YAW_B], fit=fit_note,
+    meta = dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), mode=MODE, yaw=[YAW_A, YAW_B], fit=fit_note, clean=CLEAN,
                 baseline=float(res.baseline_mm), rel_rot=float(rel_rot), base_angle=float(base_angle), valid=float(valid),
                 markers_A=iA["markers_used"], markers_B=iB["markers_used"], camA=[float(v) for v in cA], camB=[float(v) for v in cB])
-    run_pair.last = dict(points=res.points_table, rgb=rgb, hm=hm, meta=meta)
+    run_pair.last = dict(points=pts, rgb=rgb, hm=hm, meta=meta)
     if quiet:
         return 0
     try:
-        export_web(out_dir, res.points_table, rgb, hm, meta)
+        export_web(out_dir, pts, rgb, hm, meta)
         print("뷰어: ./view.sh %s  (Chromium 은 --disable-gpu 가 필요해 스크립트로 연다)" % out_dir)
     except Exception as exc:
         print("web/ 내보내기 실패 (결과 파일은 그대로):", exc)
@@ -587,6 +664,9 @@ def merge_scan(out_dir):
     p = np.concatenate(pts)
     rgb = np.concatenate(rgbs)
     p, rgb = drop_finger(p, rgb)
+    if CLEAN:
+        p, rgb, n_skirt = remove_skirt(p, rgb)
+        print("합친 뒤 치마 제거 %d 점" % n_skirt)
     hm = ms.build_height_map(p, bounds=MAP_BOUNDS, cell_mm=5.0)
     np.save(os.path.join(out_dir, "points_table.npy"), p)
     np.save(os.path.join(out_dir, "points_rgb.npy"), rgb.astype(np.uint8))

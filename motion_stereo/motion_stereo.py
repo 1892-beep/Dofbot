@@ -226,7 +226,16 @@ def refine_relative_pose(img1, img2, cam, pose1, pose2,
     return Pose(R @ pose1.R, R @ pose1.t + t), info
 
 
-def _sgbm(num_disp, min_disp, block = 5):
+def _sgbm(num_disp, min_disp, block = 5, strict=False):
+    """strict: 경계 번짐(전경 치마)을 줄이는 설정 (2026-12-03 Jetson 실물). 작은 창, 작은 P1(경사보다 계단을 선호),
+    좌우 일관성 0 px, uniqueness 15. 유효 영역은 줄어든다."""
+    if strict:
+        return cv2.StereoSGBM_create(
+            minDisparity=min_disp, numDisparities=num_disp, blockSize=block,
+            P1=4 * block * block, P2=8 * block * block,
+            disp12MaxDiff=0, uniquenessRatio=15, speckleWindowSize=200, speckleRange=1,
+            preFilterCap=31, mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY,
+        )
     return cv2.StereoSGBM_create(
         minDisparity=min_disp, numDisparities=num_disp, blockSize=block,
         P1=8 * block * block, P2=32 * block * block,
@@ -236,7 +245,7 @@ def _sgbm(num_disp, min_disp, block = 5):
 
 
 def stereo_pair(img1, img2, cam, pose1, pose2,
-                z_range_mm = (150.0, 700.0), block=5, alpha=0):
+                z_range_mm = (150.0, 700.0), block=5, alpha=0, strict=False):
     """
     두 프레임 + 두 자세 → 테이블 좌표계 점군.
     베이스라인 방향(수평/수직)과 카메라 순서는 자동 판정.
@@ -304,7 +313,7 @@ def stereo_pair(img1, img2, cam, pose1, pose2,
                             {"R1": R1, "R2": R2, "P1": P1, "P2": P2, "R_ref": Rr, "P_ref": Pr,
                              "min_disp": min_disp, "num_disp": num_disp, "rect_ref": rect_ref, "rect_oth": rect_oth, "zoom": float(zoom), "roi_ref": roi_ref})
 
-    sgbm = _sgbm(num_disp, min_disp, block)
+    sgbm = _sgbm(num_disp, min_disp, block, strict)
     # SGBM 은 왼쪽 (min+num)px 를 무효 처리 → 왼쪽에 패딩을 붙여 계산 후 잘라냄
     pad = min_disp + num_disp
     pr = cv2.copyMakeBorder(g_ref_m, 0, 0, pad, 0, cv2.BORDER_CONSTANT, value=0)
