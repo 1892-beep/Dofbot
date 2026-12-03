@@ -1,0 +1,87 @@
+# -*- coding: utf-8 -*-
+"""③ VALIDATE 의 1·2겹: 형식·의미 (VLA_pipeline_v2.md 4장). 물리 검사(경로·간섭·상자 자리)는 agent.py 의 pick 계획에서 한다.
+
+validate(plan, scene, command=None) → (정리한 plan, None) 또는 (None, 오류 문장).
+clarify/refuse 는 형식만 통과하면 그대로 돌려준다.
+"""
+import planner as PL
+
+BOXES = PL.BOXES
+SKILLS = PL.SKILLS
+MAX_STEPS = PL.MAX_STEPS
+
+
+def _text(v, limit=300):
+    return isinstance(v, str) and 0 < len(v.strip()) <= limit
+
+
+def validate(plan, scene, command=None):
+    if not isinstance(plan, dict):
+        return None, "계획이 JSON 객체가 아님"
+    status = plan.get("status")
+    if status not in ("ok", "clarify", "refuse"):
+        return None, "status 가 ok/clarify/refuse 가 아님: %r" % (status,)
+    if status == "clarify":
+        if not _text(plan.get("question")):
+            return None, "clarify 인데 question 이 없음"
+        return {"status": "clarify", "steps": [], "question": plan["question"].strip()}, None
+    if status == "refuse":
+        if not _text(plan.get("reason")):
+            return None, "refuse 인데 reason 이 없음"
+        return {"status": "refuse", "steps": [], "reason": plan["reason"].strip()}, None
+    steps = plan.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return None, "ok 인데 steps 가 비어 있음"
+    if len(steps) > MAX_STEPS:
+        return None, "단계가 %d개로 상한 %d 초과" % (len(steps), MAX_STEPS)
+    ids = {o["id"]: o for o in scene["objects"]}
+    out, used = [], set()
+    i = 0
+    while i < len(steps):
+        s = steps[i]
+        if not isinstance(s, dict) or s.get("skill") not in SKILLS:
+            return None, "%d번째 단계의 skill 이 pick/place/go_home 이 아님: %r" % (i + 1, s)
+        if s["skill"] == "go_home":
+            out.append({"skill": "go_home"})
+            i += 1
+            continue
+        if s["skill"] == "place":
+            return None, "%d번째 단계: pick 없이 place" % (i + 1)
+        oid = s.get("object_id")
+        if oid not in ids:
+            return None, "%d번째 단계: 장면에 없는 물체 id %r" % (i + 1, oid)
+        if oid in used:
+            return None, "%d번째 단계: 물체 %s 를 두 번 옮김" % (i + 1, oid)
+        if i + 1 >= len(steps) or not isinstance(steps[i + 1], dict) or steps[i + 1].get("skill") != "place":
+            return None, "%d번째 단계: pick 뒤에 place 가 없음" % (i + 1)
+        box = steps[i + 1].get("box")
+        if box not in BOXES:
+            return None, "%d번째 단계: box 가 left/right 가 아님: %r" % (i + 2, box)
+        if not ids[oid].get("reachable", True):
+            return None, "%s 는 팔이 닿지 않는 자리에 있음" % oid
+        used.add(oid)
+        out.append({"skill": "pick", "object_id": oid})
+        out.append({"skill": "place", "box": box})
+        i += 2
+    if command:
+        allowed = PL.mentioned_ids(command, scene)
+        if allowed is not None:
+            extra = sorted(used - allowed)
+            if extra:
+                return None, "명령이 지목하지 않은 물체를 옮기려 함: %s" % ", ".join(extra)
+    rep = plan.get("report")
+    return {"status": "ok", "steps": out, "report": rep.strip() if _text(rep) else ""}, None
+
+
+def pairs(plan):
+    """ok 계획의 steps → [(object_id, box)] (go_home 은 (None, None))"""
+    out, i = [], 0
+    steps = plan["steps"]
+    while i < len(steps):
+        if steps[i]["skill"] == "go_home":
+            out.append((None, None))
+            i += 1
+        else:
+            out.append((steps[i]["object_id"], steps[i + 1]["box"]))
+            i += 2
+    return out

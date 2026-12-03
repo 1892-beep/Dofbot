@@ -1,0 +1,337 @@
+# -*- coding: utf-8 -*-
+"""vla_agent 자체 시험 (팔·카메라 없이). python3 selftest_agent.py [--quick]
+가짜 팔·가상 장면(l2_sort_v2/sim_world)과 가짜 LLM 서버(로컬 HTTP)로 6단계를 돈다."""
+from __future__ import print_function
+import json
+import os
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "l2_sort_v2"))
+
+import agent as A        # noqa: E402
+import planner as PL     # noqa: E402
+import validator as VL   # noqa: E402
+import stereo_bridge as SB  # noqa: E402
+import sort_core as C    # noqa: E402
+
+N_OK, N_ALL = 0, 0
+
+
+def check(name, ok, detail=""):
+    global N_OK, N_ALL
+    N_ALL += 1
+    N_OK += bool(ok)
+    print("%s  %s%s" % ("통과" if ok else "실패", name, ("  - %s" % (detail,)) if detail else ""), flush=True)
+
+
+SCENE = {"boxes": ["left", "right"], "robot": {"gripper": "open", "holding": None}, "objects": [
+    {"id": "battery_1", "class": "battery", "status": "normal", "reachable": True},
+    {"id": "battery_2", "class": "battery", "status": "normal", "reachable": True},
+    {"id": "vita500_1", "class": "vita500", "status": "defect", "defect": "defect_cap", "reachable": True},
+    {"id": "vita500_2", "class": "vita500", "status": "normal", "reachable": True},
+    {"id": "paper_cup_1", "class": "paper_cup", "status": "normal", "reachable": True},
+    {"id": "pingpong_ball_1", "class": "pingpong_ball", "status": "defect", "defect": "defect_dent", "reachable": True},
+    {"id": "wood_cube_1", "class": "wood_cube", "status": "normal", "reachable": True},
+]}
+
+
+def pairs(out):
+    return VL.pairs(out) if out["status"] == "ok" else out["status"]
+
+
+def test_rules():
+    rp = PL.RulePlanner()
+    cases = [
+        ("건전지 2개를 왼쪽 상자에 넣어", [("battery_1", "left"), ("battery_2", "left")]),
+        ("건전지를 왼쪽에", [("battery_1", "left"), ("battery_2", "left")]),
+        ("배터리 하나만 오른쪽에 넣어", [("battery_1", "right")]),
+        ("AA 건전지 1개 우측으로", [("battery_1", "right")]),
+        ("종이컵을 오른쪽 상자에 옮겨", [("paper_cup_1", "right")]),
+        ("컵은 오른쪽, 큐브는 왼쪽", [("paper_cup_1", "right"), ("wood_cube_1", "left")]),
+        ("불량품은 전부 왼쪽에 넣어", [("vita500_1", "left"), ("pingpong_ball_1", "left")]),
+        ("정상 제품은 오른쪽에 넣고 불량은 왼쪽에", "refuse"),          # 7개 = 14단계 > 상한 8 (물체 4개)
+        ("정상 병은 오른쪽에 넣고 불량은 왼쪽에", [("vita500_2", "right"), ("vita500_1", "left"), ("pingpong_ball_1", "left")]),
+        ("뚜껑 없는 병을 왼쪽에 버려", [("vita500_1", "left")]),
+        ("찌그러진 공을 왼쪽에 치워", [("pingpong_ball_1", "left")]),
+        ("병을 전부 오른쪽에", [("vita500_1", "right"), ("vita500_2", "right")]),
+        ("정상 병만 오른쪽에", [("vita500_2", "right")]),
+        ("큐브 먼저 왼쪽에 넣고 그다음 컵을 오른쪽에", [("wood_cube_1", "left"), ("paper_cup_1", "right")]),
+        ("공을 오른쪽에 넣고, 나머지 불량은 왼쪽에", [("pingpong_ball_1", "right"), ("vita500_1", "left")]),
+        ("건전지 하나는 오른쪽에, 나머지 건전지는 왼쪽에", [("battery_1", "right"), ("battery_2", "left")]),
+        ("지우개를 왼쪽에 넣어", "refuse"),
+        ("건전지 3개를 왼쪽에", "refuse"),
+        ("건전지를 치워", "clarify"),
+        ("왼쪽에 넣어", "clarify"),
+        ("큐브를 병 위에 쌓아", "refuse"),
+        ("탁구공이 있으면 왼쪽에 넣고 지우개가 있으면 오른쪽에 넣어", [("pingpong_ball_1", "left")]),
+        ("병 말고 나머지 정상품을 오른쪽에", [("battery_1", "right"), ("battery_2", "right"), ("paper_cup_1", "right"), ("wood_cube_1", "right")]),
+        ("기본 자세로 돌아가", [(None, None)]),
+        ("원목큐브와 종이컵을 왼쪽에 넣어", [("wood_cube_1", "left"), ("paper_cup_1", "left")]),
+    ]
+    bad = []
+    for text, want in cases:
+        out = rp.plan(text, SCENE)
+        got = pairs(out)
+        if want == "refuse" and out["status"] == "refuse":
+            continue
+        if want == "clarify" and out["status"] == "clarify":
+            continue
+        if got != want:
+            bad.append((text, got, out.get("question") or out.get("reason")))
+    check("규칙 파서: L3 문형 %d개" % len(cases), not bad, "; ".join("%s -> %s %s" % b for b in bad) if bad else "")
+    # 명령 지목 집합
+    m = PL.mentioned_ids("건전지 2개를 왼쪽에", SCENE)
+    check("지목 집합: 건전지 → battery_1,2", m == {"battery_1", "battery_2"}, m)
+    check("지목 집합: 전부 → 제한 없음", PL.mentioned_ids("전부 왼쪽에", SCENE) is None)
+    m = PL.mentioned_ids("불량품은 왼쪽에", SCENE)
+    check("지목 집합: 불량 → 뚜껑 없는 병, 찌그러진 공", m == {"vita500_1", "pingpong_ball_1"}, m)
+
+
+def test_validator():
+    ok, err = VL.validate({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}], "report": "r"},
+                          SCENE, "건전지를 왼쪽에")
+    check("검증: 정상 계획 통과", err is None and VL.pairs(ok) == [("battery_1", "left")], err)
+    cases = [
+        ({"status": "ok", "steps": [{"skill": "pick", "object_id": "eraser_9"}, {"skill": "place", "box": "left"}]}, "없는 물체"),
+        ({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "center"}]}, "left/right"),
+        ({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "pick", "object_id": "battery_2"}, {"skill": "place", "box": "left"}]}, "place 가 없음"),
+        ({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}] * 2}, "두 번"),
+        ({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}] * 5}, "상한"),
+        ({"status": "ok", "steps": [{"skill": "push", "object_id": "battery_1"}]}, "skill"),
+        ({"status": "clarify", "steps": []}, "question"),
+        ({"status": "maybe"}, "status"),
+        ("not a dict", "JSON"),
+    ]
+    bad = []
+    for plan, word in cases:
+        _, err = VL.validate(plan, SCENE)
+        if not err or word not in err:
+            bad.append((word, err))
+    check("검증: 형식·의미 오류 %d종" % len(cases), not bad, bad)
+    _, err = VL.validate({"status": "ok", "steps": [{"skill": "pick", "object_id": "paper_cup_1"}, {"skill": "place", "box": "left"}]}, SCENE, "건전지를 왼쪽에")
+    check("검증: 명령이 지목하지 않은 물체 거부", err is not None and "지목" in err, err)
+    out, err = VL.validate({"status": "clarify", "question": "어디에?"}, SCENE)
+    check("검증: clarify 통과", err is None and out["status"] == "clarify")
+
+
+def test_scene(cfg):
+    P = C.load_pick()
+    import sim_world
+    world = sim_world.SimWorld(dict(cfg, sim=dict(cfg["sim"], jitter_px=0.0, scene=[["battery", -40, 200], ["battery", 60, 220], ["paper_cup", 0, 260]])))
+    items = C.analyse(world.detect(), C.Rules(A.ALL_RULE), cfg, world.render())
+    scene = PL.scene_from_items(items, dict(cfg, cells={"P1": [-150, 150, -50, 300], "P2": [-50, 150, 50, 300], "P3": [50, 150, 150, 300]}))
+    ids = [o["id"] for o in scene["objects"]]
+    check("장면 JSON: 같은 클래스 _1,_2 와 칸", ids == ["battery_1", "battery_2", "paper_cup_1"] and scene["objects"][0]["cell"] in ("P2", "P1", "P3"),
+          "%s %s" % (ids, [o.get("cell") for o in scene["objects"]]))
+    check("장면 JSON: 요약 문장", "건전지 2개" in scene["summary"] and "종이컵 1개" in scene["summary"], scene["summary"])
+    check("장면 JSON: items 에 id 가 붙음", all(it.get("id") for it in items))
+
+
+def test_walls(cfg):
+    P = C.load_pick()
+    import sim_world
+    world = sim_world.SimWorld(dict(cfg, sim=dict(cfg["sim"], jitter_px=0.0, scene=[["battery", 0, 220]])))
+    items = C.analyse(world.detect(), C.Rules(A.ALL_RULE), cfg, world.render())
+    it = items[0]
+    spec = dict(it["spec"], box="left")
+    me = dict(it, spec=spec)
+    _, safe0 = C.clearance(me, [me], cfg)
+    walls = SB.wall_items(cfg, it["gp"], cfg["clearance"]["neighbor_mm"])
+    why, safe1 = C.clearance(me, [me] + walls, cfg)
+    g = SB.box_geom(cfg)
+    check("상자 벽: clearance 가 벽을 넘는 높이로 올림", why is None and safe1 >= spec["z"] + g["wall_h"] + cfg["clearance"]["margin_mm"] and safe1 > safe0,
+          "safe %.0f -> %.0f (z %.0f + 벽 %d + 여유 %d)" % (safe0, safe1, spec["z"], g["wall_h"], cfg["clearance"]["margin_mm"]))
+    n = len(P.BOX_SLOTS)
+    cl = [SB.slot_clearance(cfg, "left", k, 20.0) for k in range(n)]
+    check("상자 자리 여유: 가운데 자리가 가장 넉넉", cl[0] == max(cl) and cl[0] == 20.0, cl)
+    check("놓기 높이 검사: 병(drop 160, z 112) 통과", SB.drop_check(cfg, dict(drop=160, z=112)) is None)
+    check("놓기 높이 검사: 바닥에 닿는 값 거부", SB.drop_check(cfg, dict(drop=12, z=10)) is not None)
+    # 벽 근처 집는 점: 이웃 검사로 미뤄지지 않음
+    near = dict(it, gp=(45 + 60 - 5, 215 - 45, "중심"), xy=(45 + 60 - 5, 215 - 45), spec=spec)
+    walls = SB.wall_items(cfg, near["gp"], cfg["clearance"]["neighbor_mm"])
+    why, _ = C.clearance(near, [near] + walls, cfg)
+    check("상자 벽: 집는 점이 벽 옆이어도 '그것부터' 로 미루지 않음", why is None, why)
+
+
+def test_heights(cfg):
+    import numpy as np
+    import motion_stereo as ms
+    h = np.full((60, 60), 0.0, np.float32)           # x -150..150, y 0..300, 5 mm
+    h[44:50, 28:34] = 70.0                           # (X -10..20, Y 220..250) 컵 높이
+    h[20:23, 10:12] = 40.0                           # 미검출 장애물 (X -100, Y 105) - 작업 영역 밖
+    h[36:40, 50:54] = 35.0                           # 미검출 장애물 (X 100..120, Y 180..200)
+    h[5, 5] = np.nan
+    hm = ms.HeightMap(-150.0, 0.0, 5.0, h, np.ones_like(h, np.int32))
+    scfg = dict(cfg, stereo=dict(cfg["stereo"], enabled=True))
+    items = [dict(cls="paper_cup", base="paper_cup", status="normal", mat=(5.0, 235.0), xy=(235.0, -5.0), h=71.0, ok=True, gp=(1, 1, ""), spec={}, score=1,
+                  box=None, guessed=False, cap_unknown=False, cap=None, dest=None, note="", cost=None),
+             dict(cls="battery", base="battery", status="normal", mat=(-100.0, 250.0), xy=(250.0, 100.0), h=14.0, ok=True, gp=(1, 1, ""), spec={}, score=1,
+                  box=None, guessed=False, cap_unknown=False, cap=None, dest=None, note="", cost=None)]
+    added = SB.apply_heights(items, hm, scfg)
+    check("높이 덮어쓰기: 컵 71 → 실측 70", abs(items[0]["h"] - 70.0) < 1 and items[0].get("h_class") == 71.0, items[0]["h"])
+    check("높이 덮어쓰기: 관측 셀 0 mm 인 건전지는 상수 유지", items[1]["h"] == 14.0, items[1]["h"])
+    obs = [i for i in items if i["cls"] == "obstacle"]
+    check("미검출 장애물: 작업 영역 안 덩어리 1개만 추가", added == 1 and len(obs) == 1 and abs(obs[0]["mat"][0] - 110) < 10 and abs(obs[0]["h"] - 35) < 1,
+          [(o["mat"], o["h"]) for o in obs])
+    e, hh = SB.cell_empty(hm, (5, 235), scfg)
+    e2, _ = SB.cell_empty(hm, (-100, 250), scfg)
+    check("자리 비었나: 컵 자리 False, 빈 자리 True", e is False and e2 is True, (hh, e, e2))
+    check("높이 맵 없음: 아무것도 바꾸지 않음", SB.apply_heights(items, None, scfg) == 0)
+    # 장애물이 clearance 에 반영되는지
+    P = C.load_pick()
+    spec = dict(P.OBJ["battery"], box="right")
+    me = dict(items[1], spec=spec, gp=(250.0, 100.0, "중심"))
+    _, safe = C.clearance(me, [me] + obs, cfg)
+    check("미검출 장애물 위를 지나면 이동 높이 올림", safe >= spec["z"] + 35 + cfg["clearance"]["margin_mm"], safe)
+
+
+class FakeLLM(object):
+    """로컬 HTTP 서버: 받은 명령에 따라 정해진 답. delay 로 시간 초과 흉내."""
+    def __init__(self):
+        from http.server import HTTPServer, BaseHTTPRequestHandler
+        srv = self
+        self.calls = []
+        self.answer = None
+        self.delay = 0.0
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+                srv.calls.append(body)
+                time.sleep(srv.delay)
+                ans = srv.answer(body) if callable(srv.answer) else srv.answer
+                out = json.dumps({"choices": [{"message": {"content": ans}}]}).encode("utf-8")
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(out)))
+                    self.end_headers()
+                    self.wfile.write(out)
+                except (BrokenPipeError, ConnectionResetError):     # 클라이언트가 시간 초과로 끊음
+                    pass
+
+            def log_message(self, *a):
+                pass
+        self.httpd = HTTPServer(("127.0.0.1", 0), H)
+        self.url = "http://127.0.0.1:%d/v1/chat/completions" % self.httpd.server_port
+        self.t = threading.Thread(target=self.httpd.serve_forever)
+        self.t.daemon = True
+        self.t.start()
+
+    def close(self):
+        self.httpd.shutdown()
+
+
+def test_llm(cfg):
+    f = FakeLLM()
+    try:
+        lcfg = dict(cfg, llm=dict(cfg["llm"], url=f.url, model="fake", timeout_s=1.0))
+        f.answer = json.dumps({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}], "report": "건전지 1개"})
+        out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, lcfg)
+        check("LLM: 응답을 그대로 계획으로", info["source"] == "llm" and VL.pairs(out) == [("battery_1", "left")], (info, out))
+        msgs = f.calls[-1]["messages"]
+        check("LLM: 시스템 프롬프트 + few-shot %d개 + 명령" % len(PL.FEWSHOT), len(msgs) == 2 + 2 * len(PL.FEWSHOT) and "battery_1" in msgs[-1]["content"])
+        f.answer = "```json\n" + f.answer + "\n```"
+        out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, lcfg)
+        check("LLM: ``` 울타리 벗김", info["source"] == "llm" and out["status"] == "ok")
+        f.delay = 2.0
+        t0 = time.time()
+        out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, lcfg)
+        check("LLM: %.0f초 초과 → 규칙 파서로 전환" % 1.0, info["source"] == "rules" and info["error"] and VL.pairs(out) == [("battery_1", "left")] and time.time() - t0 < 1.8,
+              "%s %.1f초" % (info, time.time() - t0))
+        f.delay = 0.0
+        f.answer = "이건 JSON 이 아님"
+        out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, lcfg)
+        check("LLM: JSON 아님 → 규칙 파서", info["source"] == "rules")
+        out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, dict(lcfg, llm=dict(lcfg["llm"], backend="rules")))
+        check("backend rules: LLM 을 부르지 않음", info["source"] == "rules" and len(f.calls) == 4, len(f.calls))
+        # 검증 실패 → 이유를 붙여 재계획 (feedback 이 마지막 메시지에 들어감)
+        f.answer = json.dumps({"status": "ok", "steps": [{"skill": "pick", "object_id": "paper_cup_1"}, {"skill": "place", "box": "left"}]})
+        out, info = PL.plan("건전지를 왼쪽에", SCENE, lcfg)
+        _, err = VL.validate(out, SCENE, "건전지를 왼쪽에")
+        out2, _ = PL.plan("건전지를 왼쪽에", SCENE, lcfg, feedback=err)
+        check("재계획: 검증 오류가 LLM 에 전달됨", err and "validation_error" in f.calls[-1]["messages"][-1]["content"], err)
+        ok, dt = PL.warmup(lcfg)
+        check("예열 호출", ok is True)
+    finally:
+        f.close()
+
+
+def test_sim_agent(cfg, quick=False):
+    import sim_world
+    # 자리는 sim_world.SLOTS 와 같은 곳 (가상 검출 오차가 작고 check_traj 를 지난다). 건전지는 낮아서 일부 자리에서 '내려가기' 끝 높이가
+    # 5 mm 아래로 나오는데(pick_yolo 특성) 그 자리는 피했다
+    scene = [["battery", -55, 215], ["battery", 5, 210], ["paper_cup", 0, 270], ["defect_dent", -60, 275], ["wood_cube", 40, 282]]
+    scfg = dict(cfg, sim=dict(cfg["sim"], scene=scene, jitter_px=0.0), llm=dict(cfg["llm"], backend="rules"), retries=1)
+    world = sim_world.SimWorld(scfg)
+    logs = []
+
+    def log(t):
+        logs.append(t)
+        print("      " + t, flush=True)
+    ag = A.Agent(scfg, "sim", world, lambda: sim_world.SimDetector(world), log, speed=30.0, tscale=8.0, world=world)
+    ag.start(warm=False)
+    try:
+        rec = ag.run_command("건전지 2개를 왼쪽 상자에 넣고 종이컵은 오른쪽에", stereo=False)
+        res = rec["result"]
+        got = [(r["id"], r["result"]) for r in res]
+        check("가상 장면: 건전지 2개 왼쪽, 종이컵 오른쪽 (%.0f초)" % rec["latency_s"]["total"],
+              rec["plan"]["status"] == "ok" and got == [("battery_1", "ok"), ("battery_2", "ok"), ("paper_cup_1", "ok")]
+              and world.in_box(0, "left") and world.in_box(1, "left") and world.in_box(2, "right"),
+              (rec["errors"], [(r["id"], r["result"], r.get("why")) for r in res]))
+        check("보고 문장", "건전지 2개를 왼쪽 상자에" in rec["sentence"] and "종이컵을 오른쪽 상자에" in rec["sentence"], rec["sentence"])
+        check("기록: objects·plan·latency", rec["objects"] and rec["plan"] and rec["latency_s"].get("execute"), rec["latency_s"])
+        check("step 순서대로 실행 (비용순 아님)", [r["id"] for r in res] == ["battery_1", "battery_2", "paper_cup_1"], [r["id"] for r in res])
+        rec = ag.run_command("공을 치워", stereo=False)
+        check("되묻기: 팔이 움직이지 않음", rec["plan"]["status"] == "clarify" and not rec["result"] and "질문" in rec["sentence"], rec["sentence"])
+        rec = ag.run_command("지우개를 왼쪽에", stereo=False)
+        check("거부: 장면에 없는 물체", rec["plan"]["status"] == "refuse" and not rec["result"], rec["sentence"])
+        if not quick:
+            # 물리 검사 실패 단계는 건너뛰고 나머지는 실행: 큐브의 계획만 실패하게 만든다
+            orig = ag.plan_pick
+
+            def patched(it, box, log=True):
+                if it.get("id") == "wood_cube_1":
+                    return "시험용: 경로 검사 실패", None, None
+                return orig(it, box, log)
+            ag.plan_pick = patched
+            rec = ag.run_command("찌그러진 공을 왼쪽에 버리고 큐브는 오른쪽에", stereo=False)
+            ag.plan_pick = orig
+            res = rec["result"]
+            check("물리 검사 실패 단계 건너뜀: 찌그러진 공(막힐 때까지 닫기) 왼쪽 ok, 큐브 skip",
+                  [(r["id"], r["result"]) for r in res] == [("pingpong_ball_1", "ok"), ("wood_cube_1", "skip")] and "실패" in rec["sentence"],
+                  [(r["id"], r["result"], r.get("why")) for r in res])
+            rec = ag.run_command("전부 왼쪽에", stereo=False)
+            check("남은 큐브 → 왼쪽", [(r["id"], r["result"]) for r in rec["result"]] == [("wood_cube_1", "ok")] and world.in_box(4, "left"), rec["sentence"])
+            rec = ag.run_command("전부 왼쪽에", stereo=False)
+            check("남은 물체 없음 → 거부", rec["plan"]["status"] == "refuse" and "옮길 물체가 없" in rec["sentence"], rec["sentence"])
+        # 스테레오 계획 검사 (팔 안 움직임): 가짜 팔에서는 execute=False 라 None 이지만 경로 검사는 지난다
+        hm = SB.scan(ag.run, world, dict(scfg, stereo=dict(scfg["stereo"], enabled=True)), log, execute=False)
+        check("스테레오 스캔 계획 검사 통과 (가짜 팔, 이동 없음)", hm is None and any("계획 검사 통과" in l for l in logs))
+    finally:
+        ag.close()
+
+
+def main():
+    quick = "--quick" in sys.argv
+    cfg = A.load_config()
+    C.load_pick()
+    C.apply_config(cfg)
+    test_rules()
+    test_validator()
+    test_scene(cfg)
+    test_walls(cfg)
+    test_heights(cfg)
+    test_llm(cfg)
+    test_sim_agent(cfg, quick)
+    print("\n%d/%d 통과" % (N_OK, N_ALL))
+    return 0 if N_OK == N_ALL else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

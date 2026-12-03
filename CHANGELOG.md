@@ -2,6 +2,15 @@
 
 ## 2026-12-04
 
+### 추가
+- `vla_agent/`(신규): VLA 대회 실행기. `VLA_pipeline_v2.md` 의 6단계(관측 → LLM 계획 → 검증 → 구동 → 확인 → 보고)를 `agent.py` 가 돌리고, LLM 은 물체 id 와 left/right 만 정한다.
+  - **구동 라이브러리는 `~/src/l2_sort_v2/sort_core.py` 로 고정**(사용자 결정 2026-12-04)하고 수정 없이 import 한다. 워크스페이스 `DOFBOT_YU_VLA_v02/l2_sort_v2/sort_core.py` 와 diff 한 결과 구동부(TrajRunner, FlowRunner, write6_fine, close_until_blocked, _dropped, blend_path, profile, MOTION, GRIP_FEEL)는 같고(둘 다 11-28 커밋 7633bb1 기반, sort_config.json 도 같음), v02 에만 있는 것은 `load_pick` 의 DRY-RUN Arm_Lib 가림 제거와 `look_plan` → `path_to_look`/`photo_pose` 분리뿐이다. 이 둘은 옮기지 않았다.
+  - `SortWorker.do_sort`·`plan_next` 는 쓰지 않고 그 안의 호출(`snapshot` → `analyse`, `clearance` → `grasp_point` → `plan_path` → `with_orders` → `check_traj`, `run_plan(TrajRunner, feel_for)`, `look_plan`, `same_object`)을 계획의 step 순서대로 부른다. 구동·안전 검사는 호출만 하고 다시 구현하지 않았다.
+  - `planner.py`: 장면 JSON(같은 클래스 `_1, _2`), 별칭표·few-shot 9개 시스템 프롬프트, OpenAI 호환 chat/completions 호출(팀 규약 환경 변수 `DOFBOT_LLM_URL/MODEL/KEY`, `timeout_s` 3초), 응답 실패·시간 초과·JSON 아님이면 규칙 파서(`RulePlanner`: 별칭·개수·하나만·전부·나머지·먼저/그다음·있으면·빼고)로 전환. `validator.py`: 형식·의미(enum, pick→place 짝, 중복, 8단계 상한, 명령이 지목한 물체 집합 ⊆).
+  - `stereo_bridge.py`: 스테레오 스캔(1번 회전 ±8° 세 쌍, 중심 −18/0/18, `stereo_capture.merge_scan --axis-fit` 과 같은 파일 형식·계산)을 `TrajRunner`+`run_plan` 으로 움직여 높이 맵을 만들고, 물체 `h` 를 실측으로 덮어쓰기, 미검출 장애물을 items 에 추가, 자리 비었나(`cell_empty`), 상자 벽을 `clearance` 가 보는 물체 항목으로 끼워 넣기(`wall_items`), 상자 자리 벽 여유(`slot_clearance`), 놓기 높이 검사(`drop_check`). `stereo.enabled: false`(기본)면 높이는 `sort_core.DIM` 상수로 기존과 같다.
+  - 설계안과 다른 점: (1) 스테레오 자세는 설계안의 2·3·4번 A/B 가 아니라 12-03 실물에서 정한 1번 회전(yaw) 방식. (2) 물리 검사(경로·간섭·자리)에 걸린 단계는 전체를 거부하지 않고 그 단계만 건너뛰고 나머지를 실행한다(하나도 못 하면 거부). (3) 놓기 높이는 "drop ≥ 벽 높이 + 매달린 길이 + 여유" 대신 "물체 바닥이 상자 바닥 위 `floor_clear` 이상" 으로 검사한다(설계안 식은 비타500·종이컵의 실측값을 막는다). 벽을 넘는 높이는 벽 항목으로 `safe` 가 올라가 보장된다. (4) `stereo.verify`(기본 false)를 켜야 옮긴 뒤 자리 확인에 재스캔을 쓴다(명령당 시간).
+  - 시험: `vla_agent/selftest_agent.py` 40/40(Jetson Python 3.6, 가짜 팔·가상 장면·가짜 LLM 서버: 규칙 파서 L3 문형 25개, 검증 오류 9종, 장면 JSON, 상자 벽으로 이동 높이 80 → 85, 높이 맵 덮어쓰기·미검출 장애물·자리 확인, LLM 응답·울타리·시간 초과 전환·재계획 피드백, 가상 장면에서 건전지 2개 왼쪽·종이컵 오른쪽을 step 순서대로, 되묻기·거부는 팔 안 움직임, 물리 검사 실패 단계 건너뜀, 찌그러진 공 막힐 때까지 닫기). 실제 카메라 + YOLO + 가짜 팔(dry) 로 명령 2개 실행(누운 비타500 검출, 건전지 명령 거부·병 명령 계획). `l2_sort_v2/selftest_sort.py --step` 은 87/88 로 이 작업 전과 같다(실패 1건은 누운 병 판정 시험, 미커밋 calib 변경 상태에서 기존 실패). **미시험: 실제 팔 구동(`--execute`), 실제 팔 스테레오 스캔(`scan`), 실제 LLM 연결.**
+
 ### 변경
 - `motion_stereo/stereo_capture.py` `--axis-fit` 이 `--scan` 촬영 직후의 합치기에도 적용된다(`merge_scan(out_dir, axis_fit)`). 작업 영역을 X ±150, Y 150~300 으로 정해(Y 150 아래는 불필요, 사용자 확인) 스캔을 `--scan=-18,0,18 --axis-fit` 세 쌍으로 줄였다. 01:25 여섯 쌍 스캔의 쌍을 골라 합쳐 본 결과 작업 영역 관측 셀 6쌍 79 % → 3쌍 70 %(Y 150~200 81 %, Y 200~300 95 %), 테이블 RMS 5.7 mm 로 같았다. Y 100~150 은 관측 자세 시야 밖(가운데 쌍은 Y 168 부터)이라 6쌍으로도 31 % 뿐이다.
   - 실물(01:50, 서보 1번 64~116°, 관측 자세 복귀, 이상 없음): 촬영 10초, 명령 전체 25초(이전 6쌍 약 55초). 세 쌍 평탄 82~89 %, 작업 영역 관측 70.2 %, RMS 5.8 mm 로 예측과 같음. 01:25 스캔은 `runs/scan_20261204_0125_6centers/`(미커밋)에 보관.

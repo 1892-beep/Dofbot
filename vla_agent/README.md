@@ -1,0 +1,80 @@
+# vla_agent — DOFBOT VLA 대회 실행기 (2026-12-04)
+
+`VLA_pipeline_v2.md` 의 6단계(OBSERVE → PLAN → VALIDATE → EXECUTE → CHECK → REPORT)를 돌리는 실행기.
+LLM 은 "무엇을 어디로 어떤 순서로" 만 정하고(물체 id + left/right), 기하 계산과 구동은 기존 코드가 맡는다.
+
+## 구동 라이브러리 (결정 2026-12-04)
+
+- **`~/src/l2_sort_v2/sort_core.py` 를 수정 없이 import 한다.** 워크스페이스 `DOFBOT_YU_VLA_v02/l2_sort_v2/sort_core.py` 는 참고만 하고 import·복사하지 않는다.
+  두 파일의 구동부(TrajRunner, FlowRunner, write6_fine, close_until_blocked, _dropped, blend_path, profile, MOTION, GRIP_FEEL)는 같다(11-28 커밋 기준 diff).
+  v02 에만 있는 것은 `load_pick` 의 DRY-RUN Arm_Lib 가림 제거와 `look_plan` 을 `path_to_look`/`photo_pose` 로 나눈 것뿐이다.
+- `SortWorker.do_sort` 의 루프(규칙 글 → 비용순 자동 선택, `plan_next`)는 쓰지 않는다. 같은 함수들을 LLM 계획의 step 순서대로 부른다:
+  `VisionThread.snapshot` → `analyse` → (`clearance` → `grasp_point` → `plan_path` → `with_orders` → `check_traj`) → `run_plan(TrajRunner, feel_for)` → `same_object` 로 자리 확인.
+  `look_plan`·`at_look`·`fake_arm_factory`·`Rules`·`load_config`·`apply_config` 도 그대로 쓴다.
+- sort_core 에 없는 것(높이 덮어쓰기, 자리 비었나, 상자 벽, 상자 자리 여유, LLM, 규칙 파서, 검증)은 이 폴더에 있다.
+
+## 파일
+
+| 파일 | 내용 |
+|---|---|
+| `agent.py` | `Agent` (6단계, 타이머 3분, 재시도, JSONL 기록, 보고 문장) + CLI |
+| `planner.py` | 장면 JSON(`scene_from_items`), 시스템 프롬프트·few-shot, OpenAI 호환 LLM 호출, 규칙 파서(`RulePlanner`), 명령 지목 집합(`mentioned_ids`) |
+| `validator.py` | 형식·의미 검사 (enum, pick→place 짝, 중복, 8단계 상한, 명령 지목 집합 ⊆) |
+| `stereo_bridge.py` | 스테레오 스캔(`scan`: 1번 회전 세 쌍 → `stereo_capture.merge_scan`), `apply_heights`, `cell_empty`, 상자 벽 `wall_items`, 자리 여유 `slot_clearance`, `drop_check` |
+| `agent_config.json` | `stereo`, `box_geom`, `llm`, `cells` (sort_config.json 위에 덮어씀) |
+| `selftest_agent.py` | 팔·카메라 없이 가짜 팔·가상 장면·가짜 LLM 서버로 전체 흐름 시험 |
+| `runs/` | 기록(JSONL, 스테레오 결과). git 에 올라가지 않음 |
+
+## 실행
+
+```bash
+cd ~/src/vla_agent
+python3 selftest_agent.py                      # 자체 시험
+python3 agent.py --sim --no-llm --command "건전지 2개를 왼쪽에 넣어"   # 가상 장면 + 가짜 팔
+python3 agent.py                               # 실제 카메라 + 가짜 팔 (dry): 계획까지만 실제, 구동은 가짜
+python3 agent.py --execute                     # 실제 팔. 명령을 입력하면 한 번에 한 명령 (빈 줄이면 종료)
+python3 agent.py --execute --stereo            # 명령 앞에 스테레오 스캔(약 25초 + 계산)도 한다
+```
+- 실제 팔은 `--execute` 가 있어야 움직이고, 처음에 확인을 받는다. 관측 자세가 아니면 첫 명령 때 관측 자세로 먼저 간다(팔 주변을 비운다).
+- Ctrl+C 는 정지 요청: 읽은 위치에 멈춘다.
+- LLM: 환경 변수 `DOFBOT_LLM_URL`(chat/completions 전체 주소, HTTPS 또는 로컬 HTTP), `DOFBOT_LLM_MODEL`, 필요하면 `DOFBOT_LLM_KEY`.
+  없거나 `llm.timeout_s`(3초)를 넘기거나 JSON 이 아니면 규칙 파서로 넘어가고 기록에 `plan_source` 로 남는다. `--no-llm` 이면 처음부터 규칙 파서.
+
+## 단계별 동작
+
+1. **OBSERVE** `observe()`: 관측 자세 확인(아니면 `look_plan` 으로 이동) → (`--stereo` 또는 `stereo.enabled`) `stereo_bridge.scan` → `detect()`(`snapshot(3)`) → `apply_heights` → 장면 JSON.
+   같은 클래스는 `battery_1, _2`(매트 Y 큰 순). `cells` 를 설정하면 P1~P6 같은 칸 이름이 붙는다.
+2. **PLAN** `plan()`: LLM → 실패 시 규칙 파서. 출력 `{"status": ok|clarify|refuse, "steps": [pick/place/go_home…], "question", "reason", "report"}`.
+3. **VALIDATE** `validate()`: `validator.validate`(형식·의미) → 물체마다 `plan_pick`(물리: clearance+상자 벽, 놓기 높이, 상자 자리 여유, plan_path, check_traj).
+   형식·의미 오류는 이유를 붙여 LLM 에 한 번 재계획을 청하고, 그래도 안 되면 refuse.
+   **물리 검사에 걸린 단계는 그 단계만 건너뛰고(이유 기록) 나머지를 실행한다.** 하나도 못 하면 refuse. (설계안은 전체 재계획이지만 부분 수행이 득점에 낫다고 보고 이렇게 했다.)
+4. **EXECUTE** `execute()`: step 순서대로 `pick_place`(= `run_plan` 한 번: 물체 위 → 내려가기 → 집기(막힐 때까지 닫기) → 상자 → 놓기 → 관측 자세).
+   남은 시간이 30초 미만이면 시작하지 않는다. 집기 뒤 서보6 이 `close_max` 끝까지 갔으면 `grip_doubt` 로 기록.
+5. **CHECK** `verify()`: 관측 자세에서 재검출 → 원래 자리(30 mm)에 같은 품목이 없으면 성공(`same_object`). `stereo.verify` 가 true 면 재스캔해 그 자리 셀 높이 < `obstacle_mm` 도 본다.
+   실패하면 재관측 결과에서 같은 자리 또는 같은 품목의 가장 가까운(계획에 없는) 물체로 재시도(`retries`+1 회, 최대 3회).
+6. **REPORT**: 한 문장("건전지 2개를 왼쪽 상자에, 종이컵을 오른쪽 상자에 옮겼습니다. 실패: …") + `runs/agent_날짜.jsonl` 한 줄
+   (`t, mode, command, objects, plan, plan_source, errors, latency_s{observe, plan, execute, total}, stereo, result, sentence`).
+
+## 상자 벽·자리 (`box_geom`)
+
+- 벽은 `wall_items` 가 상자 둘레 10 mm 간격 점으로 만들어 `clearance` 의 "들고 가는 길의 키 큰 물체" 로 넣는다 → 들고 가는 높이 `safe ≥ z + wall_h + margin_mm`.
+  집는 점에서 `neighbor_mm` 안의 벽 점은 빼서 "바로 옆에 키 큰 물체 - 그것부터" 로 미루지 않게 한다.
+- 자리(`BOX_SLOTS`)는 벽까지 여유(`slot_clearance`)가 `margin` 이상인 것을 적게 쓴 순으로 고른다. 모두 모자라면 여유가 가장 큰 자리를 쓰고 경고를 남긴다.
+  현재 값(안쪽 120×80, 여유 15)으로는 가운데 자리만 여유 15 를 넘는다. **상자 실측값으로 고친다.**
+- 놓기 높이는 "물체 바닥(drop − z)이 상자 바닥 위 `floor_clear` 이상" 으로 검사한다. 설계안의 "drop ≥ wall_h + 매달린 길이 + 여유" 는 비타500(drop 160, z 112)·종이컵(120, 60)을 막으므로 쓰지 않았다. 벽을 넘는 높이는 위 safe 가 보장한다.
+
+## 스테레오 (`stereo`)
+
+- 자세: 설계안의 2·3·4번 A/B 는 2026-12-03 실물에서 3번 하우징 간섭·2번 유격으로 실패해 **1번 회전 ±8°** 로 바뀌었다(`motion_stereo/stereo_capture.py`, `MODE="yaw"`).
+  스캔은 2026-12-04 결정대로 중심 −18/0/18 세 쌍, `--axis-fit`. 실물 25초(촬영 10초) + 계산.
+- `scan` 은 1번만 바뀌는 관절 보간 계획을 `with_orders → check_traj → run_plan`(TrajRunner) 로 보내고, 쌍마다 A/B 프레임을 `camera.latest()` 의 새 프레임으로 받아
+  `runs/stereo_<시각>/scan/c±NN/{A.jpg, B.jpg, poses.json}` 에 stereo_capture 와 같은 형식으로 저장한 뒤 `merge_scan(axis_fit)` 으로 높이 맵을 만든다.
+  작업 영역(`bounds`) 관측 셀 비율이 `min_valid` 미만이거나 계산이 실패하면 None → 높이는 `sort_core.DIM` 상수 (동작은 지금과 같음).
+- `apply_heights`: 물체 `h` 를 반지름 18 mm 안 셀의 90 백분위로 덮어쓰고, 작업 영역 안 `obstacle_mm` 넘는 셀 중 검출 물체에서 30 mm 밖의 덩어리(4셀 이상)를 `cls="obstacle"` 항목으로 더해 `clearance` 가 넘게 한다.
+- **미시험: 실제 팔로 `scan` 실행** (stereo_capture.py 의 같은 자세·같은 계산은 12-04 실물 시험을 거쳤다).
+
+## 알려진 점
+
+- 단계 상한 8(물체 4개). 더 많으면 규칙 파서가 refuse 한다.
+- LLM 이 정한 순서를 바꾸지 않는다. 바로 옆(55 mm)에 더 키 큰 물체가 있으면 그 단계는 "그것부터" 이유로 건너뛴다(sort_core 는 미루고 다른 것을 먼저 하지만 여기서는 순서를 지킨다).
+- `l2_sort_v2/selftest_sort.py --step` 은 이 폴더와 무관하게 87/88 (실패 1건은 누운 병 판정 시험, 2026-12-04 기준 기존 상태).

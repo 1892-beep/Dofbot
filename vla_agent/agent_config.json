@@ -1,0 +1,37 @@
+{
+  "_설명": "vla_agent 추가 설정. l2_sort_v2/sort_config.json 위에 덮어쓴다. 밑줄로 시작하는 항목은 설명.",
+  "stereo": {
+    "_설명": "enabled false 면 높이는 sort_core.DIM 상수. centers: 1번 회전 중심(도), yaw: 쌍마다 ±각도. bounds: 작업 영역 매트 [X0, X1, Y0, Y1]. min_valid: 작업 영역 관측 셀 비율 하한. verify: 옮긴 뒤 자리 확인에도 재스캔(명령당 시간이 늘어남)",
+    "enabled": false,
+    "centers": [-18, 0, 18],
+    "yaw": 8,
+    "approach_back": 6,
+    "settle_s": 0.5,
+    "axis_fit": true,
+    "bounds": [-150, 150, 150, 300],
+    "cell_mm": 5,
+    "obstacle_mm": 10,
+    "min_valid": 0.3,
+    "speed": 45,
+    "verify": false
+  },
+  "box_geom": {
+    "_설명": "상자 안쪽 [x 방향, y 방향] mm, 벽 높이, 벽 두께, 자리가 벽에서 떨어져야 하는 여유, 물체 바닥이 상자 바닥 위로 남겨야 하는 여유. 벽은 clearance 에 '키 큰 물체' 로 들어간다",
+    "inner": [120, 80],
+    "wall_h": 60,
+    "wall_t": 5,
+    "margin": 15,
+    "floor_clear": 5
+  },
+  "llm": {
+    "_설명": "backend cloud: 환경 변수 DOFBOT_LLM_URL / DOFBOT_LLM_MODEL / DOFBOT_LLM_KEY 의 OpenAI 호환 chat/completions. 없거나 timeout_s 를 넘으면 규칙 파서(planner.RulePlanner). backend rules 면 처음부터 규칙 파서",
+    "backend": "cloud",
+    "fallback": "rules",
+    "timeout_s": 3.0,
+    "json_mode": true,
+    "max_tokens": 400
+  },
+  "cells": {
+    "_설명": "선택: 매트 칸 이름 → [X0, Y0, X1, Y1] (매트 mm). 있으면 장면 JSON 의 cell 로 쓴다"
+  }
+}

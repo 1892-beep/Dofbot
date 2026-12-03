@@ -1,0 +1,619 @@
+# -*- coding: utf-8 -*-
+"""DOFBOT VLA 대회 실행기 (VLA_pipeline_v2.md 의 6단계): OBSERVE → PLAN → VALIDATE → EXECUTE → CHECK → REPORT.
+
+- 구동 라이브러리는 ~/src/l2_sort_v2/sort_core.py 를 수정 없이 import 한다 (2026-12-04 결정). SortWorker.do_sort 의 루프(규칙 글 → 비용순)는 쓰지
+  않고, 그 안의 호출(VisionThread.snapshot → analyse, clearance, plan_path → with_orders → check_traj, run_plan(TrajRunner, feel_for), look_plan,
+  same_object 로 자리 확인)을 LLM 계획의 step 순서대로 부른다. plan_next 는 쓰지 않는다.
+- 높이 덮어쓰기·자리 비었나·상자 벽은 여기(stereo_bridge)에서 처리한다. stereo.enabled 가 false 면 높이는 sort_core.DIM 상수이고 동작은 sort_ui 와 같다.
+- 팔은 --execute 가 있어야 움직인다. --sim 은 가상 장면 + 가짜 팔, 둘 다 없으면 실제 카메라 + 가짜 팔(dry).
+
+사용:
+  python3 agent.py --sim --command "건전지 2개를 왼쪽에 넣어"       # 가상 장면으로 전체 흐름
+  python3 agent.py --execute                                          # 실제 팔. 명령을 입력하면 한 번에 한 명령
+  python3 agent.py --execute --stereo                                 # 명령 앞에 스테레오 스캔(높이 맵)도 한다
+환경 변수 DOFBOT_LLM_URL / DOFBOT_LLM_MODEL / DOFBOT_LLM_KEY 가 없으면 규칙 파서만 쓴다.
+Python 3.6.
+"""
+from __future__ import print_function
+import argparse
+import json
+import math
+import os
+import signal
+import sys
+import threading
+import time
+
+try:
+    import queue
+except ImportError:                                  # pragma: no cover
+    import Queue as queue
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.dirname(HERE)
+for _p in (os.path.join(SRC, "l2_sort_v2"), HERE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import sort_core as C          # noqa: E402  ~/src/l2_sort_v2 (구동 라이브러리, 수정하지 않음)
+import stereo_bridge as SB     # noqa: E402
+import planner as PL           # noqa: E402
+import validator as VL         # noqa: E402
+
+CONFIG_PATH = os.path.join(HERE, "agent_config.json")
+RUNS = os.path.join(HERE, "runs")
+TIME_BUDGET_S = 180.0          # 명령당 3분
+PICK_ESTIMATE_S = 30.0         # 물체 하나 옮기는 데 잡는 시간 (남은 시간이 이보다 적으면 시작하지 않는다)
+MAX_RETRIES = 2
+ALL_RULE = "모든 제품은 우측"   # analyse 가 모든 물체에 집는 점을 계산하게 하는 규칙 글 (상자는 LLM 계획이 정한다)
+
+
+def load_config(path=None):
+    """l2_sort_v2/sort_config.json 위에 agent_config.json(stereo, box_geom, llm, cells …)을 덮어쓴다."""
+    cfg = C.load_config()
+    path = path or CONFIG_PATH
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            user = json.load(f)
+        for k, v in user.items():
+            if k.startswith("_"):
+                continue
+            if isinstance(v, dict) and isinstance(cfg.get(k), dict) and k != "objects":
+                cfg[k].update(v)
+            else:
+                cfg[k] = v
+    cfg.setdefault("stereo", {})
+    cfg.setdefault("box_geom", {})
+    cfg.setdefault("llm", {})
+    return cfg
+
+
+class Agent(object):
+    """mode: "execute" 실제 팔 / "dry" 실제 카메라 + 가짜 팔 / "sim" 가상 장면 + 가짜 팔"""
+
+    def __init__(self, cfg, mode, camera, make_detector, log=None, speed=30.0, tscale=1.0, world=None, start_pose=None):
+        self.cfg, self.mode, self.camera, self.world = cfg, mode, camera, world
+        self.log = log or (lambda t: print(time.strftime("%H:%M:%S  ") + t, flush=True))
+        self.speed, self.tscale = min(C.SPEED_MAX, float(speed)), (tscale if mode == "sim" else 1.0)
+        self.start_pose = start_pose
+        self.stop = threading.Event()
+        self.events = queue.Queue()
+        self.rules = C.Rules(ALL_RULE)
+        self.vision = C.VisionThread(camera, make_detector, lambda: self.rules, cfg, self.events)
+        self.run = None
+        self.hm = None
+        self.items, self.scene_items = [], []
+        self.scene = None
+        self.slot_uses = {"left": [0] * len(C.load_pick().BOX_SLOTS), "right": [0] * len(C.load_pick().BOX_SLOTS)}
+        self.counts = {"left": 0, "right": 0}
+        self.records = []
+        self._lines = []
+
+    # ------------------------------------------------------------ 준비
+    def start(self, warm=True):
+        self.vision.start()
+        if not self.vision.ready.wait(300):                 # TensorRT 엔진은 여는 데 1분 넘게 걸릴 수 있다
+            raise RuntimeError("검출 모델 준비 시간 초과")
+        self._pump()
+        if self.vision.error:
+            raise RuntimeError("검출 모델: %s" % self.vision.error)
+        self.connect()
+        if warm:
+            self.warmup()
+
+    def connect(self):
+        P = C.load_pick(real_arm=self.mode == "execute")
+        self.disconnect()
+        factory = None
+        if self.mode != "execute":
+            factory = C.fake_arm_factory(self.start_pose or (list(P.arm.LOOK) + [P.GRIP_OPEN]))
+        self.run = C.TrajRunner(self.speed, self.log, self.stop, factory, self.tscale, self.cfg.get("motion"))
+        ang = self.run.angles()
+        self.log("팔 연결됨 (%s, 단계마다 이어서 traj). 1~6번 각도 %s. 이동 명령은 보내지 않았습니다." % ("실제 팔" if self.mode == "execute" else "가짜 팔", ang))
+        if not self.run.usable():
+            self.log("위치를 모르는 관절이 있습니다. 움직이지 않습니다.")
+        elif not C.at_look(ang):
+            self.log("관측 자세가 아닙니다. 첫 명령 때 관측 자세로 먼저 갑니다 (팔 주변을 비우세요).")
+
+    def disconnect(self):
+        if self.run is not None:
+            try:
+                self.run.close()
+            except Exception:
+                pass
+            self.run = None
+
+    def close(self):
+        self.disconnect()
+        self.vision.shutdown()
+        self.vision.join(5)
+
+    def warmup(self):
+        """명령 공개 전 예열: LLM 한 번, 기구학 계획 한 번 (모델은 VisionThread 가 이미 열었다)."""
+        t0 = time.time()
+        PL.warmup(self.cfg, self.log)
+        P = C.load_pick()
+        try:
+            spec = dict(P.OBJ["wood_cube"], box="left")
+            x, y = 220.0, 0.0
+            plan = P.with_orders(P.plan_path(x, y, spec, 0), list(P.arm.LOOK) + [P.GRIP_OPEN])
+            C.check_traj(plan, list(P.arm.LOOK) + [P.GRIP_OPEN])
+        except Exception as e:
+            self.log("기구학 예열 중 오류(무시): %s" % e)
+        self.log("예열 끝 %.1f초" % (time.time() - t0))
+
+    def _pump(self):
+        while True:
+            try:
+                ev = self.events.get_nowait()
+            except queue.Empty:
+                return
+            if ev[0] == "log":
+                self.log(ev[1])
+
+    def _need_run(self):
+        if self.run is None:
+            raise C.Stopped("팔이 연결되지 않았습니다")
+        return self.run
+
+    # ------------------------------------------------------------ ① OBSERVE
+    def go_look(self):
+        run = self._need_run()
+        self.vision.live = False
+        start, plan = C.look_plan(run, C.check_traj)
+        if plan is None:
+            return
+        self.log("현재 %s -> 관측 자세 (경유점 %d개)" % (start, sum(len(r) for _, r in plan)))
+        run.set_speed(self.speed)
+        C.run_plan(plan, start, run)
+        time.sleep(0.5 / self.tscale)
+        run.drain()
+        if not C.at_look(run.angles()):
+            raise RuntimeError("관측 자세에 도착하지 못함: %s" % run.angles())
+        self.log("관측 자세 도착: %s" % run.angles())
+
+    def detect(self):
+        P = C.load_pick()
+        self.vision.live = False
+        time.sleep(P.SETTLE_S / self.tscale)
+        items, frame = self.vision.snapshot(3)
+        self._pump()
+        return items
+
+    def observe(self, stereo=None):
+        """관측 자세 확인 → 검출 → (스테레오 스캔) → 높이 덮어쓰기 → 장면 JSON"""
+        run = self._need_run()
+        if not run.usable():
+            raise C.Stopped("위치를 모르는 관절이 있습니다")
+        if not C.at_look(run.angles()):
+            self.go_look()
+        t0 = time.time()
+        if stereo is None:
+            stereo = bool(SB.settings(self.cfg)["enabled"])
+        self.hm = None
+        if stereo:
+            self.hm = SB.scan(run, self.camera, dict(self.cfg, stereo=dict(self.cfg.get("stereo") or {}, enabled=True)), self.log,
+                              execute=self.mode == "execute")
+            if self.hm is None:
+                self.log("높이 맵 없음 → 클래스 상수(DIM) 높이로 진행")
+        items = self.detect()
+        SB.apply_heights(items, self.hm, self.cfg, self.log)
+        self.items = items
+        self.scene = PL.scene_from_items(items, self.cfg)
+        self.scene_items = list(items)                      # id 가 붙은 관측 시점의 목록 (verify 가 self.items 를 새로 바꿔도 유지)
+        real = [i for i in items if i["cls"] not in ("obstacle",)]
+        self.log("검출 %d개 (%.1f초): %s" % (len(real), time.time() - t0, self.scene["summary"]))
+        for it in real:
+            self.log("  %s %s %.2f 매트 (X %.0f, Y %.0f) 높이 %.0f%s" % (it.get("id"), C.KO.get(it["cls"], it["cls"]), it["score"], it["mat"][0], it["mat"][1], it["h"],
+                                                                     "" if it["ok"] else " - %s" % it["note"]))
+        return self.scene
+
+    # ------------------------------------------------------------ ② PLAN  ③ VALIDATE
+    def plan(self, command, feedback=None):
+        out, info = PL.plan(command, self.scene, self.cfg, self.log, feedback)
+        return out, info
+
+    def validate(self, raw, command):
+        """형식·의미(validator) + 물리(pick 계획). 반환 (계획, 오류 또는 None, 물리 계획 dict{id: (spec, plan)})"""
+        plan, err = VL.validate(raw, self.scene, command)
+        if err:
+            return None, err, {}
+        if plan["status"] != "ok":
+            return plan, None, {}
+        phys, infeasible = {}, []
+        for oid, box in VL.pairs(plan):
+            if oid is None:
+                continue
+            it = self._item(oid)
+            if it is None:
+                return None, "장면에서 %s 를 찾지 못함" % oid, {}
+            why, spec, p = self.plan_pick(it, box)
+            if why:
+                infeasible.append("%s: %s" % (oid, why))
+                phys[oid] = (spec, None, why)
+            else:
+                phys[oid] = (spec, p, None)
+        if infeasible and not any(p for _, p, _ in phys.values()):
+            return None, "; ".join(infeasible), {}
+        for line in infeasible:
+            self.log("물리 검사 실패(이 단계는 건너뜀): %s" % line)
+        return plan, None, phys
+
+    def _item(self, oid):
+        for it in self.scene_items:
+            if it.get("id") == oid:
+                return it
+        return None
+
+    def _carry_ids(self, items):
+        """재관측한 items 에 관측 시점의 id 를 옮겨 붙인다 (같은 자리의 같은 품목 = same_object)."""
+        taken = set()
+        for j in items:
+            for it in self.scene_items:
+                if it.get("id") and it["id"] not in taken and C.same_object(it, j):
+                    j["id"] = it["id"]
+                    taken.add(it["id"])
+                    break
+        return items
+
+    def plan_pick(self, it, box, log=True):
+        """물체 하나를 box 로 옮기는 계획 (sort_core.plan_next 의 한 후보 부분과 같은 호출: clearance → grasp_point → plan_path → with_orders → check_traj).
+        상자 벽은 stereo_bridge.wall_items 로 items 에 끼워 clearance 가 보게 하고, 상자 자리는 벽 여유(box_geom.margin)로 거른다.
+        반환 (막힌 이유 또는 None, spec, plan)."""
+        P = C.load_pick()
+        if not it.get("ok") or it.get("gp") is None:
+            return it.get("note") or "집을 수 없음", None, None
+        spec = dict(it["spec"], box=box)
+        me = dict(it, spec=spec)
+        c = self.cfg["clearance"]
+        others = [o for o in self.items if o is not it] + SB.wall_items(self.cfg, it["gp"], c["neighbor_mm"])
+        why, safe = C.clearance(me, others + [me], self.cfg)
+        if why is not None:
+            return why, spec, None
+        if safe > spec["safe"]:
+            spec["safe"] = safe
+            if P.grasp_point(it["xy"][0], it["xy"][1], spec) is None:
+                return "가는 길의 키 큰 물체·상자 벽을 넘을 높이(%.0f mm)에 닿지 않음" % safe, spec, None
+        bad = SB.drop_check(self.cfg, spec)
+        if bad:
+            return bad, spec, None
+        look = list(P.arm.LOOK) + [P.GRIP_OPEN]
+        n = len(P.BOX_SLOTS)
+        r = SB.object_radius(it)
+        margin = SB.box_geom(self.cfg)["margin"]
+        clear = {k: SB.slot_clearance(self.cfg, box, k, r) for k in range(n)}
+        fit = [k for k in range(n) if clear[k] >= margin]
+        if not fit:
+            best = max(range(n), key=lambda k: clear[k])
+            if clear[best] < 0:
+                return "%s 상자 어느 자리에도 들어가지 않음 (반지름 %.0f, 여유 %.0f mm)" % (box, r, clear[best]), spec, None
+            fit = [k for k in range(n) if clear[k] >= 0]
+            if log:
+                self.log("  상자 자리 여유가 %.0f mm 에 못 미침 (최대 %.0f) - 벽에 걸칠 수 있음" % (margin, clear[best]))
+        uses = self.slot_uses[box]
+        order = sorted(fit, key=lambda k: (uses[k], -clear[k], k))
+        skipped, plan = [], None
+        for slot in order:
+            try:
+                plan = P.with_orders(P.plan_path(it["xy"][0], it["xy"][1], spec, slot), look)
+                bad = C.check_traj(plan, look)
+                why = bad[0] if bad else None
+                retry = why is not None and why.startswith(("상자", "놓기", "관측"))
+            except RuntimeError as e:
+                why, plan = str(e), None
+                retry = why.startswith("갈 수 없는 위치")
+            if why is None:
+                spec["slot"] = slot
+                break
+            skipped.append("%d번째(%s)" % (slot + 1, why))
+            if not retry:
+                break
+        if why is not None:
+            return ("%s 상자의 모든 자리에 놓을 수 없음: %s" % (box, ", ".join(skipped))) if len(skipped) > 1 else why, spec, None
+        if skipped and log:
+            self.log("  %s 상자 자리 건너뜀: %s -> %d번째 자리" % (box, ", ".join(skipped), spec["slot"] + 1))
+        return None, spec, plan
+
+    # ------------------------------------------------------------ ④ EXECUTE  ⑤ CHECK
+    def pick_place(self, it, spec, plan, rec):
+        """계획 하나 실행 (run_plan). rec 에 결과를 적는다. 실패는 예외."""
+        run = self._need_run()
+        P = C.load_pick()
+        now = [int(v) for v in run.angles()]
+        if not C.at_look(now):
+            raise C.Stopped("관측 자세가 아닙니다 (%s)" % now)
+        run.set_speed(self.speed * spec.get("speed", 1.0))
+        feel = C.feel_for(spec, self.cfg.get("grip_feel"))
+        gx, gy, where = it["gp"]
+        self.log("[%s] %s (%s) 매트 (X %.0f, Y %.0f) -> %s 상자 %d번째 자리 | 집는 점 %s, z %.0f, 서보5 %d, 서보6 %d, 이동 높이 %.0f, 놓기 %.0f"
+                 % (it["id"], C.KO.get(it["cls"], it["cls"]), "정상" if it["status"] == "normal" else "결함", it["mat"][0], it["mat"][1], spec["box"],
+                    spec["slot"] + 1, where, spec["z"], 90 + spec["roll"], spec["close"], spec["safe"], spec["drop"]))
+
+        def on_label(label, when):
+            if when == "before":
+                self.log("  - %s" % label.split(" (")[0])
+                return
+            if label.startswith("집기"):
+                g = run.angles()[5]
+                rec["grip_deg"] = g
+                self.log("  집게 닫음: 서보6 목표 %d°, 읽은 값 %s°" % (spec["close"], g))
+                if feel and g is not None and int(g) >= int(feel[1]) - 1:
+                    rec["grip_doubt"] = "끝(%d°)까지 막히지 않음" % feel[1]
+                if self.world is not None:
+                    rec["sim_id"], rec["sim_why"] = self.world.grasp(it)
+            elif label.startswith("놓기") and self.world is not None and rec.get("sim_id") is not None:
+                self.world.release(rec["sim_id"], spec["box"])
+
+        t0 = time.time()
+        C.run_plan(plan, now, run, on_label, feel)
+        run.drain()
+        rec["move_s"] = round(time.time() - t0, 1)
+        if not C.at_look(run.angles()):
+            raise RuntimeError("관측 자세로 돌아오지 못함: %s" % run.angles())
+        self._pump()
+
+    def verify(self, it, box, rec):
+        """옮긴 뒤 원래 자리가 비었는지 (sort_core.same_object) + 설정에 따라 높이 맵 셀. 새 items 를 self.items 로 둔다."""
+        items = self._carry_ids(self.detect())
+        self.items = items
+        if self.mode == "dry":
+            rec["result"] = "dry"
+            return True
+        if self.mode == "sim":
+            ok = rec.get("sim_id") is not None and self.world.in_box(rec["sim_id"], box)
+            rec["result"] = "ok" if ok else "fail"
+            rec["why"] = None if ok else ("가상 장면: %s" % (rec.get("sim_why") or "놓침"))
+            return ok
+        still = any(C.same_object(it, j) for j in items)
+        rec["still_there"] = still
+        ok = not still
+        why = "원래 자리에 남아 있음" if still else None
+        s = SB.settings(self.cfg)
+        if ok and s["enabled"] and s.get("verify") and self.mode == "execute":
+            hm = SB.scan(self._need_run(), self.camera, self.cfg, self.log, execute=True)
+            if hm is not None:
+                empty, h = SB.cell_empty(hm, it["mat"], self.cfg)
+                rec["cell_height"] = h
+                if empty is False:
+                    ok, why = False, "원래 자리 높이 %.0f mm (비지 않음)" % h
+                self.hm = hm
+                SB.apply_heights(self.items, hm, self.cfg)
+        rec["result"] = "ok" if ok else "fail"
+        rec["why"] = why
+        return ok
+
+    def _find_again(self, it, used_ids):
+        """재관측한 items 에서 같은 물체를 찾는다: 같은 자리(30 mm) 우선, 없으면 같은 품목 중 아직 안 옮긴 가장 가까운 것."""
+        same = [j for j in self.items if C.same_object(it, j)]
+        if same:
+            return same[0]
+        cand = [j for j in self.items if j["base"] == it["base"] and j["cls"] == it["cls"] and j.get("ok") and j.get("id") not in used_ids]
+        if not cand:
+            return None
+        return min(cand, key=lambda j: math.hypot(j["xy"][0] - it["xy"][0], j["xy"][1] - it["xy"][1]))
+
+    def execute(self, plan, phys, deadline):
+        """계획의 step 순서대로 pick+place. 하나 끝날 때마다 재관측(verify). 실패하면 재관측 → 재시도 (최대 MAX_RETRIES)."""
+        results = []
+        used = set(o for o, _ in VL.pairs(plan) if o)       # 계획에 든 물체는 다른 물체의 재시도 후보가 되지 않는다
+        for oid, box in VL.pairs(plan):
+            if oid is None:
+                self.go_look()
+                results.append(dict(id=None, skill="go_home", result="ok"))
+                continue
+            it = self._item(oid)
+            spec, p, why = phys[oid]
+            rec = dict(id=oid, cls=it["cls"], name=C.KO.get(it["cls"], it["cls"]), box=box, result=None, tries=0, mat=[round(v) for v in it["mat"]])
+            results.append(rec)
+            if p is None:
+                rec.update(result="skip", why=why)
+                self.log("[%s] 건너뜀: %s" % (oid, why))
+                continue
+            while True:
+                left = deadline - time.time()
+                if left < PICK_ESTIMATE_S:
+                    rec.update(result="skip", why="남은 시간 %.0f초로 부족" % left)
+                    self.log("[%s] 남은 시간 %.0f초 - 시작하지 않음" % (oid, left))
+                    break
+                if self.stop.is_set():
+                    raise C.Stopped("정지 요청")
+                rec["tries"] += 1
+                try:
+                    self.pick_place(it, spec, p, rec)
+                except (C.Stopped, RuntimeError):
+                    raise
+                ok = self.verify(it, box, rec)
+                if ok:
+                    self.counts[box] += 1
+                    self.slot_uses[box][spec["slot"]] += 1
+                    self.log("[%s] 확인: 자리 비었음 → %s 상자 (%.0f초)" % (oid, box, rec.get("move_s", 0)))
+                    break
+                self.log("[%s] 확인 실패: %s" % (oid, rec.get("why")))
+                if rec["tries"] > MAX_RETRIES or rec["tries"] > int(self.cfg.get("retries", 1)) + 1:
+                    break
+                again = self._find_again(it, used)
+                if again is None:
+                    rec["why"] = (rec.get("why") or "") + " / 재관측에서 보이지 않음"
+                    break
+                if not C.same_object(it, again):
+                    self.log("[%s] 재관측: 같은 품목이 다른 자리 (X %.0f, Y %.0f) 에 보여 그 자리로 재시도" % (oid, again["mat"][0], again["mat"][1]))
+                it = dict(again, id=oid)
+                why, spec, p = self.plan_pick(it, box)
+                if why:
+                    rec["why"] = "재시도 계획 실패: %s" % why
+                    break
+                self.log("[%s] 재시도 %d" % (oid, rec["tries"]))
+        return results
+
+    # ------------------------------------------------------------ ⑥ REPORT
+    @staticmethod
+    def sentence(plan, results):
+        if plan["status"] == "clarify":
+            return "질문: " + plan["question"]
+        if plan["status"] == "refuse":
+            return "거부: " + plan["reason"]
+        done, failed = {}, []
+        for r in results:
+            if r.get("skill") == "go_home":
+                continue
+            if r["result"] in ("ok", "dry"):
+                done.setdefault((r["name"], r["box"]), 0)
+                done[(r["name"], r["box"])] += 1
+            else:
+                failed.append("%s(%s)" % (r["name"], r.get("why") or "실패"))
+        parts = ["%s %d개를 %s 상자에" % (n, k, "왼쪽" if b == "left" else "오른쪽") if k > 1 else "%s %s 상자에" % (PL.josa(n, "을", "를"), "왼쪽" if b == "left" else "오른쪽")
+                 for (n, b), k in sorted(done.items())]
+        s = (", ".join(parts) + " 옮겼습니다.") if parts else "옮긴 물체가 없습니다."
+        if failed:
+            s += " 실패: " + ", ".join(failed) + "."
+        return s
+
+    def run_command(self, command, stereo=None, reobserve=True):
+        """명령 하나의 6단계. 결과 기록(dict)을 돌려주고 JSONL 에 남긴다."""
+        t_all = time.time()
+        deadline = t_all + TIME_BUDGET_S
+        rec = dict(t=time.strftime("%Y-%m-%d %H:%M:%S"), mode=self.mode, command=command, objects=None, plan=None, errors=[], latency_s={},
+                   stereo=None, result=None, sentence=None)
+        self.stop.clear()
+        banner("명령: %s" % command)
+        try:
+            t0 = time.time()
+            if reobserve or self.scene is None:
+                self.observe(stereo)
+            rec["objects"] = self.scene["objects"]
+            rec["stereo"] = None if self.hm is None else dict(valid=round(getattr(self.hm, "valid", 0), 3), out=getattr(self.hm, "out_dir", None))
+            rec["latency_s"]["observe"] = round(time.time() - t0, 1)
+
+            t0 = time.time()
+            raw, info = self.plan(command)
+            plan, err, phys = self.validate(raw, command)
+            rec["plan_source"] = info["source"]
+            if err:
+                rec["errors"].append(err)
+                self.log("검증 실패: %s → 이유를 붙여 재계획 1회" % err)
+                raw, info2 = self.plan(command, feedback=err)
+                plan, err, phys = self.validate(raw, command)
+                if err:
+                    rec["errors"].append(err)
+                    plan = {"status": "refuse", "steps": [], "reason": "계획을 검증하지 못했습니다: %s" % err}
+            rec["plan"] = plan
+            rec["latency_s"]["plan"] = round(time.time() - t0, 1)
+            self.log("계획(%s, %.1f초): %s" % (info["source"], rec["latency_s"]["plan"], json.dumps(plan, ensure_ascii=False)))
+
+            results = []
+            if plan["status"] == "ok":
+                t0 = time.time()
+                results = self.execute(plan, phys, deadline)
+                rec["latency_s"]["execute"] = round(time.time() - t0, 1)
+            rec["result"] = results
+            rec["sentence"] = self.sentence(plan, results)
+        except C.Stopped as e:
+            rec["errors"].append("정지: %s" % e)
+            rec["sentence"] = "정지: %s. 팔은 지금 위치에 있습니다." % e
+            self.log("[정지] %s" % e)
+        except RuntimeError as e:
+            rec["errors"].append(str(e))
+            rec["sentence"] = "중단: %s" % e
+            self.log("[정지] %s. 팔은 지금 위치에 있습니다. 확인한 뒤 다시 연결하세요." % e)
+            self.disconnect()
+        finally:
+            self.vision.live = True
+        rec["latency_s"]["total"] = round(time.time() - t_all, 1)
+        banner(rec["sentence"])
+        self._save(rec)
+        self.records.append(rec)
+        return rec
+
+    def _save(self, rec):
+        try:
+            os.makedirs(RUNS, exist_ok=True)
+            with open(os.path.join(RUNS, time.strftime("agent_%Y%m%d.jsonl")), "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+        except Exception as e:
+            self.log("기록 저장 실패: %s" % e)
+
+
+def banner(text):
+    line = "=" * 70
+    print("\n%s\n  %s\n%s\n" % (line, text, line), flush=True)
+
+
+# ------------------------------------------------------------------ CLI
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--execute", action="store_true", help="실제 팔을 움직인다 (없으면 가짜 팔)")
+    p.add_argument("--sim", action="store_true", help="가상 장면 + 가짜 팔 (카메라·모델 없이)")
+    p.add_argument("--command", default=None, help="명령 한 개를 실행하고 끝낸다 (없으면 입력 반복)")
+    p.add_argument("--stereo", action="store_true", help="관측 때 스테레오 스캔으로 높이 맵을 만든다 (agent_config.json stereo.enabled 보다 우선)")
+    p.add_argument("--no-stereo", action="store_true")
+    p.add_argument("--no-llm", action="store_true", help="LLM 을 쓰지 않고 규칙 파서만")
+    p.add_argument("--speed", type=float, default=30.0)
+    p.add_argument("--model", default=None)
+    p.add_argument("--camera", default="/dev/video0")
+    p.add_argument("--config", default=CONFIG_PATH)
+    p.add_argument("--scene", default=None, help="--sim 장면: 이름 또는 이름:X:Y 를 쉼표로")
+    p.add_argument("--sim-fast", type=float, default=4.0)
+    a = p.parse_args(argv)
+
+    cfg = load_config(a.config)
+    if a.no_llm:
+        cfg["llm"]["backend"] = "rules"
+    mode = "execute" if a.execute else ("sim" if a.sim else "dry")
+    C.load_pick(real_arm=a.execute)
+    changed = C.apply_config(cfg)
+    if changed:
+        print("sort_config.json 으로 바꾼 값: " + ", ".join(changed))
+    world = None
+    if a.sim:
+        import sim_world
+        if a.scene:
+            sc = []
+            for tok in a.scene.split(","):
+                f = tok.split(":")
+                sc.append([f[0], float(f[1]), float(f[2])] if len(f) >= 3 else f[0])
+            cfg = dict(cfg, sim=dict(cfg["sim"], scene=sc))
+        world = sim_world.SimWorld(cfg)
+        camera, make_detector = world, (lambda: sim_world.SimDetector(world))
+    else:
+        from camera_view import Camera
+        camera = Camera(a.camera)
+        camera.start()
+        model = a.model or C.default_model()
+        make_detector = lambda: C.YoloDetector(model)
+        print("모델: %s" % model)
+    stereo = True if a.stereo else (False if a.no_stereo else None)
+    ag = Agent(cfg, mode, camera, make_detector, speed=a.speed, tscale=a.sim_fast, world=world)
+
+    def on_sigint(sig, frame):
+        print("\n정지 요청 (Ctrl+C)")
+        ag.stop.set()
+    signal.signal(signal.SIGINT, on_sigint)
+    try:
+        ag.start()
+        if a.execute:
+            ans = input("팔 아래와 매트 위를 비우고 떨어져 있습니까? 실제로 움직입니다. (y/N) ")
+            if ans.strip().lower() != "y":
+                print("취소")
+                return 1
+        if a.command:
+            rec = ag.run_command(a.command, stereo)
+            return 0 if not rec["errors"] else 2
+        while True:
+            try:
+                cmd = input("\n명령 (빈 줄이면 종료): ").strip()
+            except EOFError:
+                break
+            if not cmd:
+                break
+            ag.run_command(cmd, stereo)
+        return 0
+    finally:
+        ag.close()
+        if hasattr(camera, "shutdown"):
+            camera.shutdown()
+        if hasattr(camera, "join") and getattr(camera, "is_alive", lambda: False)():
+            camera.join(3)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

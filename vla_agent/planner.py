@@ -1,0 +1,563 @@
+# -*- coding: utf-8 -*-
+"""② PLAN: 장면 JSON + 한국어 명령 → {"status", "steps", "question", "reason", "report"} (VLA_pipeline_v2.md 3장).
+
+LLM 은 좌표·관절각을 다루지 않고 물체 id 와 상자(left/right)만 정한다. 스킬은 pick / place / go_home 셋.
+- scene_from_items(items, cfg): sort_core.analyse 의 물체 목록 → LLM 입력 장면 JSON (같은 클래스는 _1, _2 로 id).
+- LLM 호출: OpenAI 호환 chat/completions (팀 규약: 환경 변수 DOFBOT_LLM_URL, DOFBOT_LLM_MODEL, DOFBOT_LLM_KEY).
+  cfg["llm"] 의 url/model 이 있으면 그것이 우선. 응답이 timeout_s 를 넘거나 실패하면 규칙 기반 파서(RulePlanner)로 넘어간다.
+- RulePlanner: 안내문 L3 문형(별칭·개수·순서·조건)을 규칙으로 읽는 대체 경로. LLM 없이도 동작한다.
+- mentioned_ids(text, scene): 명령이 지목한 물체 집합 (validator 의 '엉뚱한 물체' 검사용).
+Python 3.6.
+"""
+from __future__ import print_function
+import json
+import os
+import re
+import time
+
+try:
+    from urllib import request as _urlreq, error as _urlerr, parse as _urlparse
+except ImportError:                      # pragma: no cover
+    _urlreq = None
+
+BOXES = ("left", "right")
+SKILLS = ("pick", "place", "go_home")
+MAX_STEPS = 8
+
+KO_NAME = {"battery": "건전지", "wood_cube": "원목큐브", "eraser": "지우개", "vita500": "비타500",
+           "pingpong_ball": "탁구공", "paper_cup": "종이컵"}
+DEFECT_KO = {"defect_cap": "뚜껑 없음", "defect_label": "라벨 손상", "defect_dent": "찌그러진 공", "defect_stain": "얼룩 큐브",
+             "defect_crush": "찌그러진 컵"}
+DEFECT_BASE = {"defect_cap": "vita500", "defect_label": "vita500", "defect_dent": "pingpong_ball",
+               "defect_stain": "wood_cube", "defect_crush": "paper_cup"}
+
+# 별칭표 (안내문 공개 범위 1). 긴 낱말을 먼저 본다.
+ALIAS_CLASS = [
+    ("aa 건전지", "battery"), ("aa건전지", "battery"), ("건전지", "battery"), ("배터리", "battery"), ("밧데리", "battery"), ("battery", "battery"),
+    ("원목 큐브", "wood_cube"), ("원목큐브", "wood_cube"), ("나무 블록", "wood_cube"), ("나무블록", "wood_cube"), ("나무 큐브", "wood_cube"),
+    ("원목", "wood_cube"), ("큐브", "wood_cube"), ("블록", "wood_cube"), ("cube", "wood_cube"),
+    ("비타500", "vita500"), ("비타 500", "vita500"), ("비타민 음료", "vita500"), ("비타민음료", "vita500"), ("비타민", "vita500"),
+    ("음료", "vita500"), ("병", "vita500"), ("vita", "vita500"),
+    ("탁구공", "pingpong_ball"), ("핑퐁공", "pingpong_ball"), ("핑퐁", "pingpong_ball"), ("공", "pingpong_ball"), ("ball", "pingpong_ball"),
+    ("종이컵", "paper_cup"), ("종이 컵", "paper_cup"), ("컵", "paper_cup"), ("cup", "paper_cup"),
+    ("지우개", "eraser"), ("eraser", "eraser"),
+]
+ALIAS_DEFECT = [("뚜껑 없는", "defect_cap"), ("뚜껑없는", "defect_cap"), ("뚜껑이 없는", "defect_cap"), ("뚜껑 열린", "defect_cap"),
+                ("라벨 손상", "defect_label"), ("라벨이 손상", "defect_label"), ("라벨 찢", "defect_label"), ("라벨", "defect_label"),
+                ("찌그러진 공", "defect_dent"), ("찌그러진 탁구공", "defect_dent"), ("찌그러진 컵", "defect_crush"), ("구겨진 컵", "defect_crush"),
+                ("찌그러진 종이컵", "defect_crush"), ("구겨진 종이컵", "defect_crush"), ("찌그러진", None), ("구겨진", None),
+                ("얼룩 묻은", "defect_stain"), ("얼룩", "defect_stain")]
+STATUS_WORDS = [("정상품", "normal"), ("정상 제품", "normal"), ("정상", "normal"), ("양품", "normal"), ("멀쩡한", "normal"),
+                ("불량품", "defect"), ("불량 제품", "defect"), ("불량", "defect"), ("결함품", "defect"), ("결함", "defect"), ("하자", "defect")]
+BOX_WORDS = [("왼쪽", "left"), ("좌측", "left"), ("왼", "left"), ("left", "left"), ("오른쪽", "right"), ("우측", "right"), ("오른", "right"), ("right", "right")]
+ORDER_SPLIT = ["먼저", "그다음에", "그 다음에", "그다음", "그 다음", "다음에", "다음으로", "그리고 나서", "그런 다음", "그리고", "마지막으로", "마지막에", "마지막엔",
+               "그 후에", "그후에", "이어서", ",", ".", "。"]
+NUM_WORDS = {"한": 1, "하나": 1, "한개": 1, "두": 2, "둘": 2, "세": 3, "셋": 3, "네": 4, "넷": 4, "다섯": 5, "여섯": 6}
+ALL_WORDS = ["전부", "모두", "모든", "다 ", "다,", "싹", "전체"]
+REST_WORDS = ["나머지", "남은", "남아 있는", "남아있는"]
+ONLY_WORDS = ["하나만", "한 개만", "한개만", "1개만"]
+EXCLUDE_WORDS = ["빼고", "제외하고", "제외한", "말고", "빼놓고", "제외"]
+MOVE_WORDS = ["넣어", "넣고", "옮겨", "옮기", "놓아", "놓고", "놔", "치워", "정리", "버려", "버리", "모아", "분류", "담아", "담고", "보내", "이동", "넣", "옮"]
+HOME_WORDS = ["기본 자세", "원위치", "홈으로", "관측 자세", "집으로"]
+
+
+def josa(word, with_batchim, without):
+    """받침에 따라 조사를 고른다: josa("큐브", "을", "를") -> "큐브를" """
+    w = word.rstrip(")")
+    ch = w[-1] if w else ""
+    if "가" <= ch <= "힣":
+        return word + (with_batchim if (ord(ch) - 0xAC00) % 28 else without)
+    return word + with_batchim + "(" + without + ")"
+
+
+# ------------------------------------------------------------------ 장면 JSON
+def scene_from_items(items, cfg=None, robot=None):
+    """sort_core.analyse 결과 → LLM 입력 장면. 같은 클래스는 _1, _2 … (매트 Y 가 큰 순서, 즉 화면 위부터). items 에 it["id"] 를 붙인다."""
+    cells = {k: v for k, v in ((cfg or {}).get("cells") or {}).items() if not k.startswith("_")}
+    groups = {}
+    objs = []
+    real = [it for it in items if it.get("cls") not in ("obstacle", "box_wall") and it.get("mat") is not None]
+    for it in sorted(real, key=lambda i: (i["base"] or i["cls"], -i["mat"][1], i["mat"][0])):
+        base = it["base"] or it["cls"]
+        groups[base] = groups.get(base, 0) + 1
+        oid = "%s_%d" % (base, groups[base])
+        it["id"] = oid
+        o = {"id": oid, "class": base, "status": it["status"],
+             "mat": [int(round(it["mat"][0])), int(round(it["mat"][1]))], "height": int(round(it.get("h") or 0)),
+             "reachable": bool(it.get("ok")) or bool(it.get("gp"))}
+        if it["status"] == "defect":
+            o["defect"] = it["cls"]
+            o["defect_ko"] = DEFECT_KO.get(it["cls"], it["cls"])
+        if it.get("lying"):
+            o["lying"] = True
+        if it.get("cap_unknown"):
+            o["uncertain"] = "뚜껑 판정 보류"
+        c = cell_of(cells, it["mat"])
+        if c:
+            o["cell"] = c
+        objs.append(o)
+    return {"boxes": list(BOXES), "robot": robot or {"gripper": "open", "holding": None}, "objects": objs, "summary": summary(objs)}
+
+
+def cell_of(cells, mat):
+    for name, (x0, y0, x1, y1) in sorted(cells.items()):
+        if x0 <= mat[0] <= x1 and y0 <= mat[1] <= y1:
+            return name
+    return None
+
+
+def summary(objs):
+    parts = []
+    by = {}
+    for o in objs:
+        key = (o["class"], o.get("defect"))
+        by.setdefault(key, []).append(o)
+    for (cls, d), lst in sorted(by.items(), key=lambda kv: kv[0][0]):
+        name = KO_NAME.get(cls, cls)
+        if d:
+            name = "%s(%s)" % (name, DEFECT_KO.get(d, d))
+        where = ", ".join(o.get("cell") or o["id"] for o in lst)
+        parts.append("%s %d개(%s)" % (name, len(lst), where))
+    return ", ".join(parts) if parts else "물체 없음"
+
+
+# ------------------------------------------------------------------ 프롬프트
+SYSTEM = """너는 DOFBOT 로봇팔 분류 작업의 계획기다. 한국어 명령과 장면(objects)을 받아 JSON 하나만 출력한다.
+좌표·관절·코드는 절대 출력하지 않는다. 물체는 장면의 id 로만 지시한다.
+
+별칭: 건전지·배터리·AA 건전지→battery, 원목큐브·큐브·나무블록→wood_cube, 비타500·비타민음료·병→vita500,
+탁구공·공→pingpong_ball, 종이컵·컵→paper_cup, 지우개→eraser.
+불량품·결함·하자 = status "defect". 뚜껑 없는 병=defect_cap, 라벨 손상 병=defect_label, 찌그러진 공=defect_dent,
+얼룩 큐브=defect_stain, 찌그러진/구겨진 컵=defect_crush. 정상·양품 = status "normal". 종류 낱말만 있으면 정상·불량 모두 해당한다.
+상자: 왼쪽·좌측→"left", 오른쪽·우측→"right". 동작: 넣어·옮겨·놓아·치워·정리해·버려·모아·담아 = 모두 pick 뒤 place.
+개수: 1개·2개·하나만(1개)·전부/모두(해당 전부)·나머지(아직 계획에 없는 전부). 개수를 말하지 않으면 해당 물체 전부.
+순서: 먼저·그다음·마지막에 순서를 지키고, 그 외에는 명령에 적힌 순서대로 steps 를 만든다.
+조건: "~가 있으면" 은 장면에 있을 때만, "~만" 은 그것만, "~만 빼고" 는 그것을 제외한다.
+
+출력 스키마:
+{"status": "ok"|"clarify"|"refuse",
+ "steps": [{"skill":"pick","object_id":"<id>"},{"skill":"place","box":"left"|"right"}, ...],
+ "question": "<clarify 일 때 되묻는 한 문장>", "reason": "<refuse 일 때 이유 한 문장>",
+ "report": "<ok 일 때 무엇을 어디로 옮기는지 한 문장>"}
+규칙: pick 뒤에는 반드시 place. 한 물체는 한 번만. 단계는 8개 이하. 장면에 없는 물체나 모자라는 개수, 할 수 없는 동작(쌓기·던지기·상자 밖 위치 등)은
+refuse 와 이유. 대상이나 상자가 빠졌거나 어느 것을 말하는지 확실하지 않으면 clarify 와 질문. 확실하지 않으면 clarify 를 고른다.
+"기본 자세로"·"원위치" 는 {"skill":"go_home"} 하나."""
+
+FEWSHOT = [
+    ("건전지 2개를 왼쪽 상자에 넣어",
+     {"objects": [{"id": "battery_1", "class": "battery", "status": "normal"}, {"id": "battery_2", "class": "battery", "status": "normal"},
+                  {"id": "paper_cup_1", "class": "paper_cup", "status": "normal"}]},
+     {"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"},
+                                {"skill": "pick", "object_id": "battery_2"}, {"skill": "place", "box": "left"}],
+      "report": "건전지 2개를 왼쪽 상자에 옮깁니다"}),
+    ("불량품은 전부 왼쪽에, 정상은 오른쪽에",
+     {"objects": [{"id": "vita500_1", "class": "vita500", "status": "defect", "defect": "defect_cap"},
+                  {"id": "wood_cube_1", "class": "wood_cube", "status": "normal"}]},
+     {"status": "ok", "steps": [{"skill": "pick", "object_id": "vita500_1"}, {"skill": "place", "box": "left"},
+                                {"skill": "pick", "object_id": "wood_cube_1"}, {"skill": "place", "box": "right"}],
+      "report": "뚜껑 없는 비타500을 왼쪽에, 원목큐브를 오른쪽에 옮깁니다"}),
+    ("컵 먼저 오른쪽에 넣고 그다음 공을 왼쪽에",
+     {"objects": [{"id": "pingpong_ball_1", "class": "pingpong_ball", "status": "normal"}, {"id": "paper_cup_1", "class": "paper_cup", "status": "normal"}]},
+     {"status": "ok", "steps": [{"skill": "pick", "object_id": "paper_cup_1"}, {"skill": "place", "box": "right"},
+                                {"skill": "pick", "object_id": "pingpong_ball_1"}, {"skill": "place", "box": "left"}],
+      "report": "종이컵을 오른쪽에, 탁구공을 왼쪽에 옮깁니다"}),
+    ("지우개를 치워",
+     {"objects": [{"id": "eraser_1", "class": "eraser", "status": "normal"}]},
+     {"status": "clarify", "steps": [], "question": "지우개를 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?"}),
+    ("탁구공을 오른쪽에 넣어",
+     {"objects": [{"id": "battery_1", "class": "battery", "status": "normal"}]},
+     {"status": "refuse", "steps": [], "reason": "작업대에 탁구공이 없습니다"}),
+    ("큐브를 병 위에 쌓아",
+     {"objects": [{"id": "wood_cube_1", "class": "wood_cube", "status": "normal"}, {"id": "vita500_1", "class": "vita500", "status": "normal"}]},
+     {"status": "refuse", "steps": [], "reason": "쌓기는 할 수 없는 동작입니다. 왼쪽·오른쪽 상자에 넣는 것만 할 수 있습니다"}),
+    ("건전지 하나만 오른쪽에 넣고 나머지는 왼쪽에",
+     {"objects": [{"id": "battery_1", "class": "battery", "status": "normal"}, {"id": "battery_2", "class": "battery", "status": "normal"},
+                  {"id": "eraser_1", "class": "eraser", "status": "normal"}]},
+     {"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "right"},
+                                {"skill": "pick", "object_id": "battery_2"}, {"skill": "place", "box": "left"},
+                                {"skill": "pick", "object_id": "eraser_1"}, {"skill": "place", "box": "left"}],
+      "report": "건전지 1개를 오른쪽에, 나머지 건전지 1개와 지우개를 왼쪽에 옮깁니다"}),
+    ("병 3개를 왼쪽에",
+     {"objects": [{"id": "vita500_1", "class": "vita500", "status": "normal"}, {"id": "vita500_2", "class": "vita500", "status": "defect", "defect": "defect_label"}]},
+     {"status": "refuse", "steps": [], "reason": "병은 2개뿐이라 3개를 옮길 수 없습니다"}),
+    ("그거 저쪽에 둬",
+     {"objects": [{"id": "wood_cube_1", "class": "wood_cube", "status": "normal"}]},
+     {"status": "clarify", "steps": [], "question": "어떤 물체를 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?"}),
+]
+
+
+def messages(command, scene):
+    msgs = [{"role": "system", "content": SYSTEM}]
+    for text, sc, out in FEWSHOT:
+        msgs.append({"role": "user", "content": json.dumps({"command": text, "scene": sc}, ensure_ascii=False)})
+        msgs.append({"role": "assistant", "content": json.dumps(out, ensure_ascii=False)})
+    slim = {"boxes": scene["boxes"], "robot": scene.get("robot"), "summary": scene.get("summary"),
+            "objects": [{k: v for k, v in o.items() if k in ("id", "class", "status", "defect", "defect_ko", "cell", "height", "reachable", "lying", "uncertain")}
+                        for o in scene["objects"]]}
+    msgs.append({"role": "user", "content": json.dumps({"command": command, "scene": slim}, ensure_ascii=False)})
+    return msgs
+
+
+# ------------------------------------------------------------------ LLM 호출
+def backend(cfg=None):
+    """(url, model, key) 또는 None. cfg["llm"] 의 url/model 이 환경 변수보다 우선."""
+    l = (cfg or {}).get("llm") or {}
+    url = l.get("url") or os.getenv("DOFBOT_LLM_URL", "")
+    model = l.get("model") or os.getenv("DOFBOT_LLM_MODEL", "")
+    key = os.getenv(l.get("key_env") or "DOFBOT_LLM_KEY")
+    if not url or not model:
+        return None
+    u = _urlparse.urlsplit(url)
+    if not (u.scheme == "https" or (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1"))):
+        raise ValueError("LLM 주소는 HTTPS 또는 로컬 HTTP 여야 합니다: %s" % url)
+    return url, model, key
+
+
+def parse_json(text):
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+    try:
+        return json.loads(text)
+    except ValueError:
+        m = re.search(r"\{.*\}", text, re.S)
+        if not m:
+            raise
+        return json.loads(m.group(0))
+
+
+def call_llm(msgs, cfg=None, timeout=None, max_tokens=400):
+    """OpenAI 호환 chat/completions 한 번. (파싱한 dict, 모델 이름, 걸린 초). 실패하면 예외."""
+    b = backend(cfg)
+    if b is None:
+        raise RuntimeError("LLM 미설정 (DOFBOT_LLM_URL / DOFBOT_LLM_MODEL)")
+    url, model, key = b
+    l = (cfg or {}).get("llm") or {}
+    timeout = float(timeout or l.get("timeout_s") or 3.0)
+    payload = {"model": model, "temperature": 0, "stream": False, "messages": msgs, "max_tokens": int(l.get("max_tokens") or max_tokens)}
+    if l.get("json_mode", True):
+        payload["response_format"] = {"type": "json_object"}
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    req = _urlreq.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=headers)
+    t0 = time.time()
+    try:
+        with _urlreq.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(1048577)
+    except _urlerr.HTTPError as e:
+        raise RuntimeError("LLM HTTP %s" % e.code)
+    if len(raw) > 1048576:
+        raise RuntimeError("LLM 응답이 너무 김")
+    body = json.loads(raw.decode("utf-8"))
+    content = body["choices"][0]["message"]["content"]
+    return parse_json(content), model, time.time() - t0
+
+
+def warmup(cfg=None, log=None):
+    """명령 공개 전 예열: 아주 짧은 호출 한 번. 결과 (성공 여부, 걸린 초)."""
+    try:
+        if backend(cfg) is None:
+            if log:
+                log("LLM 미설정: 규칙 파서만 씁니다")
+            return False, 0.0
+        _, model, dt = call_llm([{"role": "system", "content": "JSON 만 출력"}, {"role": "user", "content": '{"ping":1} 을 그대로 출력'}],
+                                cfg, timeout=max(5.0, float(((cfg or {}).get("llm") or {}).get("timeout_s") or 3.0) * 3), max_tokens=20)
+        if log:
+            log("LLM 예열 %s %.1f초" % (model, dt))
+        return True, dt
+    except Exception as e:
+        if log:
+            log("LLM 예열 실패: %s" % e)
+        return False, 0.0
+
+
+# ------------------------------------------------------------------ 규칙 기반 파서 (대체 경로)
+def _find_words(text, table):
+    """(위치, 낱말, 값) 목록. 긴 낱말이 짧은 낱말을 덮는다."""
+    low = text.lower()
+    out, used = [], [False] * len(low)
+    for w, v in sorted(table, key=lambda t: -len(t[0])):
+        start = 0
+        while True:
+            i = low.find(w, start)
+            if i < 0:
+                break
+            if not any(used[i:i + len(w)]):
+                out.append((i, w, v))
+                for k in range(i, i + len(w)):
+                    used[k] = True
+            start = i + len(w)
+    return sorted(out)
+
+
+def _count(clause):
+    low = clause.lower()
+    for w in ONLY_WORDS:
+        if w in low:
+            return 1, "only"
+    m = re.search(r"(\d+)\s*(개|마리|병|잔|장)?", low)
+    if m:
+        return int(m.group(1)), "n"
+    for w, n in (("하나", 1), ("둘", 2), ("셋", 3), ("넷", 4)):
+        if re.search(w + r"(?![가-힣])", low) or re.search(w + r"(는|은|를|만|도)", low):
+            return n, "n"
+    for w, n in (("한", 1), ("두", 2), ("세", 3), ("네", 4), ("다섯", 5), ("여섯", 6)):
+        if re.search(w + r"\s*(개|병|잔|장|마리)", low):
+            return n, "n"
+    if any(w in low for w in REST_WORDS):
+        return None, "rest"
+    if any(w in low for w in ALL_WORDS):
+        return None, "all"
+    return None, "default"
+
+
+def _split_clauses(text):
+    """순서 낱말(먼저·그다음·쉼표…)에서 나누고, 상자 낱말(왼쪽·오른쪽…) 뒤에서도 나눈다 ("A 는 오른쪽에 넣고 B 는 왼쪽에")."""
+    low = text
+    parts, cur, i = [], "", 0
+    boxes = sorted((w for w, _ in BOX_WORDS), key=len, reverse=True)
+    while i < len(low):
+        hit = None
+        for w in sorted(ORDER_SPLIT, key=len, reverse=True):
+            if low.startswith(w, i):
+                hit = w
+                break
+        if hit:
+            if cur.strip():
+                parts.append(cur)
+            cur = ""
+            i += len(hit)
+            continue
+        bw = None
+        for w in boxes:
+            if low.lower().startswith(w, i):
+                bw = w
+                break
+        if bw:
+            cur += low[i:i + len(bw)]
+            parts.append(cur)
+            cur = ""
+            i += len(bw)
+            continue
+        cur += low[i]
+        i += 1
+    if cur.strip():
+        parts.append(cur)
+    return parts
+
+
+class Target(object):
+    """절 하나가 가리키는 대상: 품목 집합, 상태, 불량 유형, 개수"""
+    def __init__(self, classes, status, defects, count, mode, exclude):
+        self.classes, self.status, self.defects, self.count, self.mode, self.exclude = classes, status, defects, count, mode, exclude
+
+    def match(self, o):
+        if self.exclude and _matches(o, self.exclude):
+            return False
+        if self.defects:
+            return o.get("defect") in self.defects
+        if self.classes and o["class"] not in self.classes:
+            return False
+        if self.status and o["status"] != self.status:
+            return False
+        return True
+
+
+def _matches(o, t):
+    if t.defects and o.get("defect") in t.defects:
+        return True
+    if t.classes and o["class"] in t.classes and (not t.status or o["status"] == t.status):
+        return True
+    if not t.classes and not t.defects and t.status and o["status"] == t.status:
+        return True
+    return False
+
+
+def parse_target(clause):
+    """절 → Target (대상 낱말이 없으면 classes/status/defects 가 모두 빔)"""
+    low = clause.lower()
+    exclude = None
+    for w in EXCLUDE_WORDS:
+        i = low.find(w)
+        if i > 0:
+            head = low[:i]
+            # "X 빼고" 의 X 는 직전의 대상 낱말 (마지막 품목/상태 낱말 하나)
+            words = _find_words(head, ALIAS_CLASS + [(k, "S:" + v) for k, v in STATUS_WORDS] + [(k, "D:" + str(v)) for k, v in ALIAS_DEFECT])
+            if words:
+                _, _, val = words[-1]
+                ex_cls, ex_st, ex_def = [], None, set()
+                if isinstance(val, str) and val.startswith("S:"):
+                    ex_st = val[2:]
+                elif isinstance(val, str) and val.startswith("D:"):
+                    if val[2:] != "None":
+                        ex_def.add(val[2:])
+                else:
+                    ex_cls.append(val)
+                exclude = Target(ex_cls, ex_st, ex_def, None, "all", None)
+                low = low[:words[-1][0]] + low[i + len(w):]
+            break
+    defects = set()
+    dwords = _find_words(low, ALIAS_DEFECT)
+    for _, w, v in dwords:
+        if v:
+            defects.add(v)
+    classes = []
+    for _, _, v in _find_words(low, ALIAS_CLASS):
+        if v not in classes:
+            classes.append(v)
+    # "찌그러진" 만 있고 유형이 없으면 품목으로 정한다
+    if any(v is None for _, _, v in dwords):
+        if "pingpong_ball" in classes:
+            defects.add("defect_dent")
+        if "paper_cup" in classes:
+            defects.add("defect_crush")
+    status = None
+    sw = _find_words(low, STATUS_WORDS)
+    if sw:
+        status = sw[-1][2]
+    if defects:
+        classes = sorted(set(DEFECT_BASE[d] for d in defects))
+        status = "defect"
+    count, mode = _count(low)
+    return Target(classes, status, defects, count, mode, exclude)
+
+
+def parse_box(clause):
+    w = _find_words(clause, BOX_WORDS)
+    return w[-1][2] if w else None
+
+
+class RulePlanner(object):
+    """LLM 없이 L3 문형을 읽는 계획기. plan(command, scene) → 출력 스키마 dict."""
+    name = "rules"
+
+    def plan(self, command, scene):
+        objs = [o for o in scene["objects"]]
+        text = command.strip()
+        low = text.lower()
+        if any(w in low for w in HOME_WORDS) and not _find_words(low, ALIAS_CLASS):
+            return {"status": "ok", "steps": [{"skill": "go_home"}], "report": "기본 자세로 돌아갑니다"}
+        if re.search(r"쌓|위에 올|던지|밖에|바닥에|뒤집|세워", low):
+            return {"status": "refuse", "steps": [], "reason": "할 수 없는 동작입니다. 왼쪽·오른쪽 상자에 넣는 것만 할 수 있습니다"}
+        clauses = _split_clauses(text)
+        steps, used, report = [], set(), []
+        last_box = None
+        pending = []            # 상자 낱말이 없는 절은 뒤 절의 상자를 따른다 ("A 와 B 를 왼쪽에")
+        for cl in clauses:
+            box = parse_box(cl)
+            t = parse_target(cl)
+            has_target = bool(t.classes or t.status or t.defects or t.mode in ("all", "rest"))
+            if has_target:
+                pending.append((t, cl))
+            if box is None:
+                continue
+            if not pending:
+                return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s 상자에 넣을까요?" % ("왼쪽" if box == "left" else "오른쪽")}
+            for t2, cl2 in pending:
+                r = self._apply(t2, box, objs, used, steps, cl2)
+                if r is not None:
+                    return r
+                report.append(self._say(t2, box, objs, used))
+            pending = []
+            last_box = box
+        if pending:
+            if last_box is None:
+                has = any(t.classes or t.status or t.defects for t, _ in pending)
+                what = self._what(pending[0][0]) if has else "어떤 물체를"
+                return {"status": "clarify", "steps": [], "question": "%s 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?" % what}
+            for t2, cl2 in pending:
+                r = self._apply(t2, last_box, objs, used, steps, cl2)
+                if r is not None:
+                    return r
+        if not steps:
+            return {"status": "clarify", "steps": [], "question": "어떤 물체를 어느 상자(왼쪽/오른쪽)에 넣을까요?"}
+        if len(steps) > MAX_STEPS:
+            return {"status": "refuse", "steps": [], "reason": "한 번에 %d개까지만 옮길 수 있습니다 (요청 %d개)" % (MAX_STEPS // 2, len(steps) // 2)}
+        return {"status": "ok", "steps": steps, "report": ", ".join(r for r in report if r) + " 옮깁니다"}
+
+    def _name(self, t):
+        """대상의 이름 (조사 없이). 없으면 None"""
+        if t.defects:
+            return "·".join(DEFECT_KO.get(d, d) for d in sorted(t.defects)) + " 물체"
+        if t.classes:
+            return "·".join(KO_NAME.get(c, c) for c in sorted(t.classes)) + (("(%s)" % ("정상" if t.status == "normal" else "불량")) if t.status else "")
+        if t.status:
+            return "정상품" if t.status == "normal" else "불량품"
+        return None
+
+    def _what(self, t):
+        n = self._name(t)
+        return josa(n, "을", "를") if n else "어떤 물체를"
+
+    def _apply(self, t, box, objs, used, steps, clause):
+        cond = re.search(r"(있으면|있다면|보이면)", clause)
+        cand = [o for o in objs if o["id"] not in used and t.match(o)]
+        if t.mode == "rest" and not (t.classes or t.status or t.defects):
+            cand = [o for o in objs if o["id"] not in used]
+        if not (t.classes or t.status or t.defects) and t.mode not in ("all", "rest"):
+            return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s 상자에 넣을까요?" % ("왼쪽" if box == "left" else "오른쪽")}
+        if not cand:
+            if cond:
+                return None
+            if t.mode == "rest":
+                return None
+            if not (t.classes or t.status or t.defects):
+                return {"status": "refuse", "steps": [], "reason": "작업대에 옮길 물체가 없습니다"}
+            return {"status": "refuse", "steps": [], "reason": "작업대에 %s 없습니다" % josa(self._name(t), "이", "가")}
+        if t.classes:
+            cand.sort(key=lambda o: list(t.classes).index(o["class"]) if o["class"] in t.classes else 99)
+        n = t.count if t.count is not None else len(cand)
+        if n > len(cand):
+            return {"status": "refuse", "steps": [], "reason": "%s %d개뿐이라 %d개를 옮길 수 없습니다" % (josa(self._name(t), "은", "는"), len(cand), n)}
+        for o in cand[:n]:
+            steps.append({"skill": "pick", "object_id": o["id"]})
+            steps.append({"skill": "place", "box": box})
+            used.add(o["id"])
+        return None
+
+    def _say(self, t, box, objs, used):
+        return "%s %s 상자에" % (self._name(t) or "물체", "왼쪽" if box == "left" else "오른쪽")
+
+
+def mentioned_ids(command, scene):
+    """명령이 지목한 물체 id 집합. 품목·상태·불량 낱말이 하나도 없으면(전부·나머지·그거) None = 제한 없음."""
+    ids, specific = set(), False
+    for cl in _split_clauses(command):
+        t = parse_target(cl)
+        if t.classes or t.status or t.defects:
+            specific = True
+            for o in scene["objects"]:
+                if t.match(o):
+                    ids.add(o["id"])
+        elif t.mode in ("all", "rest"):
+            return None
+    return ids if specific else None
+
+
+# ------------------------------------------------------------------ 계획 (LLM → 규칙)
+def plan(command, scene, cfg=None, log=None, feedback=None):
+    """계획 한 번. 반환 (출력 dict, 정보 dict: source, model, latency_s, error)."""
+    info = {"source": None, "model": None, "latency_s": 0.0, "error": None}
+    l = (cfg or {}).get("llm") or {}
+    use_llm = (l.get("backend", "cloud") != "rules")
+    if use_llm and backend(cfg) is not None:
+        msgs = messages(command, scene)
+        if feedback:
+            msgs.append({"role": "user", "content": json.dumps({"validation_error": feedback, "instruction": "같은 명령을 오류를 고쳐 다시 계획하라. JSON 만 출력."}, ensure_ascii=False)})
+        try:
+            out, model, dt = call_llm(msgs, cfg)
+            info.update(source="llm", model=model, latency_s=dt)
+            if log:
+                log("LLM %s %.1f초: %s" % (model, dt, json.dumps(out, ensure_ascii=False)[:300]))
+            return out, info
+        except Exception as e:
+            info["error"] = str(e)
+            if log:
+                log("LLM 실패 (%s) → 규칙 파서로 전환" % e)
+    elif use_llm and log:
+        log("LLM 미설정 → 규칙 파서")
+    t0 = time.time()
+    out = RulePlanner().plan(command, scene)
+    info.update(source="rules", model="rules", latency_s=time.time() - t0)
+    return out, info
