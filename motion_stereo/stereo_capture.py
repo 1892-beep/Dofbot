@@ -300,8 +300,60 @@ def main():
     return 0
 
 
+def marker_points(img, mm, ms):
+    """영상에서 검출한 마커의 (3D 매트 좌표 Nx3, 픽셀 Nx2, id 목록)."""
+    corners, ids = ms.detect_markers(img)
+    obj, pix, used = [], [], []
+    for c, i in zip(corners, ids.ravel()):
+        if int(i) in mm:
+            obj.append(mm[int(i)])
+            pix.append(np.asarray(c).reshape(4, 2))
+            used.append(int(i))
+    if not used:
+        return np.zeros((0, 3)), np.zeros((0, 2)), []
+    return np.concatenate(obj).astype(np.float64), np.concatenate(pix).astype(np.float64), used
+
+
+def yaw_pose(poseA, theta_deg, axis_xy, ms):
+    """A 자세를 1번 축(매트 (ax, ay), Z 방향) 둘레로 theta 만큼 돌린 자세 (매트→카메라)."""
+    import cv2
+    Rw = cv2.Rodrigues(np.array([0.0, 0.0, 1.0]) * np.radians(theta_deg))[0]
+    p0 = np.array([axis_xy[0], axis_xy[1], 0.0])
+    # 월드에서 카메라 강체가 돈다: X' = Rw (X - p0) + p0 → 새 자세 R' = R Rw^T, t' = t - R' (p0 - Rw p0)... 정리: p_cam = R Rw^T (p - p0) + R (-p0)... 아래 식으로 직접 만든다
+    Cn = Rw @ (poseA.cam_center_in_table() - p0) + p0
+    Rn = poseA.R @ Rw.T
+    return ms.Pose(Rn, -Rn @ Cn)
+
+
+def fit_yaw_pair(objA, pixA, objB, pixB, cam, pA0, theta0, axis_xy, ms, window=4.0):
+    """두 영상의 마커 코너를 (A 자세 6자유도 + 1번 회전각 1자유도) 로 함께 맞춘다. 반환 (poseA, poseB, theta, rms_px)."""
+    import cv2
+    from scipy.optimize import least_squares
+    rv0, _ = cv2.Rodrigues(pA0.R)
+    x0 = np.r_[rv0.ravel(), pA0.t, theta0]
+
+    def resid(x):
+        R, _ = cv2.Rodrigues(x[:3])
+        pa = ms.Pose(R, x[3:6])
+        pb = yaw_pose(pa, x[6], axis_xy, ms)
+        ra, _ = cv2.projectPoints(objA, x[:3], x[3:6], cam.K, cam.dist)
+        rvb, _ = cv2.Rodrigues(pb.R)
+        rb, _ = cv2.projectPoints(objB, rvb, pb.t, cam.K, cam.dist)
+        return np.r_[(ra.reshape(-1, 2) - pixA).ravel(), (rb.reshape(-1, 2) - pixB).ravel()]
+
+    lo = np.r_[-np.inf * np.ones(6), theta0 - window]
+    hi = np.r_[np.inf * np.ones(6), theta0 + window]
+    sol = least_squares(resid, x0, bounds=(lo, hi), loss="huber", f_scale=2.0)
+    R, _ = cv2.Rodrigues(sol.x[:3])
+    pa = ms.Pose(R, sol.x[3:6])
+    pb = yaw_pose(pa, sol.x[6], axis_xy, ms)
+    rms = float(np.sqrt(np.mean(resid(sol.x) ** 2)))
+    return pa, pb, float(sol.x[6]), rms
+
+
 def run_pair(out_dir):
     import cv2
+    import json
     import jetson_adapter as JA
     import motion_stereo as ms
     cam, mm = JA.load_defaults()
@@ -315,6 +367,27 @@ def run_pair(out_dir):
     print("poseA:", iA, "\nposeB:", iB, "\nArUco %.0f ms (두 장)" % (t_aruco * 1000))
     if pA is None or pB is None:
         sys.exit("ArUco 자세 추정 실패 (마커 2개 이상 필요). 2-2 부터 다시 확인.")
+    if MODE == "yaw":
+        # 2026-12-03 실물: 베이스라인 13 mm 에 자세를 따로 PnP 로 풀면(마커 2개, 재투영 3 px) 수 mm 오차로 기하가 무너졌다(유효 4.9 %).
+        # 두 자세는 "1번 축 둘레 회전 하나" 로 묶여 있으므로 A 자세 6자유도 + 회전각 1자유도로 두 영상의 코너를 함께 맞춘다.
+        # 축 위치는 터치 보정값 calib_bridge.BASE_IN_MAT, 회전각 초기값은 서보 1번 읽은 값의 차이(poses.json) 또는 YAW_B - YAW_A.
+        import calib_bridge
+        axis_xy = calib_bridge.BASE_IN_MAT
+        theta0 = float(YAW_B - YAW_A)
+        pj = os.path.join(out_dir, "poses.json")
+        if os.path.exists(pj):
+            rec = json.load(open(pj))["poses"]
+            try:
+                theta0 = float(rec[1]["tries"][-1]["servo_read"][0] - rec[0]["tries"][-1]["servo_read"][0])
+            except (KeyError, IndexError, TypeError):
+                pass
+        objA, pixA, _ = marker_points(A, mm, ms)
+        objB, pixB, _ = marker_points(B, mm, ms)
+        pA_sep, pB_sep = pA, pB
+        pA, pB, theta, rms = fit_yaw_pair(objA, pixA, objB, pixB, cam, pA_sep, theta0, axis_xy, ms)
+        print("1번 회전 제약 맞춤: 회전각 %.2f° (서보 차이 %.0f°), 재투영 RMS %.2f px, 축 %s | 따로 푼 자세와의 차이 A %.1f mm, B %.1f mm"
+              % (theta, theta0, rms, axis_xy, np.linalg.norm(pA.cam_center_in_table() - pA_sep.cam_center_in_table()),
+                 np.linalg.norm(pB.cam_center_in_table() - pB_sep.cam_center_in_table())))
     cA, cB = pA.cam_center_in_table(), pB.cam_center_in_table()
     print("camA %s camB %s  baseline %.1f mm  extrinsics(LOOK) %s" % (cA.round(1), cB.round(1), np.linalg.norm(cA - cB), JA.extrinsics_cam_center().round(1)))
     # 기하 검사: 상대 회전이 크거나 베이스라인이 광축에 가까우면 정류가 무너지므로 SGBM 전에 멈춘다 (2026-12-03 첫 실물에서 9.5° / 70°)
