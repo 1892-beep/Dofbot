@@ -351,6 +351,32 @@ def fit_yaw_pair(objA, pixA, objB, pixB, cam, pA0, theta0, axis_xy, ms, window=4
     return pa, pb, float(sol.x[6]), rms
 
 
+def fit_yaw_from_look(look_pose, objA, pixA, objB, pixB, cam, thA0, thB0, axis_xy, ms, window=4.0):
+    """관측 자세(extrinsics)를 1번 축 둘레로 θA, θB 돌린 것이 A, B 라고 보고 두 각만 맞춘다. 마커가 없는 쪽은 서보 값으로 고정.
+    반환 (poseA, poseB, θA, θB, rms_px)."""
+    import cv2
+    from scipy.optimize import least_squares
+
+    def proj(theta, obj):
+        p = yaw_pose(look_pose, theta, axis_xy, ms)
+        rv, _ = cv2.Rodrigues(p.R)
+        r, _ = cv2.projectPoints(obj, rv, p.t, cam.K, cam.dist)
+        return r.reshape(-1, 2)
+
+    def solve(theta0, obj, pix):
+        if len(obj) == 0:
+            return theta0, None
+        f = lambda x: (proj(x[0], obj) - pix).ravel()
+        sol = least_squares(f, np.array([theta0]), bounds=([theta0 - window], [theta0 + window]), loss="huber", f_scale=2.0)
+        return float(sol.x[0]), f(sol.x)
+
+    thA, rA = solve(thA0, objA, pixA)
+    thB, rB = solve(thB0, objB, pixB)
+    res = np.concatenate([r for r in (rA, rB) if r is not None])
+    return (yaw_pose(look_pose, thA, axis_xy, ms), yaw_pose(look_pose, thB, axis_xy, ms),
+            thA, thB, float(np.sqrt(np.mean(res ** 2))))
+
+
 def run_pair(out_dir):
     import cv2
     import json
@@ -365,29 +391,44 @@ def run_pair(out_dir):
     pB, iB = ms.estimate_pose_aruco(B, cam, mm)
     t_aruco = time.time() - t
     print("poseA:", iA, "\nposeB:", iB, "\nArUco %.0f ms (두 장)" % (t_aruco * 1000))
-    if pA is None or pB is None:
+    if MODE != "yaw" and (pA is None or pB is None):
         sys.exit("ArUco 자세 추정 실패 (마커 2개 이상 필요). 2-2 부터 다시 확인.")
     if MODE == "yaw":
         # 2026-12-03 실물: 베이스라인 13 mm 에 자세를 따로 PnP 로 풀면(마커 2개, 재투영 3 px) 수 mm 오차로 기하가 무너졌다(유효 4.9 %).
-        # 두 자세는 "1번 축 둘레 회전 하나" 로 묶여 있으므로 A 자세 6자유도 + 회전각 1자유도로 두 영상의 코너를 함께 맞춘다.
-        # 축 위치는 터치 보정값 calib_bridge.BASE_IN_MAT, 회전각 초기값은 서보 1번 읽은 값의 차이(poses.json) 또는 YAW_B - YAW_A.
+        # 두 자세는 "1번 축 둘레 회전 하나" 로 묶여 있으므로 함께 맞춘다. 축 위치는 터치 보정값 calib_bridge.BASE_IN_MAT.
+        #  (1) 두 영상 모두 마커 2개 이상: A 자세 6자유도 + 회전각 1자유도 (fit_yaw_pair)
+        #  (2) 아니면: 관측 자세의 보정값(extrinsics.yaml)을 기준으로 A·B 의 회전각 θA·θB 2자유도만 맞춘다 (fit_yaw_from_look).
+        #      프레임마다 마커 1개(코너 4점)면 되고, 마커가 없는 프레임은 서보 1번 읽은 값으로 둔다. 관측 자세 복원 오차(수 mm·1°)는
+        #      두 자세에 똑같이 들어가므로 상대 자세(스테레오 기하)에는 영향이 없고 높이 맵이 조금 치우칠 뿐이다.
         import calib_bridge
         axis_xy = calib_bridge.BASE_IN_MAT
-        theta0 = float(YAW_B - YAW_A)
+        readA, readB = None, None
         pj = os.path.join(out_dir, "poses.json")
         if os.path.exists(pj):
             rec = json.load(open(pj))["poses"]
             try:
-                theta0 = float(rec[1]["tries"][-1]["servo_read"][0] - rec[0]["tries"][-1]["servo_read"][0])
+                readA = float(rec[0]["tries"][-1]["servo_read"][0]) - LOOK[0]
+                readB = float(rec[1]["tries"][-1]["servo_read"][0]) - LOOK[0]
             except (KeyError, IndexError, TypeError):
                 pass
-        objA, pixA, _ = marker_points(A, mm, ms)
-        objB, pixB, _ = marker_points(B, mm, ms)
-        pA_sep, pB_sep = pA, pB
-        pA, pB, theta, rms = fit_yaw_pair(objA, pixA, objB, pixB, cam, pA_sep, theta0, axis_xy, ms)
-        print("1번 회전 제약 맞춤: 회전각 %.2f° (서보 차이 %.0f°), 재투영 RMS %.2f px, 축 %s | 따로 푼 자세와의 차이 A %.1f mm, B %.1f mm"
-              % (theta, theta0, rms, axis_xy, np.linalg.norm(pA.cam_center_in_table() - pA_sep.cam_center_in_table()),
-                 np.linalg.norm(pB.cam_center_in_table() - pB_sep.cam_center_in_table())))
+        if readA is None:
+            readA, readB = float(YAW_A), float(YAW_B)
+        theta0 = readB - readA
+        objA, pixA, idsA = marker_points(A, mm, ms)
+        objB, pixB, idsB = marker_points(B, mm, ms)
+        if pA is not None and pB is not None and len(idsA) >= 2 and len(idsB) >= 2:
+            pA_sep, pB_sep = pA, pB
+            pA, pB, theta, rms = fit_yaw_pair(objA, pixA, objB, pixB, cam, pA_sep, theta0, axis_xy, ms)
+            print("1번 회전 제약 맞춤(7자유도): 회전각 %.2f° (서보 차이 %.0f°), 재투영 RMS %.2f px, 축 %s | 따로 푼 자세와의 차이 A %.1f mm, B %.1f mm"
+                  % (theta, theta0, rms, axis_xy, np.linalg.norm(pA.cam_center_in_table() - pA_sep.cam_center_in_table()),
+                     np.linalg.norm(pB.cam_center_in_table() - pB_sep.cam_center_in_table())))
+        else:
+            if len(idsA) == 0 and len(idsB) == 0:
+                sys.exit("두 영상 모두 마커가 없어 자세를 맞출 수 없습니다 (마커 1개 이상 필요).")
+            look_pose = JA.extrinsics_pose(ms)
+            pA, pB, thA, thB, rms = fit_yaw_from_look(look_pose, objA, pixA, objB, pixB, cam, readA, readB, axis_xy, ms)
+            print("관측 자세 기준 회전각 맞춤(2자유도, 마커 A %s B %s): θA %.2f° θB %.2f° (서보 %.0f°/%.0f°), 회전각 %.2f°, 재투영 RMS %.2f px"
+                  % (idsA, idsB, thA, thB, readA, readB, thB - thA, rms))
     cA, cB = pA.cam_center_in_table(), pB.cam_center_in_table()
     print("camA %s camB %s  baseline %.1f mm  extrinsics(LOOK) %s" % (cA.round(1), cB.round(1), np.linalg.norm(cA - cB), JA.extrinsics_cam_center().round(1)))
     # 기하 검사: 상대 회전이 크거나 베이스라인이 광축에 가까우면 정류가 무너지므로 SGBM 전에 멈춘다 (2026-12-03 첫 실물에서 9.5° / 70°)

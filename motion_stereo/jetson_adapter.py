@@ -44,3 +44,11 @@ def extrinsics_cam_center():
     """extrinsics.yaml(관측 자세) 의 카메라 위치 (매트 좌표 mm)."""
     rvec, tvec, _ = calib_all.load_ext(EXT_YAML)
     return calib_all.camera_center(rvec, tvec)
+
+
+def extrinsics_pose(ms):
+    """extrinsics.yaml(관측 자세) 을 motion_stereo.Pose (매트→카메라) 로."""
+    import cv2
+    rvec, tvec, _ = calib_all.load_ext(EXT_YAML)
+    R, _ = cv2.Rodrigues(rvec)
+    return ms.Pose(R, np.asarray(tvec).ravel())
