@@ -1,0 +1,564 @@
+# -*- coding: utf-8 -*-
+"""vla_agent 화면 (tkinter). l2_sort_v2/sort_ui.py 와 같은 구성: 왼쪽 카메라 + 기록, 오른쪽 명령·계획·결과.
+촬영 규정(명령·계획·결과가 영상에 보여야 함)에 맞춰 명령 칸·결과 문장을 크게 표시한다.
+
+  python3 agent_ui.py --sim            # 가상 장면 + 가짜 팔
+  python3 agent_ui.py                  # 실제 카메라 + 가짜 팔 (dry)
+  python3 agent_ui.py --execute        # 실제 팔 (시작 전 확인 창)
+Esc/Space 정지, Ctrl+Q 종료. Python 3.6.
+"""
+from __future__ import print_function
+import argparse
+import datetime
+import io
+import os
+import sys
+import threading
+import time
+
+try:
+    import queue
+except ImportError:                                  # pragma: no cover
+    import Queue as queue
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import agent as A              # noqa: E402  (sys.path 에 l2_sort_v2 도 넣는다)
+import sort_core as C          # noqa: E402
+import planner as PL           # noqa: E402
+
+FONT = "Noto Sans CJK KR"
+BG, PANEL, TEXT, MUTED = "#121a26", "#1c293a", "#eef4ff", "#abbcd0"
+GREEN, RED, AMBER, BLUE = "#63dfb0", "#ff9696", "#ffd180", "#8cc8ff"
+MODE_KO = {"sim": "가상 장면 + 가짜 팔", "dry": "실제 카메라 + 가짜 팔 (팔은 움직이지 않음)", "execute": "실제 팔"}
+BOX_BGR = {"right": (60, 170, 255), "left": (255, 200, 60)}
+EXAMPLES = ["건전지를 왼쪽 상자에 넣어", "비타500을 왼쪽으로 옮겨줘", "종이컵은 오른쪽, 큐브는 왼쪽에",
+            "불량품은 전부 왼쪽에 넣고 정상은 오른쪽에", "탁구공 하나만 오른쪽에 넣어", "큐브 먼저 왼쪽에 넣고 그다음 컵을 오른쪽에",
+            "뚜껑 없는 병을 왼쪽에 버려", "지우개를 치워", "병 3개를 왼쪽에"]
+RESULT_KO = {"ok": "O", "fail": "X", "skip": "건너뜀", "dry": "-", None: "…"}
+
+
+def prepare_display():
+    os.environ.setdefault("DISPLAY", ":1")
+    if hasattr(os, "getuid"):
+        auth = "/run/user/{}/gdm/Xauthority".format(os.getuid())
+        if "XAUTHORITY" not in os.environ and os.path.exists(auth):
+            os.environ["XAUTHORITY"] = auth
+
+
+class Worker(threading.Thread):
+    """Agent 의 느린 일(모델 열기·팔 연결·관측·명령)을 화면 밖 스레드에서 차례로 한다."""
+
+    def __init__(self, ag, events):
+        threading.Thread.__init__(self, name="agent-worker")
+        self.daemon = True
+        self.ag, self.events = ag, events
+        self.cmds = queue.Queue()
+        self.busy = None
+
+    def request(self, name, *args):
+        self.cmds.put((name, args))
+
+    def run(self):
+        while True:
+            name, args = self.cmds.get()
+            if name == "quit":
+                break
+            self.busy = name
+            self.ag.busy = name
+            self.events.put(("state", None))
+            try:
+                getattr(self, "do_" + name)(*args)
+            except C.Stopped as e:
+                self.ag.log("[정지] %s. 팔은 지금 위치에 있습니다." % e)
+            except RuntimeError as e:
+                self.ag.log("[정지] %s. 팔은 지금 위치에 있습니다. 확인한 뒤 '팔 연결'을 다시 누르세요." % e)
+                self.ag.disconnect()
+            except Exception as e:
+                import traceback
+                self.ag.log("[오류] %s\n%s" % (e, traceback.format_exc()))
+                self.ag.disconnect()
+            self.busy = None
+            self.ag.busy = None
+            self.ag.vision.live = True
+            self.events.put(("state", None))
+
+    def do_start(self):
+        self.ag.vision.start()
+        if not self.ag.vision.ready.wait(300):
+            raise RuntimeError("검출 모델 준비 시간 초과")
+        self.ag._pump()
+        if self.ag.vision.error:
+            raise RuntimeError("검출 모델: %s" % self.ag.vision.error)
+        PL.warmup(self.ag.cfg, self.ag.log)
+        self.ag.log("준비 끝. '팔 연결'을 누르세요.")
+
+    def do_connect(self):
+        self.ag.connect()
+
+    def do_look(self):
+        self.ag.go_look()
+
+    def do_observe(self, stereo):
+        self.ag.observe(stereo)
+
+    def do_command(self, text, stereo):
+        self.ag.stop.clear()
+        self.ag.run_command(text, stereo)
+
+
+class AgentUI(object):
+    def __init__(self, root, args, ag, worker, events):
+        import tkinter as tk
+        self.tk = tk
+        self.root, self.args, self.ag, self.worker, self.events = root, args, ag, worker, events
+        self.cam_count, self.photo = -1, None
+        self.t_start = None
+        self.log_file = self._open_log()
+        self.auto = dict(step=0, t0=time.time()) if args.autotest else None
+        self.exit_code, self.closing = 0, False
+        self._build()
+        ag.log = self.log_async
+        ag.emit = lambda kind, data: events.put((kind, data))
+        self.log("모드: %s. 팔과는 아직 통신하지 않았습니다." % MODE_KO[ag.mode])
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.bind("<Escape>", lambda e: self.stop())
+        root.bind("<Control-q>", lambda e: self.close())
+        root.bind("<space>", self.on_space)
+        root.after(50, self.poll_camera)
+        root.after(100, self.poll_events)
+        root.after(500, self.tick)
+
+    # ---------------------------------------------------------------- 화면 구성
+    def _build(self):
+        tk = self.tk
+        from tkinter import ttk
+        root = self.root
+        root.title("DOFBOT VLA 실행기")
+        root.configure(bg=BG)
+        f = lambda size, bold=False: (FONT, size, "bold" if bold else "normal")
+        left = tk.Frame(root, bg=BG)
+        left.grid(row=0, column=0, sticky="nsew", padx=(10, 6), pady=10)
+        right = tk.Frame(root, bg=BG)
+        right.grid(row=0, column=1, sticky="nsew", padx=(6, 10), pady=10)
+        root.columnconfigure(1, weight=1)
+        root.rowconfigure(0, weight=1)
+
+        # 왼쪽: 카메라 + 기록
+        self.cam_label = tk.Label(left, bg="#000000", fg=MUTED, text="카메라 여는 중", width=640, height=480, font=f(12))
+        self.cam_label.pack()
+        self.cam_text = tk.StringVar(value="")
+        tk.Label(left, textvariable=self.cam_text, bg=BG, fg=MUTED, font=f(9), anchor="w").pack(fill="x")
+        tk.Label(left, text="표시: 상자 색 = 계획한 상자 (L 왼쪽 / R 오른쪽), N 정상 · D 결함, id = 계획에 쓰는 이름, 빨강 OUT = 닿지 않음",
+                 bg=BG, fg=MUTED, font=f(9), anchor="w").pack(fill="x")
+        self.log_text = tk.Text(left, height=10, width=78, bg=PANEL, fg=TEXT, font=f(10), state="disabled", wrap="word", relief="flat")
+        self.log_text.pack(fill="both", expand=True, pady=(6, 0))
+
+        # 오른쪽: 명령
+        tk.Label(right, text="명령", bg=BG, fg=TEXT, font=f(12, True), anchor="w").pack(fill="x")
+        self.cmd_var = tk.StringVar(value="")
+        self.cmd_entry = tk.Entry(right, textvariable=self.cmd_var, font=f(16), bg="#ffffff", fg="#101010", insertbackground="#101010")
+        self.cmd_entry.pack(fill="x", pady=(2, 4), ipady=6)
+        self.cmd_entry.bind("<Return>", lambda e: self.start())
+        row = tk.Frame(right, bg=BG)
+        row.pack(fill="x")
+        tk.Label(row, text="예시", bg=BG, fg=MUTED, font=f(9)).pack(side="left")
+        self.example = ttk.Combobox(row, values=EXAMPLES, font=f(10), state="readonly", width=44)
+        self.example.pack(side="left", padx=(4, 0))
+        self.example.bind("<<ComboboxSelected>>", lambda e: self.cmd_var.set(self.example.get()))
+        row = tk.Frame(right, bg=BG)
+        row.pack(fill="x", pady=(4, 0))
+        self.var_stereo = tk.BooleanVar(value=bool(self.args.stereo or (not self.args.no_stereo and self.ag.cfg["stereo"].get("enabled"))))
+        self.var_llm = tk.BooleanVar(value=PL.backend(self.ag.cfg) is not None)
+        kw = dict(bg=BG, fg=TEXT, selectcolor=PANEL, activebackground=BG, activeforeground=TEXT, font=f(9))
+        tk.Checkbutton(row, text="스테레오 스캔(높이 맵, 약 30초 추가)", variable=self.var_stereo, **kw).pack(side="left")
+        self.chk_llm = tk.Checkbutton(row, text="LLM 사용 (끄면 규칙 파서)", variable=self.var_llm, command=self.on_llm, **kw)
+        self.chk_llm.pack(side="left")
+        if PL.backend(self.ag.cfg) is None:
+            self.chk_llm.configure(state="disabled", text="LLM 미설정 (규칙 파서)")
+
+        # 오른쪽: 조작
+        row = tk.Frame(right, bg=BG)
+        row.pack(fill="x", pady=(6, 0))
+        self.btn_connect = tk.Button(row, text="팔 연결", font=f(10), width=8, command=self.connect)
+        self.btn_look = tk.Button(row, text="관측 자세로", font=f(10), width=10, command=self.look)
+        self.btn_observe = tk.Button(row, text="관측만", font=f(10), width=7, command=self.observe)
+        self.btn_start = tk.Button(row, text="시작 (Enter)", font=f(10, True), width=11, command=self.start)
+        self.btn_stop = tk.Button(row, text="정지 (Esc)", font=f(10, True), width=10, bg="#b03030", fg="#ffffff", activebackground="#d04040", command=self.stop)
+        for b in (self.btn_connect, self.btn_look, self.btn_observe, self.btn_start, self.btn_stop):
+            b.pack(side="left", padx=(0, 4))
+        self.btn_close = tk.Button(row, text="종료 (Ctrl+Q)", font=f(10), width=12, command=self.close)
+        self.btn_close.pack(side="right")
+        self.state_text = tk.StringVar(value="준비 중 (모델 여는 중)")
+        tk.Label(right, textvariable=self.state_text, bg=PANEL, fg=AMBER, font=f(11, True), anchor="w", padx=8, pady=5).pack(fill="x", pady=(6, 6))
+
+        # 오른쪽: 장면·계획
+        self.scene_text = tk.StringVar(value="장면: 아직 관측하지 않음")
+        tk.Label(right, textvariable=self.scene_text, bg=BG, fg=BLUE, font=f(10), anchor="w", wraplength=520, justify="left").pack(fill="x")
+        row = tk.Frame(right, bg=BG)
+        row.pack(fill="x", pady=(6, 0))
+        tk.Label(row, text="계획과 결과", bg=BG, fg=TEXT, font=f(12, True), anchor="w").pack(side="left")
+        self.plan_src = tk.StringVar(value="")
+        tk.Label(row, textvariable=self.plan_src, bg=BG, fg=MUTED, font=f(9)).pack(side="left", padx=(8, 0))
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure("Treeview", font=(FONT, 11), rowheight=26, background=PANEL, fieldbackground=PANEL, foreground=TEXT)
+        style.configure("Treeview.Heading", font=(FONT, 10, "bold"))
+        cols = ("n", "id", "name", "box", "result", "note")
+        heads = ("#", "id", "물체", "상자", "결과", "비고")
+        widths = (30, 110, 110, 60, 60, 220)
+        self.tree = ttk.Treeview(right, columns=cols, show="headings", height=8)
+        for c, h, w in zip(cols, heads, widths):
+            self.tree.heading(c, text=h)
+            self.tree.column(c, width=w, anchor="w" if c in ("id", "name", "note") else "center", stretch=(c == "note"))
+        self.tree.tag_configure("ok", foreground=GREEN)
+        self.tree.tag_configure("bad", foreground=RED)
+        self.tree.tag_configure("run", foreground=AMBER)
+        self.tree.pack(fill="both", expand=True, pady=(2, 4))
+        self.result_text = tk.StringVar(value="")
+        tk.Label(right, textvariable=self.result_text, bg=PANEL, fg=TEXT, font=f(14, True), anchor="w", padx=8, pady=8, wraplength=520,
+                 justify="left").pack(fill="x")
+
+    # ---------------------------------------------------------------- 조작
+    def busy(self):
+        return self.worker.busy is not None or not self.worker.cmds.empty()
+
+    def confirm(self, title, text):
+        if self.ag.mode != "execute" or self.auto:
+            return True
+        from tkinter import messagebox
+        return messagebox.askokcancel(title, text, parent=self.root, icon="warning")
+
+    def connect(self):
+        if self.busy():
+            return
+        if self.confirm("팔 연결", "1~6번 각도를 읽습니다.\n재부팅 후 첫 통신 때는 읽기만 해도 팔이 움직일 수 있습니다.\n"
+                                  "팔 아래를 비우고 떨어져 있습니까?\n(servo_ui 등 다른 구동 프로그램은 닫으세요)"):
+            self.worker.request("connect")
+
+    def look(self):
+        if self.busy():
+            return
+        if self.confirm("관측 자세로 이동", "현재 자세에서 관측 자세로 팔이 움직입니다.\n그리퍼에 물체가 없고 팔 주변이 비어 있습니까?"):
+            self.worker.request("look")
+
+    def observe(self):
+        if self.busy():
+            return
+        st = bool(self.var_stereo.get())
+        if self.confirm("관측", "관측 자세가 아니면 관측 자세로 갑니다.%s\n팔 주변이 비어 있습니까?" % ("\n스테레오 스캔으로 1번 관절이 ±26° 돕니다." if st else "")):
+            self.worker.request("observe", st)
+
+    def start(self):
+        if self.busy():
+            return
+        text = self.cmd_var.get().strip()
+        if not text:
+            self.log("명령을 입력하세요.")
+            return
+        st = bool(self.var_stereo.get())
+        if self.confirm("시작", "명령: %s\n\n관측 → 계획 → 검증 → 구동 → 확인 순서로 진행합니다.%s\n팔 주변을 확인했습니까?"
+                        % (text, "\n스테레오 스캔 포함." if st else "")):
+            self.tree.delete(*self.tree.get_children())
+            self.result_text.set("")
+            self.plan_src.set("")
+            self.t_start = time.time()
+            self.worker.request("command", text, st)
+
+    def stop(self):
+        self.ag.stop.set()
+        self.log("정지 요청")
+
+    def on_space(self, event):
+        if not isinstance(self.root.focus_get(), (self.tk.Text, self.tk.Entry)):
+            self.stop()
+
+    def on_llm(self):
+        self.ag.cfg["llm"]["backend"] = "cloud" if self.var_llm.get() else "rules"
+
+    # ---------------------------------------------------------------- 표
+    def show_plan(self, plan):
+        self.tree.delete(*self.tree.get_children())
+        self.plan_src.set("계획: %s" % {"llm": "LLM", "rules": "규칙 파서"}.get(plan.get("source"), plan.get("source") or ""))
+        if plan["status"] != "ok":
+            self.result_text.set(("질문: " + plan["question"]) if plan["status"] == "clarify" else ("거부: " + plan["reason"]))
+            return
+        names = {o["id"]: o for o in (plan.get("scene") or {}).get("objects", [])}
+        n = 0
+        i = 0
+        steps = plan["steps"]
+        while i < len(steps):
+            n += 1
+            if steps[i]["skill"] == "go_home":
+                self.tree.insert("", "end", iid="r%d" % n, values=(n, "", "기본 자세로", "", "…", ""), tags=("run",))
+                i += 1
+                continue
+            oid = steps[i]["object_id"]
+            o = names.get(oid, {})
+            name = PL.KO_NAME.get(o.get("class"), o.get("class", ""))
+            if o.get("defect"):
+                name += "(%s)" % PL.DEFECT_KO.get(o["defect"], o["defect"])
+            self.tree.insert("", "end", iid=oid, values=(n, oid, name, "왼쪽" if steps[i + 1]["box"] == "left" else "오른쪽", "…", ""), tags=("run",))
+            i += 2
+
+    def show_row(self, rec):
+        iid = rec["id"]
+        if not iid or not self.tree.exists(iid):
+            return
+        vals = list(self.tree.item(iid, "values"))
+        vals[4] = RESULT_KO.get(rec["result"], rec["result"]) if rec["result"] or not rec.get("tries") else "진행 중"
+        note = rec.get("why") or ""
+        if rec.get("grip_doubt"):
+            note = (note + " " if note else "") + rec["grip_doubt"]
+        if rec.get("tries", 0) > 1:
+            note = "재시도 %d. " % rec["tries"] + note
+        if rec.get("move_s"):
+            note = (note + " " if note else "") + "%.0f초" % rec["move_s"]
+        vals[5] = note
+        tag = "ok" if rec["result"] in ("ok", "dry") else ("bad" if rec["result"] in ("fail", "skip") else "run")
+        self.tree.item(iid, values=vals, tags=(tag,))
+
+    # ---------------------------------------------------------------- 카메라
+    def overlay(self, frame):
+        import cv2
+        vis = frame.copy()
+        if self.busy() and not self.ag.vision.live:
+            cv2.putText(vis, "ARM MOVING - detection paused", (8, 470), 0, 0.5, (0, 200, 255), 1)
+            return vis
+        planned = {}
+        for r in self.tree.get_children():
+            v = self.tree.item(r, "values")
+            planned[v[1]] = "left" if v[3] == "왼쪽" else "right"
+        for it in list(self.ag.vision.items):
+            if it.get("box") is None:
+                continue
+            x0, y0, x1, y1 = [int(v) for v in it["box"]]
+            st = "N" if it["status"] == "normal" else "D"
+            oid = ""
+            for s in self.ag.scene_items:
+                if s.get("id") and C.same_object(s, it):
+                    oid = s["id"]
+                    break
+            if oid and oid in planned:
+                c = BOX_BGR[planned[oid]]
+                text = "%s %s>%s" % (oid, st, "L" if planned[oid] == "left" else "R")
+            elif it.get("gp") is None and (it.get("note") or "").startswith("닿지"):
+                c, text = (0, 0, 255), "%s %s OUT" % (it["cls"], st)
+            else:
+                c, text = (200, 200, 200), "%s %s" % (oid or it["cls"], st)
+            cv2.rectangle(vis, (x0, y0), (x1, y1), c, 2)
+            if it.get("lying"):
+                e0, e1, g = [(int(q[0]), int(q[1])) for q in it["lying"]["ends_px"]]
+                cv2.line(vis, e0, e1, (255, 0, 255), 2)
+                cv2.circle(vis, g, 6, (0, 0, 255), -1)
+                text += " LYING"
+            ty = y0 - 5 if y0 > 16 else y1 + 14
+            cv2.putText(vis, text, (x0, ty), 0, 0.45, (0, 0, 0), 3)
+            cv2.putText(vis, text, (x0, ty), 0, 0.45, c, 1)
+        return vis
+
+    def poll_camera(self):
+        started = time.monotonic()
+        frame, count, status, fps = self.ag.camera.latest()
+        if frame is not None and count != self.cam_count:
+            self.cam_count = count
+            from camera_view import frame_to_photo
+            self.photo = frame_to_photo(self.root, self.overlay(frame), 640, 480)
+            self.cam_label.configure(image=self.photo, text="", width=640, height=480)
+        v = self.ag.vision
+        self.cam_text.set("%s · %.1f fps · 검출 %d개 (%.0f ms)%s" % (status, fps, len(v.items), v.ms, "" if v.error is None else " · 모델 오류"))
+        spent = int((time.monotonic() - started) * 1000)
+        self.root.after(max(15, int(1000 / self.args.view_fps) - spent), self.poll_camera)
+
+    # ---------------------------------------------------------------- 이벤트
+    def poll_events(self):
+        try:
+            while True:
+                ev = self.events.get_nowait()
+                kind, data = ev[0], ev[1]
+                if kind == "log":
+                    self.log(data)
+                elif kind == "state":
+                    self.show_state()
+                elif kind == "stage":
+                    self.stage = data
+                    self.show_state()
+                elif kind == "scene":
+                    self.scene_text.set("장면: " + data["summary"])
+                elif kind == "plan":
+                    self.show_plan(data)
+                elif kind == "row":
+                    self.show_row(data)
+                elif kind == "done":
+                    self.result_text.set(data["sentence"] or "")
+                    self.t_start = None
+                    self.last_rec = data
+        except queue.Empty:
+            pass
+        if self.auto:
+            self.autotest()
+        self.root.after(80, self.poll_events)
+
+    stage = ""
+    last_rec = None
+
+    def tick(self):
+        if self.t_start is not None:
+            self.show_state()
+        self.root.after(500, self.tick)
+
+    def show_state(self):
+        b = self.worker.busy
+        connected = self.ag.run is not None
+        if b == "start":
+            text = "준비 중 (모델 여는 중)"
+        elif b is None:
+            text = "대기 (팔 연결됨)" if connected else "팔 연결 안 됨"
+            self.stage = ""
+        elif b == "command":
+            left = max(0, A.TIME_BUDGET_S - (time.time() - self.t_start)) if self.t_start else 0
+            text = "실행 중 %s   남은 시간 %d초" % (self.stage, left)
+        else:
+            text = "동작 중: %s %s" % ({"connect": "팔 연결", "look": "관측 자세로", "observe": "관측"}.get(b, b), self.stage)
+        c = self.ag.counts
+        self.state_text.set("%s   |   상자 왼쪽 %d · 오른쪽 %d" % (text, c.get("left", 0), c.get("right", 0)))
+        idle = b is None
+        self.btn_connect.configure(state="normal" if idle else "disabled")
+        for btn in (self.btn_look, self.btn_observe, self.btn_start):
+            btn.configure(state="normal" if idle and connected else "disabled")
+
+    def _open_log(self):
+        try:
+            d = os.path.join(HERE, "runs")
+            if not os.path.isdir(d):
+                os.makedirs(d)
+            return io.open(os.path.join(d, "ui_%s_%s.txt" % (datetime.datetime.now().strftime("%Y%m%d_%H%M%S"), self.ag.mode)), "a", encoding="utf-8")
+        except (IOError, OSError):
+            return None
+
+    def log_async(self, message):
+        """작업 스레드에서 부르는 log: 화면 스레드로 넘긴다"""
+        self.events.put(("log", message))
+
+    def log(self, message):
+        line = "{}  {}".format(datetime.datetime.now().strftime("%H:%M:%S"), message)
+        print(line, file=sys.stderr, flush=True)
+        if self.log_file is not None:
+            try:
+                self.log_file.write(u"%s\n" % line)
+                self.log_file.flush()
+            except (IOError, OSError, ValueError):
+                self.log_file = None
+        self.log_text.configure(state="normal")
+        self.log_text.insert("end", line + "\n")
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+
+    def autotest(self):
+        """--autotest "명령": 준비 → 연결 → 명령 실행 → 결과 확인 → 닫기"""
+        a = self.auto
+        if a["step"] == 0 and self.ag.vision.ready.is_set() and not self.busy():
+            self.connect()
+            a["step"] = 1
+        elif a["step"] == 1 and self.ag.run is not None and not self.busy():
+            self.cmd_var.set(self.args.autotest)
+            self.start()
+            a["step"], a["t1"] = 2, time.time()
+        elif a["step"] == 2 and time.time() - a["t1"] > 2 and not self.busy():
+            rec = self.last_rec
+            ok = rec is not None and rec["plan"] and rec["plan"]["status"] == "ok" and rec["result"] and \
+                all(r["result"] == "ok" for r in rec["result"]) and len(self.tree.get_children()) == len(rec["result"]) and bool(self.result_text.get())
+            self.exit_code = 0 if ok else 1
+            a["step"] = 3
+            self.close()
+        elif time.time() - a["t0"] > 300:
+            self.exit_code = 2
+            a["step"] = 3
+            self.close()
+
+    def close(self):
+        if self.closing:
+            return
+        if self.busy() and self.ag.mode == "execute":
+            from tkinter import messagebox
+            if not messagebox.askokcancel("종료", "팔이 동작 중입니다. 정지하고 종료할까요?", parent=self.root):
+                return
+        self.closing = True
+        self.btn_close.configure(state="disabled")
+        self.log("종료합니다. 팔은 지금 위치에 있습니다.")
+        self.root.update_idletasks()
+        self.ag.stop.set()
+        self.worker.request("quit")
+        self.worker.join(8)
+        self.ag.close()                     # 검출 스레드(TensorRT) 정리를 기다린 뒤 닫는다
+        cam = self.ag.camera
+        if hasattr(cam, "shutdown"):
+            cam.shutdown()
+        if hasattr(cam, "join") and getattr(cam, "is_alive", lambda: False)():
+            cam.join(3)
+        self.auto = None
+        self.root.destroy()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--execute", action="store_true", help="실제 팔을 움직인다 (없으면 가짜 팔)")
+    p.add_argument("--sim", action="store_true", help="가상 장면 + 가짜 팔")
+    p.add_argument("--stereo", action="store_true")
+    p.add_argument("--no-stereo", action="store_true")
+    p.add_argument("--no-llm", action="store_true")
+    p.add_argument("--speed", type=float, default=30.0)
+    p.add_argument("--model", default=None)
+    p.add_argument("--camera", default="/dev/video0")
+    p.add_argument("--config", default=A.CONFIG_PATH)
+    p.add_argument("--scene", default=None, help="--sim 장면: 이름 또는 이름:X:Y 를 쉼표로")
+    p.add_argument("--sim-fast", type=float, default=4.0)
+    p.add_argument("--view-fps", type=float, default=12.0)
+    p.add_argument("--autotest", default=None, help=argparse.SUPPRESS)
+    a = p.parse_args()
+    if a.execute and a.sim:
+        sys.exit("--execute 와 --sim 은 함께 쓸 수 없습니다.")
+    cfg = A.load_config(a.config)
+    if a.no_llm:
+        cfg["llm"]["backend"] = "rules"
+    mode = "execute" if a.execute else ("sim" if a.sim else "dry")
+    C.load_pick(real_arm=a.execute)
+    changed = C.apply_config(cfg)
+    world = None
+    if a.sim:
+        import sim_world
+        if a.scene:
+            sc = []
+            for tok in a.scene.split(","):
+                f = tok.split(":")
+                sc.append([f[0], float(f[1]), float(f[2])] if len(f) >= 3 else f[0])
+            cfg = dict(cfg, sim=dict(cfg["sim"], scene=sc))
+        world = sim_world.SimWorld(cfg)
+        camera, make_detector = world, (lambda: sim_world.SimDetector(world))
+    else:
+        from camera_view import Camera
+        camera = Camera(a.camera)
+        model = a.model or C.default_model()
+        make_detector = lambda: C.YoloDetector(model)
+
+    prepare_display()
+    import tkinter as tk
+    root = tk.Tk()
+    events = queue.Queue()
+    ag = A.Agent(cfg, mode, camera, make_detector, speed=a.speed, tscale=a.sim_fast, world=world)
+    worker = Worker(ag, events)
+    ui = AgentUI(root, a, ag, worker, events)
+    if changed:
+        ui.log("sort_config.json 으로 바꾼 값: " + ", ".join(changed))
+    if mode != "sim":
+        ui.log("모델: %s" % (a.model or C.default_model()))
+    if hasattr(camera, "start"):
+        camera.start()
+    worker.start()
+    worker.request("start")
+    root.mainloop()
+    sys.exit(ui.exit_code)
+
+
+if __name__ == "__main__":
+    main()

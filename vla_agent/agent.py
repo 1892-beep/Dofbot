@@ -88,6 +88,8 @@ class Agent(object):
         self.counts = {"left": 0, "right": 0}
         self.records = []
         self._lines = []
+        self.emit = lambda kind, data: None                 # 화면용 알림 (agent_ui.py 가 바꿔 끼움): plan / row / stage / scene / done
+        self.busy = None
 
     # ------------------------------------------------------------ 준비
     def start(self, warm=True):
@@ -201,6 +203,7 @@ class Agent(object):
         self.items = items
         self.scene = PL.scene_from_items(items, self.cfg)
         self.scene_items = list(items)                      # id 가 붙은 관측 시점의 목록 (verify 가 self.items 를 새로 바꿔도 유지)
+        self.emit("scene", self.scene)
         real = [i for i in items if i["cls"] not in ("obstacle",)]
         self.log("검출 %d개 (%.1f초): %s" % (len(real), time.time() - t0, self.scene["summary"]))
         for it in real:
@@ -332,6 +335,7 @@ class Agent(object):
         def on_label(label, when):
             if when == "before":
                 self.log("  - %s" % label.split(" (")[0])
+                self.emit("stage", "%s: %s" % (C.KO.get(it["cls"], it["cls"]), label.split(" (")[0]))
                 return
             if label.startswith("집기"):
                 g = run.angles()[5]
@@ -408,6 +412,7 @@ class Agent(object):
             if p is None:
                 rec.update(result="skip", why=why)
                 self.log("[%s] 건너뜀: %s" % (oid, why))
+                self.emit("row", rec)
                 continue
             while True:
                 left = deadline - time.time()
@@ -418,11 +423,16 @@ class Agent(object):
                 if self.stop.is_set():
                     raise C.Stopped("정지 요청")
                 rec["tries"] += 1
+                self.emit("row", rec)
                 try:
                     self.pick_place(it, spec, p, rec)
                 except (C.Stopped, RuntimeError):
+                    rec.update(result="fail", why="중단됨")
+                    self.emit("row", rec)
                     raise
+                self.emit("stage", "%s: 확인(재검출)" % rec["name"])
                 ok = self.verify(it, box, rec)
+                self.emit("row", rec)
                 if ok:
                     self.counts[box] += 1
                     self.slot_uses[box][spec["slot"]] += 1
@@ -498,6 +508,7 @@ class Agent(object):
                     plan = {"status": "refuse", "steps": [], "reason": "계획을 검증하지 못했습니다: %s" % err}
             rec["plan"] = plan
             rec["latency_s"]["plan"] = round(time.time() - t0, 1)
+            self.emit("plan", dict(plan, source=info["source"], scene=self.scene))
             self.log("계획(%s, %.1f초): %s" % (info["source"], rec["latency_s"]["plan"], json.dumps(plan, ensure_ascii=False)))
 
             results = []
@@ -519,6 +530,7 @@ class Agent(object):
         finally:
             self.vision.live = True
         rec["latency_s"]["total"] = round(time.time() - t_all, 1)
+        self.emit("done", rec)
         banner(rec["sentence"])
         self._save(rec)
         self.records.append(rec)
