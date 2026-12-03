@@ -449,7 +449,8 @@ def run_pair(out_dir):
         sys.exit("[중단] 두 자세의 기하가 스테레오에 맞지 않습니다 (광축 사이 각 %.1f°, 베이스라인 각 %.1f°). poses.json 을 확인하세요."
                  % (rel_rot, base_angle))
     t = time.time()
-    res = ms.stereo_pair(A, B, cam, pA, pB, z_range_mm=(120.0, 500.0), alpha=(-1 if MODE == "yaw" else 0))   # yaw: 확대 없이 유효 ROI 만
+    # zmin 80: 카메라 높이 246 mm 에서 비타500(141 mm) 뚜껑까지 약 105 mm 라 120 이면 범위 밖이었다 (2026-12-03)
+    res = ms.stereo_pair(A, B, cam, pA, pB, z_range_mm=(80.0, 500.0), alpha=(-1 if MODE == "yaw" else 0))   # yaw: 확대 없이 유효 ROI 만
     t_sgbm = time.time() - t
     valid = np.isfinite(res.disparity).mean() * 100
     print("axis=%s B=%.1fmm zoom=%.2fx valid=%.1f%% disp %d..%d  정류+SGBM %.0f ms" % (
