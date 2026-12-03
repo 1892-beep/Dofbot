@@ -223,6 +223,7 @@ def capture_checked(run, P, cam, s5, grip, label, settle, out_path, ms, JA, cam_
 
 
 def main():
+    global YAW_A, YAW_B
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--speed", type=float, default=SPEED)
@@ -230,7 +231,10 @@ def main():
     ap.add_argument("--out", default=os.path.join(HERE, "out_pair"))
     ap.add_argument("--no-pair", action="store_true")
     ap.add_argument("--pair-only", metavar="DIR", help="DIR 의 A.jpg B.jpg 로 pair 만 실행")
+    ap.add_argument("--yaw", type=float, default=None, help="yaw 모드에서 1번 회전 ±각도 (기본 %d). 10 이면 베이스라인 17 mm, 유효 영역은 줄어든다" % YAW_B)
     a = ap.parse_args()
+    if a.yaw is not None:
+        YAW_A, YAW_B = -abs(a.yaw), abs(a.yaw)
 
     import pick_yolo as P                 # 팔과 통신하지 않는 import
     import dofbot_kin as K
