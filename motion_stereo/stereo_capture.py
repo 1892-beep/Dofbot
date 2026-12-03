@@ -434,9 +434,9 @@ def fit_yaw_from_look(look_pose, objA, pixA, objB, pixB, cam, thA0, thB0, axis_x
 
     thA, rA = solve(thA0, objA, pixA)
     thB, rB = solve(thB0, objB, pixB)
-    res = np.concatenate([r for r in (rA, rB) if r is not None])
-    return (yaw_pose(look_pose, thA, axis_xy, ms), yaw_pose(look_pose, thB, axis_xy, ms),
-            thA, thB, float(np.sqrt(np.mean(res ** 2))))
+    parts = [r for r in (rA, rB) if r is not None]
+    rms = float(np.sqrt(np.mean(np.concatenate(parts) ** 2))) if parts else float("nan")
+    return (yaw_pose(look_pose, thA, axis_xy, ms), yaw_pose(look_pose, thB, axis_xy, ms), thA, thB, rms)
 
 
 def run_pair(out_dir, quiet=False):
@@ -488,7 +488,9 @@ def run_pair(out_dir, quiet=False):
                      np.linalg.norm(pB.cam_center_in_table() - pB_sep.cam_center_in_table())))
         else:
             if len(idsA) == 0 and len(idsB) == 0:
-                sys.exit("두 영상 모두 마커가 없어 자세를 맞출 수 없습니다 (마커 1개 이상 필요).")
+                if not os.path.exists(pj):
+                    sys.exit("두 영상 모두 마커가 없고 poses.json 도 없어 자세를 정할 수 없습니다.")
+                print("경고: 두 영상 모두 마커가 없어 관측 자세 보정값 + 1번 명령 각도(%.0f°/%.0f°)로만 자세를 잡습니다 (스캔 측면 쌍)" % (readA, readB))
             look_pose = JA.extrinsics_pose(ms)
             pA, pB, thA, thB, rms = fit_yaw_from_look(look_pose, objA, pixA, objB, pixB, cam, readA, readB, axis_xy, ms)
             run_pair.fit_note = "2자유도 맞춤(마커 A %s B %s), 회전각 %.2f°, 재투영 RMS %.2f px" % (idsA, idsB, thB - thA, rms)
