@@ -19,6 +19,9 @@
 ### 추가
 - `motion_stereo/viewer/index.html`, `stereo_capture.py` `export_web`: 촬영 직후 Jetson 브라우저로 바로 여는 3D 뷰어. `run_pair` 가 끝날 때 결과 폴더에 `web/scene.js`(5 mm·2 mm 높이 맵, 기준 영상 색을 붙인 점군 8만 점(0.5 mm 단위), 자동 검출 물체 표, 촬영 조건, 마커 위치)와 `web/index.html`(뷰어 복사본)을 만든다. `file://` 로 열리도록 데이터는 JSON 이 아니라 JS 파일이다. 표시 방식 세 가지(높이 맵 5 mm / 2 mm / 색 점군), 장애물 문턱 슬라이더, 드래그 회전·휠 확대, 셀 위 좌표·높이 표시. 점군 색은 `points_rgb.npy` 로도 저장한다.
   - 시험: 보관된 쌍(run6)에 `--pair-only` 로 내보낸 뒤 Chromium 헤드리스 스크린샷으로 렌더 확인(컵 덩어리 209셀, 중심 (6, 256), 높이 50/70/73 mm 자동 표). 미시험: 실제 촬영 흐름에서 Jetson 화면으로 열기.
+- `motion_stereo/make_web_index.py`: 여러 결과 폴더의 `web/scene.js` 를 모아 웹 페이지(claude.ai 아티팩트)용 묶음(`web_all/index.json` + `scene_<폴더>.json`)을 만든다. 사용자가 올려 달라고 할 때 Claude 가 이 묶음을 게시하는 방식(자동 게시 아님). `index.json` 의 `note` 는 사람이 적는 설명(실제 높이 등)이고 다시 만들어도 유지된다. `--list`, `--all`, `--label`. `web_all/` 은 git 제외.
+- `motion_stereo/stereo_capture.py` `MAP_BOUNDS`·`drop_finger`: 높이 맵과 뷰어 범위를 X -300~300, Y 0~300 으로 확장(사용자 요청). y 하한 160 으로 피하던 그리퍼 손가락 가짜 점은 "매트 y < 170 이면서 높이 > 100 mm" 조건으로 점 단계에서 뺀다. `viewer/index.html` 은 격자 범위에서 중심·축척을 계산한다.
+  - 시험: 보관된 4개 쌍 재계산 → 손가락 덩어리 없이 컵·큐브·병만 검출. 미시험: 실제 촬영.
 
 ### 변경
 - `motion_stereo/stereo_capture.py` `MODE="roll"`, `motion_stereo.py` `stereo_pair(alpha=)`: 세 번째 실물(B = 서보 [90,158,8,-37,90])에서 3번 8° 근처에서 모터 하우징끼리 걸려 더 못 갔다(사용자 관찰). 2·3·4번으로 베이스라인을 만드는 방식(lift)을 버리고 **5번(손목 회전)만 ±15° 돌리는 방식**을 기본으로 했다. 근거(extrinsics + FK 계산): 5번 회전 축이 카메라 광축과 2.7° 차이이고 카메라 중심이 그 축에서 48 mm 떨어져 있어, 5번만 돌리면 카메라가 광축에 수직인 원 위를 움직인다(베이스라인-광축 각 88°). 2번 유격·처짐과 무관하고 링크 간섭이 없다. 영상이 서로 30° 돌아가 있어 정류가 각 영상을 15° 씩 돌리므로 `stereoRectify` 의 alpha=0(확대)은 쓸 수 없고(±30° 면 확대 30배) alpha=-1 로 확대 없이 두 영상 모두 유효한 ROI 밖을 무효 처리하게 `stereo_pair` 에 `alpha` 인자와 ROI 마스크를 더했다. ±15° 는 베이스라인 25 mm, 유효 영역 505x309 px, 시차 1 px 당 깊이 3.9 mm(300 mm 거리). pair 전 기하 검사는 총 회전 대신 **두 광축 사이의 각**으로 바꿨다(광축 둘레 회전은 정상). `MODE="lift"` 로 이전 방식도 남겨 둔다.

@@ -40,6 +40,14 @@ if HERE not in sys.path:
 
 LOOK = [90, 130, 38, -39, 90]
 CALIB_DIR_WEB = os.environ.get("DOFBOT_CALIB_DIR", os.path.expanduser("~/src/calib"))
+MAP_BOUNDS = ((-300.0, 300.0), (0.0, 300.0))   # 높이 맵·뷰어의 전체 범위 (매트 mm). 2026-12-03 사용자 요청으로 X ±300, Y 0~300 으로 확장
+FINGER_ZONE = (170.0, 100.0)                   # 화면 아래 그리퍼 손가락: 매트 y < 170 이면서 높이 > 100 mm 인 점은 버린다 (실물 4회 모두 y 125~160, 165~175 mm)
+
+
+def drop_finger(p, extra=None):
+    """그리퍼 손가락으로 생기는 가짜 점 제거. extra 는 같은 길이의 배열(색 등)로 같이 거른다."""
+    keep = ~((p[:, 1] < FINGER_ZONE[0]) & (p[:, 2] > FINGER_ZONE[1]))
+    return (p[keep], extra[keep]) if extra is not None else p[keep]
 MODE = "yaw"                            # "yaw": 1번(베이스 회전)만 돌려 베이스라인 (기본, 아래 설명). "lift": 2·3·4번으로 TCP 를 옮기는 이전 방식
 YAW_A, YAW_B = -8, 8                    # yaw: 관측 자세에서 1번을 이만큼 돌린 자세 (deg). 관측 자세 90
 # 2026-12-03 세 번째 실물(lift, B = TCP (-20, -33) → 서보 [90,158,8,-37,90]): 3번 8° 근처에서 모터 하우징끼리 걸려 더 못 갔다(사용자 관찰).
@@ -459,8 +467,8 @@ def run_pair(out_dir):
     valid = np.isfinite(res.disparity).mean() * 100
     print("axis=%s B=%.1fmm zoom=%.2fx valid=%.1f%% disp %d..%d  정류+SGBM %.0f ms" % (
         res.axis, res.baseline_mm, res.rect["zoom"], valid, res.rect["min_disp"], res.rect["min_disp"] + res.rect["num_disp"], t_sgbm * 1000))
-    # y 하한 160: 화면 아래 그리퍼 손가락이 매트 y 125~160, 높이 165~175 mm 의 가짜 덩어리로 나오므로 뺀다 (2026-12-03 실물 4회 모두)
-    hm = ms.build_height_map(res.points_table, bounds=((-150, 150), (160, 320)), cell_mm=5.0)
+    # 전체 범위 MAP_BOUNDS. 화면 아래 그리퍼 손가락(매트 y 125~160, 높이 165~175 mm 의 가짜 덩어리)은 drop_finger 로 점 단계에서 뺀다
+    hm = ms.build_height_map(drop_finger(res.points_table), bounds=MAP_BOUNDS, cell_mm=5.0)
     np.save(os.path.join(out_dir, "height_map.npy"), hm.height)
     np.save(os.path.join(out_dir, "points_table.npy"), res.points_table)
     # 점마다 기준(정류) 영상의 색을 붙여 저장 (색 점군 보기용). stereo_pair 는 시차가 유효한 픽셀을 행 우선으로 점군에 넣는다
@@ -505,16 +513,17 @@ def export_web(out_dir, res, hm, meta, n_points=80000):
     p = res.points_table
     m = np.isfinite(res.disparity).ravel()
     rgb = res.rect["rect_ref"].reshape(-1, 3)[m][:, ::-1] if m.sum() == len(p) else np.full((len(p), 3), 128, np.uint8)
-    keep = (p[:, 0] > -160) & (p[:, 0] < 160) & (p[:, 1] > 150) & (p[:, 1] < 340) & (p[:, 2] > -25) & (p[:, 2] < 200)
-    p, rgb = p[keep], rgb[keep]
+    (bx0, bx1), (by0, by1) = MAP_BOUNDS
+    keep = (p[:, 0] > bx0) & (p[:, 0] < bx1) & (p[:, 1] > by0) & (p[:, 1] < by1) & (p[:, 2] > -25) & (p[:, 2] < 200)
+    p, rgb = drop_finger(p[keep], rgb[keep])
     if len(p) > n_points:
         idx = np.random.RandomState(0).choice(len(p), n_points, replace=False)
         p, rgb = p[idx], rgb[idx]
     xyz = np.round(p * 2).astype(np.int16)                                   # 0.5 mm 단위
 
-    def grid(cell, x0=-150, y0=160, nx=None, ny=None, min_count=2):
-        nx = nx or int(300 / cell)
-        ny = ny or int(160 / cell)
+    def grid(cell, x0=MAP_BOUNDS[0][0], y0=MAP_BOUNDS[1][0], nx=None, ny=None, min_count=2):
+        nx = nx or int((MAP_BOUNDS[0][1] - MAP_BOUNDS[0][0]) / cell)
+        ny = ny or int((MAP_BOUNDS[1][1] - MAP_BOUNDS[1][0]) / cell)
         ix = ((p[:, 0] - x0) / cell).astype(int)
         iy = ((p[:, 1] - y0) / cell).astype(int)
         ok = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)

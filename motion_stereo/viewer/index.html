@@ -88,8 +88,9 @@ document.getElementById("modes").addEventListener("click", e => { const b = e.ta
   [...document.getElementById("modes").children].forEach(x => x.setAttribute("aria-pressed", x === b)); hover = null; draw(); });
 function ramp(z){ const t = Math.max(0, Math.min(1, z / 150)); const st = [[59,47,107],[47,111,159],[46,168,138],[168,214,75],[246,226,74]];
   const i = Math.min(3, Math.floor(t * 4)), f = t * 4 - i, a = st[i], b = st[i + 1]; return "rgb(" + a.map((v, j) => Math.round(v + (b[j] - v) * f)).join(",") + ")"; }
-function proj(x, y, z){ const X = x, Y = y - 240, Z = flat.checked ? 0 : z; const ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
-  const rx = X * ca - Y * sa, ry = X * sa + Y * ca; const s = 2.2 * zoom * (cv.width / 900);
+const B = S.hm5, CX = B.x0 + B.nx * B.cell / 2, CY = B.y0 + B.ny * B.cell / 2, SPAN = Math.max(B.nx * B.cell, B.ny * B.cell * 1.4);
+function proj(x, y, z){ const X = x - CX, Y = y - CY, Z = flat.checked ? 0 : z; const ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
+  const rx = X * ca - Y * sa, ry = X * sa + Y * ca; const s = 0.8 * zoom * cv.width / SPAN;   // 맵 전체가 폭의 80 % 에 들어오게
   return [cv.width / 2 + rx * s, cv.height * 0.56 + (-ry * se - Z * ce) * s, ry * ce - Z * se]; }
 function draw(){
   const R = mode === "hm2" ? S.hm2 : S.hm5, W = cv.width, H = cv.height; ctx.clearRect(0, 0, W, H);
@@ -106,7 +107,7 @@ function draw(){
   Object.entries(S.markers || {}).forEach(([id, c]) => { poly(c.map(p => proj(p[0], p[1], 0.5)), mk); const m = proj((c[0][0] + c[2][0]) / 2, (c[0][1] + c[2][1]) / 2, 1); ctx.fillStyle = "#fff"; ctx.font = "bold 11px " + css("--mono"); ctx.fillText(id, m[0] - 7, m[1] + 4); });
   if (mode === "cloud") { const C = CLOUD, o = new Array(C.n);
     for (let i = 0; i < C.n; i++) { const p = proj(C.xyz[3*i] / 2, C.xyz[3*i+1] / 2, C.xyz[3*i+2] / 2); o[i] = [p[0], p[1], p[2], i]; }
-    o.sort((a, b) => b[2] - a[2]); const sz = Math.max(1.5, 2.2 * zoom);
+    o.sort((a, b) => b[2] - a[2]); const sz = Math.max(1.2, 0.8 * zoom * cv.width / SPAN * 1.2);
     for (const q of o) { const i = q[3]; ctx.fillStyle = "rgb(" + C.rgb[3*i] + "," + C.rgb[3*i+1] + "," + C.rgb[3*i+2] + ")"; ctx.fillRect(q[0], q[1], sz, sz); }
     draw.cells = []; cams(); return; }
   const t = +thr.value, cells = [];
