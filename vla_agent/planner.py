@@ -461,7 +461,11 @@ def parse_target(clause):
     if defects:
         classes = sorted(set(DEFECT_BASE[d] for d in defects))
         status = "defect"
-    count, mode = _count(low)
+    # 개수는 품목·불량 낱말을 지운 글에서 센다 ("비타500" 의 500 을 개수로 읽지 않게, 2026-12-04 실물 오류)
+    rest = low
+    for i, w, _ in sorted(_find_words(low, ALIAS_CLASS + ALIAS_DEFECT), key=lambda t: -t[0]):
+        rest = rest[:i] + " " + rest[i + len(w):]
+    count, mode = _count(rest)
     return Target(classes, status, defects, count, mode, exclude)
 
 
