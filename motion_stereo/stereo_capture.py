@@ -234,7 +234,7 @@ def main():
     ap.add_argument("--yaw", type=float, default=None, help="yaw 모드에서 1번 회전 ±각도 (기본 %d). 10 이면 베이스라인 17 mm, 유효 영역은 줄어든다" % YAW_B)
     a = ap.parse_args()
     if a.yaw is not None:
-        YAW_A, YAW_B = -abs(a.yaw), abs(a.yaw)
+        YAW_A, YAW_B = -int(round(abs(a.yaw))), int(round(abs(a.yaw)))   # 서보 각도는 정수
 
     import pick_yolo as P                 # 팔과 통신하지 않는 import
     import dofbot_kin as K
