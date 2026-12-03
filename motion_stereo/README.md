@@ -70,6 +70,11 @@ python3 motion_stereo.py pair A.jpg B.jpg --calib <렌즈보정> --markers calib
 ```
 출력: `disparity.png`, `height_map.png`, `rect_ref.png`/`rect_oth.png`(정류 확인용), `points_table.npy`, `height_map.npy`.
 
+## 스캔 합치기 (2026-12-04)
+`stereo_capture.py --scan` 으로 찍은 `out_pair/scan/c*/` 를 `--merge-only out_pair` 로 다시 계산해 합친다. 옵션:
+- `--axis-fit` (권장): `fit_scan_axis.py` 로 스캔의 모든 영상(10장) 마커를 한꺼번에 써서 1번 축 위치·관측 자세·영상별 회전각을 함께 맞추고, 그 자세(`scan/c*/poses_fit.json`)로 쌍을 계산한다. 쌍마다 따로 7자유도로 맞추면 마커가 적은 쪽(+ 쪽, 매트 왼쪽)에서 상대 기하가 흔들려 정류 행이 어긋나고 테이블이 두 층(0 / -30 mm)으로 갈라져 c+35 가 제외됐다. 2026-12-04 00:50 스캔: 왼쪽(X<-100) 관측 셀 11 → 43 %, 테이블 RMS 10.5 → 5.3 mm, 다섯 쌍 모두 합침. `fit_scan_axis.py DIR --free-tilt` 는 축 기울기까지 맞춘다(점 8 % 증가, RMS 6.2 mm).
+- `--fill-bad`: 평탄 기준(`MERGE_MIN_FLAT`)에 걸린 쌍을 버리지 않고 테이블 층(|z|<10 mm) 점만 좋은 쌍이 못 본 셀에 보충한다. 같은 스캔에서 왼쪽 관측 셀 11 → 18 %. `--axis-fit` 이 되면 걸리는 쌍이 없어 효과가 없다.
+
 ## 아직 안 된 것
 - 실물 카메라 영상으로 검증 (노출·흔들림·렌즈 왜곡 실측)
 - 세 방향 스캔 병합은 `merge_height_maps` 로 가능하지만 테스트는 한 쌍만

@@ -121,6 +121,8 @@ def level_table(p, thr=25.0, iters=3, min_pts=2000, max_tilt=5.0, max_off=40.0):
 
 MERGE_MIN_FLAT = 40.0                          # 스캔 합칠 때 테이블(|z|<40) 점 중 |z|<6 mm 비율이 이보다 낮은 쌍은 깊이가 틀린 것으로 보고 뺀다 (2026-12-03 c+35: 16 %)
 MERGE_MAX_DIST = 420.0                         # 스캔 합칠 때 카메라에서 이보다 먼 점은 버린다 (먼 쪽은 시차가 탐색 하한에 걸려 엉뚱한 깊이가 된다)
+MERGE_FILL_BAD = False                         # --fill-bad: 평탄 기준에 걸린 쌍을 버리지 않고 테이블 층(|z|<MERGE_FILL_Z) 점만, 좋은 쌍이 못 본 셀에 보충한다 (2026-12-04)
+MERGE_FILL_Z = 10.0
 
 
 def drop_finger2(p, *extras):
@@ -316,7 +318,7 @@ def capture_checked(run, P, cam, s5, grip, label, settle, out_path, ms, JA, cam_
 
 
 def main():
-    global YAW_A, YAW_B, CLEAN
+    global YAW_A, YAW_B, CLEAN, MERGE_FILL_BAD
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--speed", type=float, default=SPEED)
@@ -328,10 +330,14 @@ def main():
                     help="여러 쌍 스캔: 1번 회전 중심 목록(도, 쉼표). 예 -50,-25,0,25,50 → 중심마다 ±YAW 쌍을 찍고 한 맵으로 합친다 (정면 약 120°)")
     ap.add_argument("--merge-only", metavar="DIR", help="이미 찍은 스캔 폴더(DIR/scan/c*/)를 다시 계산해 합치기만")
     ap.add_argument("--no-clean", action="store_true", help="경계 번짐 후처리와 strict SGBM 끄기 (비교용)")
+    ap.add_argument("--axis-fit", action="store_true", help="--merge-only 에서 fit_scan_axis.py 로 스캔 전체의 1번 축·자세를 먼저 맞추고 그 자세로 쌍을 계산 (2026-12-04)")
+    ap.add_argument("--fill-bad", action="store_true", help="합칠 때 평탄 기준에 걸린 쌍을 버리지 않고 테이블 층 점만 빈 셀에 보충 (2026-12-04)")
     ap.add_argument("--yaw", type=float, default=None, help="yaw 모드에서 1번 회전 ±각도 (기본 %d). 10 이면 베이스라인 17 mm, 유효 영역은 줄어든다" % YAW_B)
     a = ap.parse_args()
     if a.no_clean:
         CLEAN = False
+    if a.fill_bad:
+        MERGE_FILL_BAD = True
     if a.yaw is not None:
         YAW_A, YAW_B = -int(round(abs(a.yaw))), int(round(abs(a.yaw)))   # 서보 각도는 정수
 
@@ -342,6 +348,11 @@ def main():
     if a.pair_only:
         return run_pair(a.pair_only)
     if a.merge_only:
+        if a.axis_fit:
+            import subprocess
+            rc = subprocess.call([sys.executable, os.path.join(HERE, "fit_scan_axis.py"), a.merge_only])
+            if rc != 0:
+                sys.exit("fit_scan_axis.py 실패 (%d)" % rc)
         return merge_scan(a.merge_only)
     A, B = plan(P, K)
     look = list(LOOK)
@@ -610,7 +621,17 @@ def run_pair(out_dir, quiet=False):
         objB, pixB, idsB = marker_points(B, mm, ms)
         # 7자유도 맞춤 조건 완화(2026-12-03): 양쪽 2개씩이 아니라 합쳐서 3개(각각 1개 이상)면 미지수 7개에 식 24개라 충분하다.
         # 따로 푼 자세가 없는 쪽은 관측 자세 모델로 초기값을 만든다.
-        if len(idsA) >= 1 and len(idsB) >= 1 and len(idsA) + len(idsB) >= 3:
+        pf = os.path.join(out_dir, "poses_fit.json")
+        if os.path.exists(pf):
+            # fit_scan_axis.py 가 스캔 전체(10장)로 1번 축과 자세를 함께 맞춘 결과. 쌍마다 따로 맞추는 것보다 상대 기하가 안정적이다 (2026-12-04)
+            fj = json.load(open(pf))
+            pA = ms.Pose(np.array(fj["A"]["R"]), np.array(fj["A"]["t"]))
+            pB = ms.Pose(np.array(fj["B"]["R"]), np.array(fj["B"]["t"]))
+            theta = fj["B"]["theta"] - fj["A"]["theta"]
+            run_pair.fit_note = "스캔 전체 축 맞춤(poses_fit.json), 회전각 %.2f°, 재투영 A %.2f B %.2f px" % (theta, fj["A"]["rms"], fj["B"]["rms"])
+            print("스캔 전체 축 맞춤 자세 사용(poses_fit.json): 회전각 %.2f° (서보 차이 %.0f°), 축 (%.1f, %.1f) 기울기 X %.2f° Y %.2f°, 재투영 A %.2f B %.2f px"
+                  % (theta, theta0, fj["ax"], fj["ay"], fj["tx"], fj["ty"], fj["A"]["rms"], fj["B"]["rms"]))
+        elif len(idsA) >= 1 and len(idsB) >= 1 and len(idsA) + len(idsB) >= 3:
             if pA is None:
                 pA = yaw_pose(JA.extrinsics_pose(ms), readA, axis_xy, ms)
             if pB is None:
@@ -727,6 +748,7 @@ def merge_scan(out_dir):
     if not subs:
         sys.exit("%s/scan/ 에 쌍 폴더가 없습니다." % out_dir)
     pts, rgbs, fits, cams, pid = [], [], [], [], []
+    fill_pts, fill_rgb = [], []
     for sub in subs:
         print("\n=== %s" % os.path.relpath(sub, out_dir))
         try:
@@ -738,6 +760,16 @@ def merge_scan(out_dir):
         low = r["points"][np.abs(r["points"][:, 2]) < 40]
         flat = float((np.abs(low[:, 2]) < 6).mean() * 100) if len(low) else 0.0
         if flat < MERGE_MIN_FLAT:
+            if MERGE_FILL_BAD:
+                # 깊이가 두 층으로 갈라진 쌍(2026-12-04 c+35): 테이블 층만 남겨 좋은 쌍이 못 본 셀에 보충한다. 물체 점은 믿을 수 없어 버린다.
+                camc = np.array(r["meta"]["camA"])
+                q = r["points"]
+                k = (np.linalg.norm(q - camc, axis=1) < MERGE_MAX_DIST) & (np.abs(q[:, 2]) < MERGE_FILL_Z)
+                fill_pts.append(q[k])
+                fill_rgb.append(r["rgb"][k])
+                print("  보충용: 테이블 평탄 비율 %.0f %% < %.0f %% → 테이블 층(|z|<%.0f mm) %d 점만 보충" % (flat, MERGE_MIN_FLAT, MERGE_FILL_Z, int(k.sum())))
+                fits.append(dict(center=os.path.basename(sub) + "(보충)", fit="평탄 %.0f %% 로 테이블 층만 보충" % flat, baseline=round(r["meta"]["baseline"], 1), valid=round(r["meta"]["valid"], 1), markers=[r["meta"]["markers_A"], r["meta"]["markers_B"]]))
+                continue
             print("  제외: 테이블 평탄 비율 %.0f %% < %.0f %% (깊이가 틀린 쌍. 이웃 쌍이 덮는다)" % (flat, MERGE_MIN_FLAT))
             fits.append(dict(center=os.path.basename(sub) + "(제외)", fit="평탄 %.0f %% 로 제외" % flat, baseline=round(r["meta"]["baseline"], 1), valid=round(r["meta"]["valid"], 1), markers=[r["meta"]["markers_A"], r["meta"]["markers_B"]]))
             continue
@@ -772,6 +804,14 @@ def merge_scan(out_dir):
     keep = np.array([best_pid.get(int(k), -1) == int(q) for k, q in zip(key, pid)])
     print("가까운 쌍 우선 합치기: 점 %d → %d" % (len(p), int(keep.sum())))
     p, rgb = p[keep], rgb[keep]
+    if fill_pts:
+        fp = np.concatenate(fill_pts)
+        fr = np.concatenate(fill_rgb)
+        fkey = ((fp[:, 1] - by0) / cell).astype(int) * nx + ((fp[:, 0] - bx0) / cell).astype(int)
+        fk = ~np.isin(fkey, np.unique(key[keep]))
+        print("보충: 평탄 기준에 걸린 쌍의 테이블 층 %d 점 중 좋은 쌍이 못 본 셀의 %d 점 추가" % (len(fp), int(fk.sum())))
+        p = np.concatenate([p, fp[fk]])
+        rgb = np.concatenate([rgb, fr[fk]])
     if CLEAN:
         p, rgb, n_skirt = remove_skirt(p, rgb)
         print("합친 뒤 치마 제거 %d 점" % n_skirt)
