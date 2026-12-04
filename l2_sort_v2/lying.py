@@ -21,7 +21,7 @@ DEFAULT = {
     "z": 18, "close": 113, "safe": 100, "drop": 70, "speed": 1.0,   # 집기 값 (몸통 Ø45 를 위에서 가로로 잡는다)
     "roll_sign": 1,          # 손목이 반대로 돌면 -1
     "body_mm": 39,           # 병 바닥 끝에서 집는 점까지 (몸통 78 의 가운데. sort_config.json 의 48 도 몸통 위)
-    "length_mm": 140, "radius_mm": 22.5,     # 높이 실측 140 (2026-12-04). 몸통은 Ø45 유지 (pick_yolo.OBJ vita500 참고)
+    "length_mm": 140, "radius_mm": 21.5,     # 실측 2026-12-04: 높이 140, 몸통 Ø43 (둘레 136)
     "len_min_mm": 95, "len_max_mm": 185,     # 축 평면에 투영한 길이가 이 사이면 누운 병
     "width_max_mm": 85, "width_min_mm": 38,
     "len_cut_min_mm": 80,    # 화면 가장자리에 걸린 병은 보이는 길이가 이만큼은 되어야 판정한다

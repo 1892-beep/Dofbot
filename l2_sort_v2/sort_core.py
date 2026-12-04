@@ -49,7 +49,7 @@ KO = {"battery": "건전지", "wood_cube": "원목큐브", "eraser": "지우개"
 DEST_KO = {"right": "우측", "left": "좌측", "center": "중앙", "skip": "제외"}
 # 영상에 그릴 때·7클래스 'defect' 의 품목 추정에 쓰는 대략의 겉모양 (바닥 반지름, 윗 반지름, 높이 mm)
 DIM = {"battery": (7, 7, 14), "eraser": (10, 10, 11), "wood_cube": (15, 15, 30), "pingpong_ball": (19.5, 19.5, 39),
-       "vita500": (22.5, 14, 140), "paper_cup": (25.5, 36, 71)}        # 실측 2026-12-04 (상자 모양은 짧은 변 반지름). 그리기·높이용, 좌표는 pick_yolo.OBJ 모델
+       "vita500": (21.5, 14, 140), "paper_cup": (25.5, 36, 71)}        # 실측 2026-12-04 (상자 모양은 짧은 변 반지름). 그리기·높이용, 좌표는 pick_yolo.OBJ 모델
 GUESS_KINDS = ("vita500", "paper_cup", "pingpong_ball", "wood_cube")     # 불량이 있는 품목
 
 DEFAULT_CONFIG = {

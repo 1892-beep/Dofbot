@@ -26,7 +26,7 @@ SHORT = {"battery": "bat", "wood_cube": "cube", "eraser": "eras", "vita500": "vi
          "paper_cup": "cup"}
 # 작업대 자리 (매트 X 오른쪽, Y 정면 mm): 관측 자세 화면에 들어오고 팔이 닿는 곳
 SLOTS = [(-55, 215), (5, 210), (-60, 275), (0, 270), (40, 282), (50, 225)]
-LIE_LEN, LIE_BODY, LIE_R = 140.0, 78.0, 22.5       # 누운 병: 전체 길이, 몸통 길이, 몸통 반지름 (mm, 길이는 실측 2026-12-04)
+LIE_LEN, LIE_BODY, LIE_R = 140.0, 78.0, 21.5       # 누운 병: 전체 길이, 몸통 길이, 몸통 반지름 (mm, 실측 2026-12-04)
 DEFAULT_SCENE = ["wood_cube", "defect_dent", "vita500", "eraser", "defect_crush", "battery", "defect_stain",
                  "paper_cup", "defect_cap", "pingpong_ball", "defect_label", "wood_cube"]
 
