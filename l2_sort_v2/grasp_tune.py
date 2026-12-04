@@ -677,6 +677,7 @@ def _r1(v):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--execute", action="store_true", help="실제 팔을 움직인다 (없으면 가짜 팔)")
+    p.add_argument("--yes", action="store_true", help="--execute 의 시작 확인 질문을 건너뛴다 (팔 주변을 비운 것을 확인했을 때만)")
     p.add_argument("--sim", action="store_true", help="가상 장면 + 가짜 팔 (카메라·모델 없이)")
     p.add_argument("--once", action="store_true", help="화면 없이 한 번 검출해 표로 출력하고 끝낸다")
     p.add_argument("--speed", type=float, default=20.0)
@@ -728,10 +729,11 @@ def main(argv=None):
             camera.shutdown()
         return 0
 
-    if a.execute:
+    if a.execute and not a.yes:
         ans = input("팔 아래와 매트 위를 비우고 떨어져 있습니까? '집는 점 위로'·'내려가기'를 누르면 실제로 움직입니다. (y/N) ")
-        if ans.strip().lower() != "y":
-            print("취소")
+        ok = "".join(ch for ch in ans if ch.isprintable()).strip().lower()
+        if ok not in ("y", "yes", "ㅛ", "예", "네"):          # ㅛ: 한글 입력기 상태에서 y 키
+            print("취소 (받은 입력 %r). 확인했으면 y 를 입력하거나 --yes 로 실행하세요." % ans)
             return 1
     prepare_display()
     import tkinter as tk
