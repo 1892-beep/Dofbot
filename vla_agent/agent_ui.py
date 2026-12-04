@@ -6,6 +6,8 @@
   python3 agent_ui.py                  # 실제 카메라 + 가짜 팔 (dry)
   python3 agent_ui.py --execute        # 실제 팔 (시작 전 확인 창)
 Esc/Space 정지, Ctrl+Q 종료. Python 3.6.
+명령 칸은 내장 두벌식 한글 조합기(hangul_ime.py)를 쓴다(Jetson 에 ibus-hangul 이 없어 시스템 입력기로는 한글이 안 들어간다).
+한/영 전환: 한/영 키·오른쪽 Alt·Shift+Space. 시스템 한글 입력기를 쓰려면 --no-ime.
 """
 from __future__ import print_function
 import argparse
@@ -26,6 +28,7 @@ sys.path.insert(0, HERE)
 import agent as A              # noqa: E402  (sys.path 에 l2_sort_v2 도 넣는다)
 import sort_core as C          # noqa: E402
 import planner as PL           # noqa: E402
+import hangul_ime as HI        # noqa: E402
 
 FONT = "Noto Sans CJK KR"
 BG, PANEL, TEXT, MUTED = "#121a26", "#1c293a", "#eef4ff", "#abbcd0"
@@ -155,11 +158,23 @@ class AgentUI(object):
         self.log_text.pack(fill="both", expand=True, pady=(6, 0))
 
         # 오른쪽: 명령
-        tk.Label(right, text="명령", bg=BG, fg=TEXT, font=f(12, True), anchor="w").pack(fill="x")
+        row = tk.Frame(right, bg=BG)
+        row.pack(fill="x")
+        tk.Label(row, text="명령", bg=BG, fg=TEXT, font=f(12, True), anchor="w").pack(side="left")
+        self.ime_label = tk.Label(row, text="", bg=BG, fg=AMBER, font=f(10, True), width=3)
+        self.ime_label.pack(side="right")
+        tk.Label(row, text="한/영 전환: 한/영 키 · 오른쪽 Alt · Shift+Space", bg=BG, fg=MUTED, font=f(9)).pack(side="right", padx=(0, 4))
         self.cmd_var = tk.StringVar(value="")
         self.cmd_entry = tk.Entry(right, textvariable=self.cmd_var, font=f(16), bg="#ffffff", fg="#101010", insertbackground="#101010")
         self.cmd_entry.pack(fill="x", pady=(2, 4), ipady=6)
         self.cmd_entry.bind("<Return>", lambda e: self.start())
+        self.ime = None
+        if not self.args.no_ime:
+            self.ime = HI.HangulEntry(self.cmd_entry, enabled=True,
+                                      on_change=lambda ko: self.ime_label.configure(text="한" if ko else "A", fg=AMBER if ko else BLUE))
+        else:
+            self.ime_label.configure(text="OS")
+        self.cmd_entry.focus_set()
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x")
         tk.Label(row, text="예시", bg=BG, fg=MUTED, font=f(9)).pack(side="left")
@@ -252,6 +267,8 @@ class AgentUI(object):
     def start(self):
         if self.busy():
             return
+        if self.ime:
+            self.ime.commit()
         text = self.cmd_var.get().strip()
         if not text:
             self.log("명령을 입력하세요.")
@@ -510,6 +527,7 @@ def main():
     p.add_argument("--speed", type=float, default=30.0)
     p.add_argument("--model", default=None)
     p.add_argument("--camera", default="/dev/video0")
+    p.add_argument("--no-ime", action="store_true", help="내장 한글 조합기를 끈다 (ibus-hangul 등 시스템 입력기를 쓸 때)")
     p.add_argument("--config", default=A.CONFIG_PATH)
     p.add_argument("--scene", default=None, help="--sim 장면: 이름 또는 이름:X:Y 를 쉼표로")
     p.add_argument("--sim-fast", type=float, default=4.0)

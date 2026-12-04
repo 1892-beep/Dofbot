@@ -18,7 +18,8 @@ LLM 은 "무엇을 어디로 어떤 순서로" 만 정하고(물체 id + left/ri
 | 파일 | 내용 |
 |---|---|
 | `agent.py` | `Agent` (6단계, 타이머 3분, 재시도, JSONL 기록, 보고 문장) + CLI |
-| `agent_ui.py` | tkinter 화면: 카메라 미리보기(계획한 상자 색·id), 명령 입력(큰 글씨)·예시, 스테레오/LLM 체크, 팔 연결·관측 자세로·관측만·시작·정지, 남은 시간, 계획·결과 표, 결과 문장(큰 글씨). `sort_ui.py` 와 같은 구성 |
+| `hangul_ime.py` | tkinter Entry 용 두벌식 한글 조합기(`Composer`, `HangulEntry`). `python3 hangul_ime.py` 로 자체 시험 |
+| `agent_ui.py` | tkinter 화면: 카메라 미리보기(계획한 상자 색·id), 명령 입력(큰 글씨, 내장 한글 조합기)·예시, 스테레오/LLM 체크, 팔 연결·관측 자세로·관측만·시작·정지, 남은 시간, 계획·결과 표, 결과 문장(큰 글씨). `sort_ui.py` 와 같은 구성 |
 | `planner.py` | 장면 JSON(`scene_from_items`), 시스템 프롬프트·few-shot, OpenAI 호환 LLM 호출, 규칙 파서(`RulePlanner`), 명령 지목 집합(`mentioned_ids`) |
 | `validator.py` | 형식·의미 검사 (enum, pick→place 짝, 중복, 8단계 상한, 명령 지목 집합 ⊆) |
 | `stereo_bridge.py` | 스테레오 스캔(`scan`: 1번 회전 세 쌍 → `stereo_capture.merge_scan`), `apply_heights`, `cell_empty`, 상자 벽 `wall_items`, 자리 여유 `slot_clearance`, `drop_check` |
@@ -36,6 +37,8 @@ python3 agent.py                               # 실제 카메라 + 가짜 팔 (
 python3 agent.py --execute                     # 실제 팔. 명령을 입력하면 한 번에 한 명령 (빈 줄이면 종료)
 python3 agent.py --execute --stereo            # 명령 앞에 스테레오 스캔(약 25초 + 계산)도 한다
 python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 agent.py 와 같다. Esc 정지, Ctrl+Q 종료
+# 명령 칸은 내장 두벌식 한글 조합기(hangul_ime.py)로 한글을 친다. Jetson 에 ibus-hangul 이 없어 시스템 입력기로는 한글이 안 들어가기 때문.
+# 한/영 전환: 한/영 키 · 오른쪽 Alt · Shift+Space (칸 오른쪽 위에 한/A 표시). 시스템 입력기를 쓰려면 --no-ime
 ```
 - 실제 팔은 `--execute` 가 있어야 움직이고, 처음에 확인을 받는다. 관측 자세가 아니면 첫 명령 때 관측 자세로 먼저 간다(팔 주변을 비운다).
 - Ctrl+C 는 정지 요청: 읽은 위치에 멈춘다.
