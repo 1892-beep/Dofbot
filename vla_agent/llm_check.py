@@ -44,7 +44,7 @@ def main():
     cfg = A.load_config()
     l = cfg["llm"]
     if a.ollama:
-        l.update(backend="openai", url=PL.OLLAMA_URL, model=PL.OLLAMA_MODEL)
+        l["backend"] = "ollama"
     if a.url:
         l["url"], l["backend"] = a.url, "openai"
     if a.model:
