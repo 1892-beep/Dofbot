@@ -11,6 +11,7 @@ Jetson 에는 ibus-hangul 이 없어 tkinter 창에서 한글을 칠 수 없다(
 시스템 입력기(ibus-hangul 등)가 넣어 주는 완성 글자는 건드리지 않는다.
 """
 from __future__ import print_function
+import subprocess
 
 CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
 JUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
@@ -118,6 +119,7 @@ class HangulEntry(object):
 
     def __init__(self, entry, enabled=True, on_change=None):
         self.entry, self.enabled, self.on_change = entry, enabled, on_change
+        self.active = True                                   # False 면 키를 전혀 가로채지 않는다(시스템 입력기 사용)
         self.comp = Composer()
         self.pre_len = 0                                     # Entry 에 들어 있는 조합 중 글자 수(0 또는 1)
         entry.bind("<KeyPress>", self.on_key)
@@ -149,6 +151,8 @@ class HangulEntry(object):
             e.insert("insert", text)
 
     def on_key(self, event):
+        if not self.active:
+            return None
         ks = event.keysym
         if ks in self.TOGGLE_KEYSYMS or (ks == "space" and event.state & 0x1):
             self.toggle()
@@ -182,6 +186,38 @@ class HangulEntry(object):
             return "break"
         self.commit()                                        # 공백·숫자·기호·Enter 등은 그대로
         return None
+
+
+# ---------------------------------------------------------------- 시스템 입력기(ibus) 도우미
+def _ibus(args, timeout=4.0):
+    """ibus 명령 한 번. (성공 여부, 출력). DISPLAY 가 없으면 ibus 가 데몬을 못 찾는다(agent_ui.prepare_display 가 :1 을 넣는다)."""
+    try:
+        out = subprocess.check_output(["ibus"] + list(args), stderr=subprocess.STDOUT, timeout=timeout)
+        return True, out.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        out = getattr(e, "output", b"") or b""
+        return False, (out.decode("utf-8", "replace") if isinstance(out, bytes) else str(e)).strip()
+
+
+def ibus_engines():
+    """ibus 에 등록된 엔진 이름 목록(예: xkb:us::eng, hangul). ibus 가 없으면 []."""
+    ok, out = _ibus(["list-engine"])
+    if not ok:
+        return []
+    names = []
+    for line in out.splitlines():
+        line = line.strip()
+        if " - " in line and not line.startswith("language:"):
+            names.append(line.split(" - ", 1)[0].strip())
+    return names
+
+
+def ibus_engine(name=None):
+    """현재 엔진 이름을 돌려주거나(name=None), 엔진을 바꾼다. 실패하면 None."""
+    ok, out = _ibus(["engine"] + ([name] if name else []))
+    if not ok:
+        return None
+    return out if name is None else name
 
 
 def type_string(comp, keys):

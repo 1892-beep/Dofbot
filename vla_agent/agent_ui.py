@@ -7,7 +7,8 @@
   python3 agent_ui.py --execute        # 실제 팔 (시작 전 확인 창)
 Esc/Space 정지, Ctrl+Q 종료. Python 3.6.
 명령 칸은 내장 두벌식 한글 조합기(hangul_ime.py)를 쓴다(Jetson 에 ibus-hangul 이 없어 시스템 입력기로는 한글이 안 들어간다).
-한/영 전환: 한/영 키·오른쪽 Alt·Shift+Space. 시스템 한글 입력기를 쓰려면 --no-ime.
+한/영 전환: 한/영 키·오른쪽 Alt·Shift+Space. 시스템 한글 입력기(ibus-hangul)는 화면의 '입력기' 목록이나 --no-ime 로 고른다.
+LLM 은 시작할 때 자동으로 찾는다(Claude 키 → Ollama 11435/11434 → 규칙 파서). 화면의 'LLM' 목록과 '설정…' 에서 바꾸며 ~/.config/dofbot/llm.json 에 저장한다.
 """
 from __future__ import print_function
 import argparse
@@ -29,6 +30,7 @@ import agent as A              # noqa: E402  (sys.path 에 l2_sort_v2 도 넣는
 import sort_core as C          # noqa: E402
 import planner as PL           # noqa: E402
 import hangul_ime as HI        # noqa: E402
+import llm_setup as LS         # noqa: E402
 
 FONT = "Noto Sans CJK KR"
 BG, PANEL, TEXT, MUTED = "#121a26", "#1c293a", "#eef4ff", "#abbcd0"
@@ -56,6 +58,7 @@ class Worker(threading.Thread):
         threading.Thread.__init__(self, name="agent-worker")
         self.daemon = True
         self.ag, self.events = ag, events
+        self.force_rules = False
         self.cmds = queue.Queue()
         self.busy = None
 
@@ -93,8 +96,44 @@ class Worker(threading.Thread):
         self.ag._pump()
         if self.ag.vision.error:
             raise RuntimeError("검출 모델: %s" % self.ag.vision.error)
-        PL.warmup(self.ag.cfg, self.ag.log)
+        self.do_llm()
         self.ag.log("준비 끝. '팔 연결'을 누르세요.")
+
+    def do_llm(self):
+        """설정 파일·환경 변수·네트워크로 LLM 을 찾아 고르고 예열한다. 결과는 llm 이벤트로 화면에."""
+        s = LS.load_settings()
+        if self.force_rules:
+            s["backend"] = "rules"
+        found = LS.probe(s, self.ag.log)
+        choice = LS.choose(s, found)
+        desc = LS.apply(self.ag.cfg, s, choice, found)
+        self.events.put(("llm", dict(found=found, choice=choice, desc=desc, settings=s)))
+        if choice != "rules":
+            ok, dt = PL.warmup(self.ag.cfg, self.ag.log)
+            if not ok:
+                self.ag.log("LLM %s 가 응답하지 않아 규칙 파서로 둡니다. '설정…' 에서 확인하세요." % desc)
+                self.ag.cfg["llm"]["backend"] = "rules"
+                self.events.put(("llm", dict(found=found, choice="rules", desc="규칙 파서", settings=s)))
+
+    def do_ime(self, system):
+        """system=True: ibus 를 한글 엔진으로, False: 영문 엔진으로(내장 조합기와 겹치지 않게)."""
+        engines = HI.ibus_engines()
+        if not engines:
+            self.ag.log("ibus 를 찾지 못했습니다(DISPLAY 없음 또는 ibus 꺼짐). 시스템 입력기는 쓸 수 없습니다.")
+            self.events.put(("ime", dict(system=False, ok=False)))
+            return
+        if system and "hangul" not in engines:
+            self.ag.log("ibus 에 한글 엔진이 없습니다. 'sudo apt install ibus-hangul' 뒤 'ibus restart'. 내장 조합기를 씁니다.")
+            self.events.put(("ime", dict(system=False, ok=False)))
+            return
+        want = "hangul" if system else "xkb:us::eng"
+        cur = HI.ibus_engine()
+        if cur != want and HI.ibus_engine(want) is None:
+            self.ag.log("ibus 엔진을 %s 로 바꾸지 못했습니다." % want)
+            self.events.put(("ime", dict(system=False, ok=False)))
+            return
+        self.ag.log("입력기: %s" % ("시스템(ibus 한글 엔진). 조합 중 글자는 확정될 때 칸에 나타납니다" if system else "내장 한글 조합기 (ibus 는 영문 엔진)"))
+        self.events.put(("ime", dict(system=system, ok=True)))
 
     def do_connect(self):
         self.ag.connect()
@@ -128,6 +167,7 @@ class AgentUI(object):
         root.bind("<Escape>", lambda e: self.stop())
         root.bind("<Control-q>", lambda e: self.close())
         root.bind("<space>", self.on_space)
+        worker.request("ime", bool(args.no_ime))
         root.after(50, self.poll_camera)
         root.after(100, self.poll_events)
         root.after(500, self.tick)
@@ -168,12 +208,8 @@ class AgentUI(object):
         self.cmd_entry = tk.Entry(right, textvariable=self.cmd_var, font=f(16), bg="#ffffff", fg="#101010", insertbackground="#101010")
         self.cmd_entry.pack(fill="x", pady=(2, 4), ipady=6)
         self.cmd_entry.bind("<Return>", lambda e: self.start())
-        self.ime = None
-        if not self.args.no_ime:
-            self.ime = HI.HangulEntry(self.cmd_entry, enabled=True,
-                                      on_change=lambda ko: self.ime_label.configure(text="한" if ko else "A", fg=AMBER if ko else BLUE))
-        else:
-            self.ime_label.configure(text="OS")
+        self.ime = HI.HangulEntry(self.cmd_entry, enabled=True,
+                                  on_change=lambda ko: self.ime_label.configure(text="한" if ko else "A", fg=AMBER if ko else BLUE))
         self.cmd_entry.focus_set()
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x")
@@ -184,13 +220,23 @@ class AgentUI(object):
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x", pady=(4, 0))
         self.var_stereo = tk.BooleanVar(value=bool(self.args.stereo or (not self.args.no_stereo and self.ag.cfg["stereo"].get("enabled"))))
-        self.var_llm = tk.BooleanVar(value=PL.backend(self.ag.cfg) is not None)
         kw = dict(bg=BG, fg=TEXT, selectcolor=PANEL, activebackground=BG, activeforeground=TEXT, font=f(9))
         tk.Checkbutton(row, text="스테레오 스캔(높이 맵, 약 30초 추가)", variable=self.var_stereo, **kw).pack(side="left")
-        self.chk_llm = tk.Checkbutton(row, text="LLM 사용 (끄면 규칙 파서)", variable=self.var_llm, command=self.on_llm, **kw)
-        self.chk_llm.pack(side="left")
-        if PL.backend(self.ag.cfg) is None:
-            self.chk_llm.configure(state="disabled", text="LLM 미설정 (규칙 파서)")
+        row = tk.Frame(right, bg=BG)
+        row.pack(fill="x", pady=(2, 0))
+        tk.Label(row, text="LLM", bg=BG, fg=MUTED, font=f(9)).pack(side="left")
+        self.llm_opts = [("rules", "찾는 중…")]
+        self.llm_box = ttk.Combobox(row, values=[t for _, t in self.llm_opts], font=f(9), state="disabled", width=30)
+        self.llm_box.current(0)
+        self.llm_box.pack(side="left", padx=(4, 2))
+        self.llm_box.bind("<<ComboboxSelected>>", lambda e: self.on_llm())
+        self.btn_llm = tk.Button(row, text="설정…", font=f(9), command=self.llm_dialog)
+        self.btn_llm.pack(side="left")
+        tk.Label(row, text="입력기", bg=BG, fg=MUTED, font=f(9)).pack(side="left", padx=(10, 0))
+        self.ime_box = ttk.Combobox(row, values=["내장 한글", "시스템(ibus)"], font=f(9), state="readonly", width=11)
+        self.ime_box.current(1 if self.args.no_ime else 0)
+        self.ime_box.pack(side="left", padx=(4, 0))
+        self.ime_box.bind("<<ComboboxSelected>>", lambda e: self.on_ime())
 
         # 오른쪽: 조작
         row = tk.Frame(right, bg=BG)
@@ -291,7 +337,94 @@ class AgentUI(object):
             self.stop()
 
     def on_llm(self):
-        self.ag.cfg["llm"]["backend"] = "cloud" if self.var_llm.get() else "rules"
+        """목록에서 고른 LLM 을 설정 파일에 적고 다시 연결한다(작업 스레드)."""
+        i = self.llm_box.current()
+        if i < 0 or i >= len(self.llm_opts) or self.busy():
+            return
+        s = LS.load_settings()
+        s["backend"] = self.llm_opts[i][0]
+        LS.save_settings(s)
+        self.worker.force_rules = False
+        self.worker.request("llm")
+
+    def show_llm(self, data):
+        self.llm_opts = LS.options(data["found"])
+        self.llm_box.configure(values=[t for _, t in self.llm_opts], state="readonly")
+        for i, (c, _) in enumerate(self.llm_opts):
+            if c == data["choice"]:
+                self.llm_box.current(i)
+                break
+        self.plan_src.set("계획: %s" % data["desc"])
+
+    def llm_dialog(self):
+        """Claude 키·모델, Ollama 주소·모델, 사용할 것(auto/…)을 적어 ~/.config/dofbot/llm.json 에 저장하고 다시 연결한다."""
+        tk = self.tk
+        from tkinter import ttk
+        s = LS.load_settings()
+        win = tk.Toplevel(self.root)
+        win.title("LLM 설정")
+        win.configure(bg=BG)
+        win.transient(self.root)
+        fields = [("사용할 것", "backend", ["auto", "anthropic", "ollama", "rules"]),
+                  ("Claude API 키 (ANTHROPIC_API_KEY)", "anthropic_key", None),
+                  ("Claude 모델 (비우면 %s)" % PL.ANTHROPIC_MODEL, "anthropic_model", None),
+                  ("Ollama 주소 (비우면 127.0.0.1:11435 → 11434)", "ollama_url", None),
+                  ("Ollama 모델 (비우면 서버의 첫 모델, 기본 %s)" % PL.OLLAMA_MODEL, "ollama_model", None)]
+        vars_ = {}
+        for r, (label, key, choices) in enumerate(fields):
+            tk.Label(win, text=label, bg=BG, fg=TEXT, font=f(10), anchor="w").grid(row=r, column=0, sticky="w", padx=8, pady=4)
+            v = tk.StringVar(value=s.get(key, ""))
+            vars_[key] = v
+            if choices:
+                w = ttk.Combobox(win, textvariable=v, values=choices, state="readonly", font=f(10), width=12)
+            else:
+                w = tk.Entry(win, textvariable=v, font=f(10), width=44, show="*" if key == "anthropic_key" else "")
+            w.grid(row=r, column=1, sticky="we", padx=8, pady=4)
+        note = ("auto: Claude 키 → Ollama → 규칙 파서 순서로 자동. 환경 변수 ANTHROPIC_API_KEY 가 있으면 그것을 먼저 쓴다.\n"
+                "저장 위치 %s (이 파일만 읽을 수 있음, 저장소 밖). 키는 저장소에 넣지 않는다." % LS.SETTINGS_PATH)
+        tk.Label(win, text=note, bg=BG, fg=MUTED, font=f(9), justify="left", anchor="w").grid(row=len(fields), column=0, columnspan=2, sticky="w", padx=8, pady=(4, 8))
+
+        def save():
+            for k, v in vars_.items():
+                s[k] = v.get().strip()
+            if s["anthropic_key"] and not s["anthropic_key"].startswith("sk-ant-"):
+                from tkinter import messagebox
+                if not messagebox.askokcancel("확인", "Claude API 키는 보통 sk-ant- 로 시작합니다. 그대로 저장할까요?", parent=win):
+                    return
+            try:
+                LS.save_settings(s)
+            except (IOError, OSError) as e:
+                self.log("LLM 설정 저장 실패: %s" % e)
+                return
+            if s["anthropic_key"]:
+                os.environ["ANTHROPIC_API_KEY"] = s["anthropic_key"]
+            self.log("LLM 설정 저장: %s" % LS.SETTINGS_PATH)
+            win.destroy()
+            self.worker.force_rules = False
+            if not self.busy():
+                self.worker.request("llm")
+            else:
+                self.log("지금은 바쁩니다. 끝나면 LLM 목록에서 다시 고르세요.")
+
+        btns = tk.Frame(win, bg=BG)
+        btns.grid(row=len(fields) + 1, column=0, columnspan=2, pady=(0, 8))
+        tk.Button(btns, text="저장하고 연결", font=f(10, True), command=save).pack(side="left", padx=4)
+        tk.Button(btns, text="취소", font=f(10), command=win.destroy).pack(side="left", padx=4)
+        win.grab_set()
+
+    def on_ime(self):
+        system = self.ime_box.current() == 1
+        self.worker.request("ime", system)
+
+    def show_ime(self, data):
+        system = bool(data["system"])
+        self.ime.active = not system
+        self.ime.commit()
+        self.ime_box.current(1 if system else 0)
+        if system:
+            self.ime_label.configure(text="OS", fg=MUTED)
+        else:
+            self.ime_label.configure(text="한" if self.ime.enabled else "A", fg=AMBER if self.ime.enabled else BLUE)
 
     # ---------------------------------------------------------------- 표
     def show_plan(self, plan):
@@ -406,6 +539,10 @@ class AgentUI(object):
                     self.show_plan(data)
                 elif kind == "row":
                     self.show_row(data)
+                elif kind == "llm":
+                    self.show_llm(data)
+                elif kind == "ime":
+                    self.show_ime(data)
                 elif kind == "done":
                     self.result_text.set(data["sentence"] or "")
                     self.t_start = None
@@ -436,7 +573,7 @@ class AgentUI(object):
             left = max(0, A.TIME_BUDGET_S - (time.time() - self.t_start)) if self.t_start else 0
             text = "실행 중 %s   남은 시간 %d초" % (self.stage, left)
         else:
-            text = "동작 중: %s %s" % ({"connect": "팔 연결", "look": "관측 자세로", "observe": "관측"}.get(b, b), self.stage)
+            text = "동작 중: %s %s" % ({"connect": "팔 연결", "look": "관측 자세로", "observe": "관측", "llm": "LLM 연결", "ime": "입력기 전환"}.get(b, b), self.stage)
         c = self.ag.counts
         self.state_text.set("%s   |   상자 왼쪽 %d · 오른쪽 %d" % (text, c.get("left", 0), c.get("right", 0)))
         idle = b is None
@@ -538,7 +675,7 @@ def main():
         sys.exit("--execute 와 --sim 은 함께 쓸 수 없습니다.")
     cfg = A.load_config(a.config)
     if a.no_llm:
-        cfg["llm"]["backend"] = "rules"
+        cfg["llm"]["backend"] = "rules"           # 작업 스레드의 LLM 탐색도 규칙 파서로 못 박는다(Worker.force_rules)
     mode = "execute" if a.execute else ("sim" if a.sim else "dry")
     C.load_pick(real_arm=a.execute)
     changed = C.apply_config(cfg)
@@ -565,6 +702,7 @@ def main():
     events = queue.Queue()
     ag = A.Agent(cfg, mode, camera, make_detector, speed=a.speed, tscale=a.sim_fast, world=world)
     worker = Worker(ag, events)
+    worker.force_rules = bool(a.no_llm)
     ui = AgentUI(root, a, ag, worker, events)
     if changed:
         ui.log("sort_config.json 으로 바꾼 값: " + ", ".join(changed))
