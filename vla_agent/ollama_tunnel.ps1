@@ -16,8 +16,12 @@ while ($true) {
     foreach ($h in $Hosts) {
         $target = if ($h -eq "jetson") { "jetson" } else { "$User@$h" }
         Write-Host ("[{0}] {1} 에 연결 시도" -f (Get-Date -Format "HH:mm:ss"), $target)
-        # -o 옵션: 포워딩 실패 시 종료, 연결 시도 5초 제한, 30초마다 생존 확인(3번 실패면 끊긴 것으로 봄)
-        ssh -NT -o ExitOnForwardFailure=yes -o ConnectTimeout=5 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 `
+        # 앞서 끊긴 세션이 Jetson 쪽 포트를 아직 쥐고 있으면(sshd 가 끊김을 못 알아챈 경우) -R 바인드가 실패해 영영 못 붙는다.
+        # 그 포트를 듣는 프로세스(끊긴 세션의 sshd, ubuntu 권한)만 정리한다. 다른 ssh 세션·VS Code 는 건드리지 않는다.
+        ssh -o ConnectTimeout=5 -o AddressFamily=inet $target "fuser -k ${RemotePort}/tcp >/dev/null 2>&1; true"
+        if ($LASTEXITCODE -ne 0) { Write-Host "  접속 실패"; continue }
+        # -o 옵션: 포워딩 실패 시 종료, IPv4 만(mDNS 의 IPv6 주소로 헤매지 않게), 30초마다 생존 확인(3번 실패면 끊긴 것으로 봄)
+        ssh -NT -o ExitOnForwardFailure=yes -o ConnectTimeout=5 -o AddressFamily=inet -o ServerAliveInterval=30 -o ServerAliveCountMax=3 `
             -R "127.0.0.1:${RemotePort}:127.0.0.1:${LocalPort}" $target
         if ($LASTEXITCODE -eq 0) { $connected = $true }
         # ssh 가 돌아왔다 = 끊겼거나 실패. 다음 후보로.
