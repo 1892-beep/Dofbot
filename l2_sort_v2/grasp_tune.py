@@ -11,7 +11,9 @@
   python3 grasp_tune.py --once          # 화면 없이 한 번 검출해 표로 출력
 
 화면
-  - 영상: 검출 박스, 박스 중심(+), 집는 점(빨간 점 = 집는 높이 z 에서, 빈 원 = 매트 높이 0 에서), 품목·off
+  - 영상: 검출 박스, 박스 중심(+), 집는 점(빨간 점 = 집는 높이 z 에서, 빈 원 = 매트 높이 0 에서), 품목·off,
+    노란 외곽선 = 좌표 계산에 쓴 원기둥 모델을 그 축 위치에 세워 투영한 것. 실물 실루엣과 겹치면 축 위치가 맞다.
+    (○ 는 원근 때문에 병 몸통에 가려진 자리에 찍혀 실물보다 멀고 X=0 쪽으로 보인다. 그것으로 판단하지 않는다.)
   - 표: 품목, 박스 중심(매트 X, Y), 집는 점(매트 X, Y), off, 집는 높이 z, 비고(닿지 않음 등)
   - 보정: 물체를 고르고 "물체가 그리퍼 끝에서 어느 쪽으로 얼마나 떨어져 있나"(매트 X 오른쪽 +, Y 정면 +, mm)를 넣으면
     off 에 더해져 바로 화면에 반영된다. 저장을 누르면 sort_config.json 의 objects.<품목>.off 에 쓴다.
@@ -315,7 +317,8 @@ class TuneUI(object):
         self.cam_label.pack()
         self.cam_text = tk.StringVar(value="")
         tk.Label(left, textvariable=self.cam_text, bg=BG, fg=MUTED, font=f(9), anchor="w").pack(fill="x")
-        tk.Label(left, text="표시: + 박스 중심, ● 집는 점(집는 높이 z), ○ 집는 점(매트 높이 0), 빨강 OUT = 닿지 않음. 좌표는 매트 mm (X 오른쪽, Y 정면)",
+        tk.Label(left, text="표시: 노란 외곽선 = 좌표 계산에 쓴 원기둥 모델(실물 실루엣과 겹치면 축이 맞음), + 박스 중심, ● 집는 점(집는 높이 z), "
+                            "○ 집는 점(매트 높이 0, 원근 때문에 몸통에 가려진 자리에 보임), 빨강 OUT = 닿지 않음. 좌표는 매트 mm (X 오른쪽, Y 정면)",
                  bg=BG, fg=MUTED, font=f(9), anchor="w", wraplength=640, justify="left").pack(fill="x")
         self.log_text = tk.Text(left, height=9, width=78, bg=PANEL, fg=TEXT, font=f(10), state="disabled", wrap="word", relief="flat")
         self.log_text.pack(fill="both", expand=True, pady=(6, 0))
@@ -434,6 +437,8 @@ class TuneUI(object):
             cv2.line(vis, (cx - 8, cy), (cx + 8, cy), (255, 255, 0), 1)
             cv2.line(vis, (cx, cy - 8), (cx, cy + 8), (255, 255, 0), 1)
             text = r["cls"]
+            if r["center"] is not None and not r["lying"]:
+                self._draw_model(vis, r)
             if r["grasp"] is not None:
                 X, Y = r["grasp"]
                 try:
@@ -455,6 +460,31 @@ class TuneUI(object):
             cv2.putText(vis, text, (x0, ty), 0, 0.45, (0, 0, 0), 3)
             cv2.putText(vis, text, (x0, ty), 0, 0.45, c, 1)
         return vis
+
+    def _draw_model(self, vis, r):
+        """좌표 계산에 쓴 원기둥 모델(병·컵은 fit 의 r·r_top·h, 나머지는 DIM)을 축 위치에 세워 투영한 외곽선(노란 선)과 축(점선 대신 가는 선).
+        외곽선이 실물 실루엣과 겹치면 축 위치가 맞는 것이다. ○(바닥 중심)는 원근 때문에 몸통 아래쪽에 가려진 자리에 찍히므로 그것으로 판단하지 않는다."""
+        import cv2
+        import numpy as np
+        P = C.load_pick()
+        spec = r["item"].get("spec") or {}
+        if "r" in spec:
+            r0, r1, h = float(spec["r"]), float(spec.get("r_top", spec["r"])), float(spec["h"])
+        else:
+            r0, r1, h = C.DIM.get(r["base"], (15, 15, 20))
+        X, Y = r["center"]
+        try:
+            uv, inside = P._cyl_pts(X, Y, r0, r1, h)
+        except Exception:
+            return
+        if inside.sum() >= 3:
+            hull = cv2.convexHull(uv[inside].astype(np.float32)).reshape(-1, 2).astype(int)
+            cv2.polylines(vis, [hull], True, (0, 255, 255), 1)
+        try:
+            b, t = to_px(X, Y, 0.0), to_px(X, Y, h)
+            cv2.line(vis, (int(b[0]), int(b[1])), (int(t[0]), int(t[1])), (0, 255, 255), 1)
+        except Exception:
+            pass
 
     def poll_camera(self):
         t0 = time.time()

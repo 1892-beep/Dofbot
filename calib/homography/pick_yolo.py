@@ -187,15 +187,36 @@ def joint_path(a, b, max_step=None):
 _TH = [k * 2.0 * math.pi / 36 for k in range(36)]
 
 
-def _cyl_box(X, Y, r0, r1, h):
-    """매트 좌표 (X, Y) 에 선 원기둥(바닥 r0, 위 r1, 높이 h)의 영상 박스 [u0, v0, u1, v1] (화면 밖은 잘라냄)"""
+CYL_RING_MM = 5.0      # _cyl_box 가 원기둥 표면을 찍는 고리 간격 (높이 mm)
+
+
+def _cyl_pts(X, Y, r0, r1, h):
+    """매트 좌표 (X, Y) 에 선 원기둥(바닥 r0, 위 r1, 높이 h)의 표면을 CYL_RING_MM 간격 고리로 찍어 영상에 투영한 점 (N, 2)
+    과 그중 화면 안에 있는 점의 마스크."""
     import numpy as np
     m = _mapper()
-    pts = [[X + r0 * math.cos(t), Y + r0 * math.sin(t), 0.0] for t in _TH] + \
-          [[X + r1 * math.cos(t), Y + r1 * math.sin(t), h] for t in _TH]
+    n = max(1, int(math.ceil(float(h) / CYL_RING_MM)))
+    zs = [h * k / float(n) for k in range(n + 1)]
+    pts = [[X + (r0 + (r1 - r0) * z / float(h)) * math.cos(t), Y + (r0 + (r1 - r0) * z / float(h)) * math.sin(t), z]
+           for z in zs for t in _TH] if h > 0 else [[X + r0 * math.cos(t), Y + r0 * math.sin(t), 0.0] for t in _TH]
     uv, _ = cv2.projectPoints(np.array(pts, float).reshape(-1, 1, 3), m.rvec, m.tvec, m.K, m.dist)
     uv = uv.reshape(-1, 2)
     w, hh = m.size
+    inside = (uv[:, 0] >= 0) & (uv[:, 0] <= w - 1) & (uv[:, 1] >= 0) & (uv[:, 1] <= hh - 1)
+    return uv, inside
+
+
+def _cyl_box(X, Y, r0, r1, h):
+    """매트 좌표 (X, Y) 에 선 원기둥(바닥 r0, 위 r1, 높이 h)의 영상 박스 [u0, v0, u1, v1]: 화면 안에 보이는 부분만.
+    2026-12-04 전에는 바닥·윗원 두 고리만 찍고 화면 밖 점을 가장자리로 밀어 넣었다(clamp). 그러면 윗원이 화면 위로 나간 키 큰 병에서
+    보이지 않는 윗원의 좌우 폭이 박스에 남아 fit_cylinder 가 자리에 따라 17~42 mm 틀렸다(이상적인 박스로 계산). 지금은 표면을
+    촘촘한 고리로 찍고 화면 밖 점을 뺀다. 보이는 점이 거의 없으면(거의 다 화면 밖) 전처럼 clamp 로 돌려준다."""
+    uv, inside = _cyl_pts(X, Y, r0, r1, h)
+    if inside.sum() >= 8:
+        vis = uv[inside]
+        return [vis[:, 0].min(), vis[:, 1].min(), vis[:, 0].max(), vis[:, 1].max()]
+    w, hh = _mapper().size
+    uv = uv.copy()
     uv[:, 0] = uv[:, 0].clip(0, w - 1)
     uv[:, 1] = uv[:, 1].clip(0, hh - 1)
     return [uv[:, 0].min(), uv[:, 1].min(), uv[:, 0].max(), uv[:, 1].max()]
@@ -215,6 +236,13 @@ def fit_cylinder(box, r0, r1, h, iters=25, use=(0, 1, 2)):
     u0, v0, u1, v1 = box
     m = _mapper()
     X, Y = m.to_mm((u0 + u1) / 2.0, v1, 0.0)
+    # 박스 아랫변은 물체의 '앞' 가장자리라 그 점은 축보다 r0 만큼 카메라 쪽에 있다. 카메라 바로 아래 점에서 멀어지는 방향으로 r0 만큼 밀어
+    # 축 근처에서 시작한다 (2026-12-04: 앞 가장자리에서 시작하면 화면 아래 가장자리 근처의 물체는 모델 바닥 원이 화면 밖으로 나가
+    # 아랫변 미분이 0 이 되어 Y 가 못 움직이고 X 만 진동했다).
+    cx, cy = _cam_ground_xy()
+    dd = math.hypot(X - cx, Y - cy)
+    if dd > 1e-6:
+        X, Y = X + r0 * (X - cx) / dd, Y + r0 * (Y - cy) / dd
     use = list(use)
     target = np.array([u0, u1, v1], float)[use]
 
@@ -222,17 +250,39 @@ def fit_cylinder(box, r0, r1, h, iters=25, use=(0, 1, 2)):
         b = _cyl_box(X, Y, r0, r1, h)
         return np.array([b[0], b[2], b[3]])[use] - target
 
+    r = resid(X, Y)
     for _ in range(iters):
-        r = resid(X, Y)
         if np.abs(r).max() < 0.3:
             break
         d = 1.0
         J = np.c_[(resid(X + d, Y) - r) / d, (resid(X, Y + d) - r) / d]
         JtJ = J.T.dot(J) + 1e-6 * np.eye(2)                   # 정규방정식 (Jetson 의 오래된 numpy 는 lstsq rcond=None 불가)
         step = np.linalg.solve(JtJ, -J.T.dot(r))
-        step = np.clip(step, -40, 40)
-        X, Y = X + step[0], Y + step[1]
+        step = np.clip(step, -25, 25)
+        # 잔차가 줄지 않으면 보폭을 반으로 (화면 가장자리에서 보이는 점이 바뀌어 잔차가 불연속일 때 진동하지 않게)
+        best = None
+        for _k in range(5):
+            r2 = resid(X + step[0], Y + step[1])
+            if np.abs(r2).max() < np.abs(r).max():
+                best = (X + step[0], Y + step[1], r2)
+                break
+            step = step / 2.0
+        if best is None:
+            break
+        X, Y, r = best
+    if np.abs(r).max() > 3.0:
+        print("   [주의] 원기둥 맞춤 잔차 %.0f px (박스 %s): 화면 가장자리에 걸려 일부만 보이는 물체일 수 있음 - 좌표 오차 클 수 있음"
+              % (np.abs(r).max(), [int(round(v)) for v in box]))
     return float(X), float(Y)
+
+
+def _cam_ground_xy():
+    """카메라 바로 아래 점의 매트 좌표 (X, Y)"""
+    import numpy as np
+    m = _mapper()
+    R, _ = cv2.Rodrigues(np.array(m.rvec, float))
+    c = -R.T.dot(np.array(m.tvec, float).reshape(3))
+    return float(c[0]), float(c[1])
 
 
 def object_xy(box, spec):
