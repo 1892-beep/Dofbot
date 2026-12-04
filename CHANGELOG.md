@@ -3,6 +3,7 @@
 ## 2026-12-04
 
 ### 추가
+- `l2_sort_v2/grasp_tune.py`(신규): 집는 점 확인·보정 도구. 물체를 화면 여기저기에 두면 검출 중심과 계획된 집는 점(vla_agent·sort_ui 와 같은 `analyse` → `grasp_point`)을 영상(● z 높이, ○ 매트 높이)과 표(매트 좌표·어디·off·z)로 보여 준다. 고른 물체에 "물체가 그리퍼 끝에서 X·Y 몇 mm 떨어져 있나"를 넣으면 `off` 에 더해 바로 반영되고, 저장하면 `sort_config.json` 의 `objects.<품목>.off` 만 바꿔 쓴다. 기록(CSV, `runs/grasp_tune_<날짜>.csv`)으로 위치별 차이를 모아 `off`(일정)인지 카메라 보정 문제(위치에 따라 변함)인지 가른다. `--execute` 면 TrajRunner 로 집는 점 위(safe) → 내려가기(z + 여유) → 복귀를 해 실물과 비교할 수 있다(경로 검사·속도 상한·정지 그대로). 시험: `--sim` 자동 조작(보정·기록·고정·가짜 팔 이동·복귀), 설정 사본 저장. **미시험: 실제 카메라·실제 팔.**
 - `vla_agent/`(신규): VLA 대회 실행기. `VLA_pipeline_v2.md` 의 6단계(관측 → LLM 계획 → 검증 → 구동 → 확인 → 보고)를 `agent.py` 가 돌리고, LLM 은 물체 id 와 left/right 만 정한다.
   - **구동 라이브러리는 `~/src/l2_sort_v2/sort_core.py` 로 고정**(사용자 결정 2026-12-04)하고 수정 없이 import 한다. 워크스페이스 `DOFBOT_YU_VLA_v02/l2_sort_v2/sort_core.py` 와 diff 한 결과 구동부(TrajRunner, FlowRunner, write6_fine, close_until_blocked, _dropped, blend_path, profile, MOTION, GRIP_FEEL)는 같고(둘 다 11-28 커밋 7633bb1 기반, sort_config.json 도 같음), v02 에만 있는 것은 `load_pick` 의 DRY-RUN Arm_Lib 가림 제거와 `look_plan` → `path_to_look`/`photo_pose` 분리뿐이다. 이 둘은 옮기지 않았다.
   - `SortWorker.do_sort`·`plan_next` 는 쓰지 않고 그 안의 호출(`snapshot` → `analyse`, `clearance` → `grasp_point` → `plan_path` → `with_orders` → `check_traj`, `run_plan(TrajRunner, feel_for)`, `look_plan`, `same_object`)을 계획의 step 순서대로 부른다. 구동·안전 검사는 호출만 하고 다시 구현하지 않았다.
