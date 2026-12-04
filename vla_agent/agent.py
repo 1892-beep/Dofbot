@@ -194,6 +194,7 @@ class Agent(object):
             stereo = bool(SB.settings(self.cfg)["enabled"])
         self.hm = None
         if stereo:
+            self.vision.live = False                    # 스캔·계산 중 미리보기 검출(YOLO)을 멈춰 CPU 를 비운다 (2026-12-04: 계산 15초 중 약 3초가 경합)
             self.hm = SB.scan(run, self.camera, dict(self.cfg, stereo=dict(self.cfg.get("stereo") or {}, enabled=True)), self.log,
                               execute=self.mode == "execute")
             if self.hm is None:

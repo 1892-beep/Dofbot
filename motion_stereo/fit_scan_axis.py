@@ -90,6 +90,14 @@ def main():
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--free-tilt", action="store_true", help="축 기울기(tx, ty)도 맞춘다. 기본은 수직 축으로 두고 위치만 맞춘다 (2026-12-04 비교: 기울기를 풀면 점은 8 % 늘지만 테이블 RMS 5.3 → 6.2 mm)")
     a = ap.parse_args()
+    return run(a.dir, dry=a.dry, free_tilt=a.free_tilt)
+
+
+def run(scan_dir, dry=False, free_tilt=False):
+    """스캔 폴더의 축 맞춤. 같은 프로세스에서 부를 수 있게 main 에서 분리(2026-12-04, stereo_capture.merge_scan 이 subprocess 대신 이걸 쓴다).
+    실패는 SystemExit 로 알린다(main 과 같음)."""
+    import argparse as _ap
+    a = _ap.Namespace(dir=scan_dir, dry=dry, free_tilt=free_tilt)
     import cv2
     import jetson_adapter as JA
     import motion_stereo as ms

@@ -32,6 +32,7 @@ DEFAULT = {
     "approach_back": 6,           # A 자세 앞에 1번을 이만큼 아래로 갔다가 올라온다 (유격 방향 통일, stereo_capture.APPROACH_BACK)
     "settle_s": 0.5,
     "axis_fit": True,
+    "web": False,                 # 뷰어용 web/ 내보내기(약 2.4초). 실행 중엔 끄고, 보려면 stereo_capture.py --merge-only DIR --axis-fit
     "bounds": [-150, 150, 150, 300],   # 작업 영역 (매트 X0, X1, Y0, Y1)
     "cell_mm": 5,
     "obstacle_mm": 10,
@@ -193,7 +194,7 @@ def compute(out, s, log=print):
     t = time.time()
     devnull = None
     try:
-        SC.merge_scan(out, axis_fit=bool(s["axis_fit"]))
+        SC.merge_scan(out, axis_fit=bool(s["axis_fit"]), web=bool(s.get("web", False)))
     except SystemExit as e:
         log("스테레오 계산 실패: %s" % e)
         return None

@@ -730,16 +730,20 @@ def run_pair(out_dir, quiet=False):
     return 0
 
 
-def merge_scan(out_dir, axis_fit=False):
+def merge_scan(out_dir, axis_fit=False, web=True):
     """DIR/scan/c*/ 의 쌍을 각각 계산해 매트 좌표에서 합친다 → DIR/points_table.npy, points_rgb.npy, height_map.npy, web/.
-    axis_fit: 먼저 fit_scan_axis.py 로 스캔 전체의 1번 축·자세를 맞추고(scan/c*/poses_fit.json) 그 자세로 쌍을 계산한다 (2026-12-04 권장)."""
+    axis_fit: 먼저 fit_scan_axis 로 스캔 전체의 1번 축·자세를 맞추고(scan/c*/poses_fit.json) 그 자세로 쌍을 계산한다 (2026-12-04 권장).
+    web: 브라우저 뷰어용 web/ 를 내보낸다(약 2.4초). vla_agent 는 실행 중에 끈다(2026-12-04)."""
     import glob
     import json
     if axis_fit:
-        import subprocess
-        rc = subprocess.call([sys.executable, os.path.join(HERE, "fit_scan_axis.py"), out_dir])
-        if rc != 0:
-            sys.exit("fit_scan_axis.py 실패 (%d)" % rc)
+        import fit_scan_axis                                   # 같은 프로세스에서 호출 (subprocess 보다 약 1초 빠름, 2026-12-04)
+        try:
+            rc = fit_scan_axis.run(out_dir)
+        except SystemExit as e:
+            sys.exit("fit_scan_axis 실패: %s" % e)
+        if rc:
+            sys.exit("fit_scan_axis 실패 (%s)" % rc)
     import jetson_adapter as JA
     import motion_stereo as ms
     subs = sorted(glob.glob(os.path.join(out_dir, "scan", "c*")))
@@ -833,11 +837,14 @@ def merge_scan(out_dir, axis_fit=False):
                 baseline=float(np.mean([f["baseline"] for f in fits])), rel_rot=0.0, base_angle=90.0, valid=float(np.mean([f["valid"] for f in fits])),
                 markers_A=sorted(set(i for f in fits for i in f["markers"][0])), markers_B=sorted(set(i for f in fits for i in f["markers"][1])),
                 camA=[float(v) for v in look], camB=[float(v) for v in look], pairs=fits)
-    try:
-        export_web(out_dir, p, rgb, hm, meta, n_points=120000)
-        print("뷰어: ./view.sh %s" % out_dir)
-    except Exception as exc:
-        print("web/ 내보내기 실패 (결과 파일은 그대로):", exc)
+    if web:
+        try:
+            export_web(out_dir, p, rgb, hm, meta, n_points=120000)
+            print("뷰어: ./view.sh %s" % out_dir)
+        except Exception as exc:
+            print("web/ 내보내기 실패 (결과 파일은 그대로):", exc)
+    else:
+        print("web/ 내보내기 생략 (나중에 보려면: python3 stereo_capture.py --merge-only %s --axis-fit)" % out_dir)
     print("저장:", out_dir)
     return 0
 
