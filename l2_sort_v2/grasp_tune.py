@@ -287,6 +287,7 @@ class TuneUI(object):
             root, args, cfg, camera, vision, arm, events, mode
         self.cam_count, self.photo = -1, None
         self.rows, self.sel = [], None
+        self._pose_cache = {}
         self.frozen = None            # "고정" 을 누르면 그 순간의 행을 유지 (팔이 움직여도 표가 바뀌지 않게)
         self.csv_path = os.path.join(HERE, "runs", "grasp_tune_%s.csv" % datetime.date.today().strftime("%Y%m%d"))
         self._build()
@@ -468,13 +469,21 @@ class TuneUI(object):
         import numpy as np
         P = C.load_pick()
         spec = r["item"].get("spec") or {}
-        if "r" in spec:
-            r0, r1, h = float(spec["r"]), float(spec.get("r_top", spec["r"])), float(spec["h"])
-        else:
-            r0, r1, h = C.DIM.get(r["base"], (15, 15, 20))
         X, Y = r["center"]
         try:
-            uv, inside = P._cyl_pts(X, Y, r0, r1, h)
+            if spec.get("ref") == "lying":                                   # 누운 원기둥(건전지): 맞춘 |yaw| 로 그린다 (박스별로 한 번만 계산)
+                key = (r["cls"], tuple(r["box"]))
+                if key not in self._pose_cache:
+                    self._pose_cache = {key: P.object_pose(r["box"], spec)}
+                yaw = self._pose_cache[key].get("yaw")
+                uv, inside = P._lying_pts(X, Y, yaw if yaw is not None else 0.0, float(spec["r"]), float(spec["len"]))
+                h = 2 * float(spec["r"])
+            else:
+                if "r" in spec:
+                    r0, r1, h = float(spec["r"]), float(spec.get("r_top", spec["r"])), float(spec["h"])
+                else:
+                    r0, r1, h = C.DIM.get(r["base"], (15, 15, 20))
+                uv, inside = P._cyl_pts(X, Y, r0, r1, h)
         except Exception:
             return
         if inside.sum() >= 3:

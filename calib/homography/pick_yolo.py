@@ -58,7 +58,9 @@ from calib_bridge import pix2base, base_to_mat, camera_base  # noqa: E402
 #   safe 는 들고 있는 물체 바닥이 작업대 위 물체·상자 벽(40 mm)보다 높게: 물체가 그리퍼 끝 아래로 매달린 길이를 더한다
 OBJ = {
     "wood_cube":     dict(h=30, z=18, close=139, box="left", roll=0, safe=80, drop=95),
-    "battery":       dict(h=14, z=10, close=168, box="left", roll=0, safe=80, drop=95),
+    # 건전지 (AA, Ø14.5 x 50.5, 눕혀 둠): 누운 원기둥 모델(ref="lying")로 박스에서 가운데와 |yaw| 를 맞춘다 (2026-12-04).
+    #   박스 중심을 h/2 점으로 풀면 가장자리에서 X=0 쪽으로 5~20 mm 치우쳤다(가상 장면). 손목은 아직 roll 0 그대로(방향 부호 미판정).
+    "battery":       dict(h=14.5, z=10, close=168, box="left", roll=0, safe=80, drop=95, ref="lying", r=7.25, len=50.5),
     "eraser":        dict(h=12, z=9,  close=168, box="left", roll=0, safe=80, drop=95),
     "pingpong_ball": dict(h=39, z=20, close=122, box="left", roll=0, safe=80, drop=95),
     # 비타500 (141 mm, 103 g): 병목(Ø26, 뚜껑 턱 바로 아래)을 잡는다. 몸통(Ø45)은 고무 패드와 곡면의 접촉이 작아 불안정했음 (2026-11-23).
@@ -66,8 +68,10 @@ OBJ = {
     #   close 156 = contract 의 목 150 보다 6° 더 (약 3 mm 더 조임, 더 세게). 병이 끝 아래로 112 mm 매달리므로 이동 높이 185(미끄러짐 15 mm 여유), 놓기 160
     #   닿는 범위: 1번 축에서 165~290 mm (z 112~165 전 구간). 몸통으로 되돌리려면 z=60, close=113, safe=120, drop=110
     #   off (0, 18): 실측 2026-11-23 - 매트 (26, 215) 에 둔 병목을 잡을 때 정면으로 18 mm 못 미침 (원인 미확정, 아래 설명)
+    #   profile: 실측 단면 [(높이, 반지름)] - 몸통 Ø45 를 95 까지, 어깨, 목 Ø26, 뚜껑 Ø30 (2026-12-04 추정값, 실측으로 고칠 것).
+    #   반듯한 원기둥(r 22.5 x 141)은 가까운 병에서 병목 부분이 실물보다 넓어 박스 좌우가 20~25 px 씩 어긋났다 (실제 영상).
     "vita500":       dict(h=141, z=112, close=156, box="right", roll=0, safe=185, drop=160, ref="fit", r=22.5, r_top=22.5,
-                          off=(0, 18)),
+                          off=(0, 18), profile=[(0, 22.5), (95, 22.5), (115, 13), (133, 13), (133, 15), (141, 15)]),
     # 종이컵 (데모): 컵 중심에서 로봇 쪽으로 rim_r 만큼 간 윗테두리 벽을 손가락 하나는 안, 하나는 밖으로 집는다
     #   (림 Ø70 은 집게 최대 간격보다 넓음).  팀 contract 의 rim180: 서보5 180 (손가락이 팔 방향으로 닫힘), 서보6 180
     #   z 60 = 그리퍼 끝이 림(71 mm)보다 11 mm 아래 -> 쥐는 면이 벽 윗부분에 걸림.  컵이 끝 아래로 약 60 mm 매달리므로 safe 135
@@ -185,20 +189,35 @@ def joint_path(a, b, max_step=None):
 
 
 _TH = [k * 2.0 * math.pi / 36 for k in range(36)]
+_TH12 = [k * 2.0 * math.pi / 12 for k in range(12)]
 
 
 CYL_RING_MM = 5.0      # _cyl_box 가 원기둥 표면을 찍는 고리 간격 (높이 mm)
 
 
-def _cyl_pts(X, Y, r0, r1, h):
+def _profile_r(profile, z):
+    """단면 [(z, r), ...] (z 오름차순) 에서 높이 z 의 반지름 (선형 보간). 같은 z 가 둘이면(턱) 위쪽 값."""
+    if z <= profile[0][0]:
+        return profile[0][1]
+    for (z0, r0), (z1, r1) in zip(profile, profile[1:]):
+        if z0 <= z <= z1:
+            return r1 if z1 == z0 else r0 + (r1 - r0) * (z - z0) / float(z1 - z0)
+    return profile[-1][1]
+
+
+def _cyl_pts(X, Y, r0, r1, h, profile=None):
     """매트 좌표 (X, Y) 에 선 원기둥(바닥 r0, 위 r1, 높이 h)의 표면을 CYL_RING_MM 간격 고리로 찍어 영상에 투영한 점 (N, 2)
-    과 그중 화면 안에 있는 점의 마스크."""
+    과 그중 화면 안에 있는 점의 마스크. profile [(z, r), ...] 을 주면 그 실측 단면(병목·뚜껑 등)을 쓴다 (r0, r1 무시, 턱의 z 도 고리에 넣음)."""
     import numpy as np
     m = _mapper()
     n = max(1, int(math.ceil(float(h) / CYL_RING_MM)))
     zs = [h * k / float(n) for k in range(n + 1)]
-    pts = [[X + (r0 + (r1 - r0) * z / float(h)) * math.cos(t), Y + (r0 + (r1 - r0) * z / float(h)) * math.sin(t), z]
-           for z in zs for t in _TH] if h > 0 else [[X + r0 * math.cos(t), Y + r0 * math.sin(t), 0.0] for t in _TH]
+    if profile:
+        zs = sorted(set(zs) | set(float(z) for z, _ in profile if 0 <= z <= h))
+        rz = [(z, _profile_r(profile, z)) for z in zs]
+    else:
+        rz = [(z, r0 + (r1 - r0) * z / float(h)) for z in zs] if h > 0 else [(0.0, r0)]
+    pts = [[X + r * math.cos(t), Y + r * math.sin(t), z] for z, r in rz for t in _TH]
     uv, _ = cv2.projectPoints(np.array(pts, float).reshape(-1, 1, 3), m.rvec, m.tvec, m.K, m.dist)
     uv = uv.reshape(-1, 2)
     w, hh = m.size
@@ -206,12 +225,12 @@ def _cyl_pts(X, Y, r0, r1, h):
     return uv, inside
 
 
-def _cyl_box(X, Y, r0, r1, h):
-    """매트 좌표 (X, Y) 에 선 원기둥(바닥 r0, 위 r1, 높이 h)의 영상 박스 [u0, v0, u1, v1]: 화면 안에 보이는 부분만.
+def _cyl_box(X, Y, r0, r1, h, profile=None):
+    """매트 좌표 (X, Y) 에 선 원기둥(바닥 r0, 위 r1, 높이 h, 또는 단면 profile)의 영상 박스 [u0, v0, u1, v1]: 화면 안에 보이는 부분만.
     2026-12-04 전에는 바닥·윗원 두 고리만 찍고 화면 밖 점을 가장자리로 밀어 넣었다(clamp). 그러면 윗원이 화면 위로 나간 키 큰 병에서
     보이지 않는 윗원의 좌우 폭이 박스에 남아 fit_cylinder 가 자리에 따라 17~42 mm 틀렸다(이상적인 박스로 계산). 지금은 표면을
     촘촘한 고리로 찍고 화면 밖 점을 뺀다. 보이는 점이 거의 없으면(거의 다 화면 밖) 전처럼 clamp 로 돌려준다."""
-    uv, inside = _cyl_pts(X, Y, r0, r1, h)
+    uv, inside = _cyl_pts(X, Y, r0, r1, h, profile)
     if inside.sum() >= 8:
         vis = uv[inside]
         return [vis[:, 0].min(), vis[:, 1].min(), vis[:, 0].max(), vis[:, 1].max()]
@@ -227,28 +246,53 @@ def _mapper():
     return calib_bridge._m()
 
 
-def fit_cylinder(box, r0, r1, h, iters=25, use=(0, 1, 2)):
-    """검출 박스에 맞는 원기둥 축의 매트 좌표 (X, Y). 박스의 좌·우·아랫변을 맞춘다 (윗변은 잘릴 수 있어 안 씀).
-    use: 맞출 변 (0 왼쪽, 1 오른쪽, 2 아랫변). 화면에 잘린 변은 빼고 남은 두 변만으로도 풀 수 있다(미지수 2개).
-    초기값: 박스 아랫변 가운데를 높이 0 으로 푼 점. 2변수 가우스-뉴턴."""
+def _lying_pts(X, Y, yaw_deg, r, L):
+    """가운데 (X, Y) 에 축이 수평으로 누운 원기둥(반지름 r, 길이 L, 축 높이 r, 축 방향 yaw 는 매트 X 축 기준 deg)의 표면을
+    CYL_RING_MM 간격 고리로 찍어 영상에 투영한 점 (N, 2) 과 화면 안 점의 마스크."""
     import numpy as np
-    from calib_bridge import base_to_mat
-    u0, v0, u1, v1 = box
     m = _mapper()
-    X, Y = m.to_mm((u0 + u1) / 2.0, v1, 0.0)
-    # 박스 아랫변은 물체의 '앞' 가장자리라 그 점은 축보다 r0 만큼 카메라 쪽에 있다. 카메라 바로 아래 점에서 멀어지는 방향으로 r0 만큼 밀어
-    # 축 근처에서 시작한다 (2026-12-04: 앞 가장자리에서 시작하면 화면 아래 가장자리 근처의 물체는 모델 바닥 원이 화면 밖으로 나가
-    # 아랫변 미분이 0 이 되어 Y 가 못 움직이고 X 만 진동했다).
-    cx, cy = _cam_ground_xy()
-    dd = math.hypot(X - cx, Y - cy)
-    if dd > 1e-6:
-        X, Y = X + r0 * (X - cx) / dd, Y + r0 * (Y - cy) / dd
+    a = math.radians(yaw_deg)
+    ux, uy = math.cos(a), math.sin(a)
+    n = max(1, int(math.ceil(float(L) / CYL_RING_MM)))
+    pts = []
+    for k in range(n + 1):
+        t = -L / 2.0 + L * k / float(n)
+        for th in _TH12:                                              # 가는 원기둥(r 7)이라 고리당 12점이면 충분 (현 오차 0.25 mm)
+            pts.append([X + ux * t - uy * r * math.cos(th), Y + uy * t + ux * r * math.cos(th), r + r * math.sin(th)])
+    uv, _ = cv2.projectPoints(np.array(pts, float).reshape(-1, 1, 3), m.rvec, m.tvec, m.K, m.dist)
+    uv = uv.reshape(-1, 2)
+    w, hh = m.size
+    inside = (uv[:, 0] >= 0) & (uv[:, 0] <= w - 1) & (uv[:, 1] >= 0) & (uv[:, 1] <= hh - 1)
+    return uv, inside
+
+
+def _pts_box(uv, inside):
+    """투영한 점들의 영상 박스 [u0, v0, u1, v1]: 화면 안 점만. 거의 다 밖이면 clamp."""
+    if inside.sum() >= 8:
+        vis = uv[inside]
+        return [vis[:, 0].min(), vis[:, 1].min(), vis[:, 0].max(), vis[:, 1].max()]
+    w, hh = _mapper().size
+    uv = uv.copy()
+    uv[:, 0] = uv[:, 0].clip(0, w - 1)
+    uv[:, 1] = uv[:, 1].clip(0, hh - 1)
+    return [uv[:, 0].min(), uv[:, 1].min(), uv[:, 0].max(), uv[:, 1].max()]
+
+
+def _lying_box(X, Y, yaw_deg, r, L):
+    return _pts_box(*_lying_pts(X, Y, yaw_deg, r, L))
+
+
+def _fit_xy(box_fn, box, use, X, Y, iters=25):
+    """박스의 변(use: 0 왼쪽, 1 오른쪽, 2 아랫변, 3 윗변)이 box_fn(X, Y) 의 것과 맞는 (X, Y) 를 (X, Y) 에서 시작해
+    감쇠 가우스-뉴턴으로 푼다. 반환 (X, Y, 최대 잔차 px). 윗변(3)은 낮은 물체(누운 건전지)에서만 쓴다 (키 큰 병은 잘림)."""
+    import numpy as np
+    u0, v0, u1, v1 = box
     use = list(use)
-    target = np.array([u0, u1, v1], float)[use]
+    target = np.array([u0, u1, v1, v0], float)[use]
 
     def resid(X, Y):
-        b = _cyl_box(X, Y, r0, r1, h)
-        return np.array([b[0], b[2], b[3]])[use] - target
+        b = box_fn(X, Y)
+        return np.array([b[0], b[2], b[3], b[1]])[use] - target
 
     r = resid(X, Y)
     for _ in range(iters):
@@ -270,10 +314,62 @@ def fit_cylinder(box, r0, r1, h, iters=25, use=(0, 1, 2)):
         if best is None:
             break
         X, Y, r = best
-    if np.abs(r).max() > 3.0:
+    return float(X), float(Y), float(np.abs(r).max())
+
+
+def _fit_start(box, r0):
+    """맞춤 초기값: 박스 아랫변 가운데를 바닥 높이로 푼 점을 카메라 반대쪽으로 r0 만큼 민 곳.
+    박스 아랫변은 물체의 '앞' 가장자리라 그 점은 축보다 r0 만큼 카메라 쪽에 있다 (2026-12-04: 앞 가장자리에서 시작하면
+    화면 아래 가장자리 근처의 물체는 모델 바닥 원이 화면 밖으로 나가 아랫변 미분이 0 이 되어 Y 가 못 움직이고 X 만 진동했다)."""
+    u0, v0, u1, v1 = box
+    X, Y = _mapper().to_mm((u0 + u1) / 2.0, v1, 0.0)
+    cx, cy = _cam_ground_xy()
+    dd = math.hypot(X - cx, Y - cy)
+    if dd > 1e-6:
+        X, Y = X + r0 * (X - cx) / dd, Y + r0 * (Y - cy) / dd
+    return X, Y
+
+
+def fit_lying(box, r, L, use=(0, 1, 2, 3)):
+    """검출 박스에 맞는 누운 원기둥(반지름 r, 길이 L)의 가운데 (X, Y) 와 축 방향 yaw (0~180, 매트 X 축 기준).
+    박스 네 변(낮은 물체라 윗변도 보인다. 세 변만 쓰면 yaw 0 과 90 이 같은 세 값을 낼 수 있어 자리에 따라 틀렸다)으로
+    (X, Y, yaw) 를 푼다: yaw 를 0~180 에서 30° 간격으로 훑어 각각 (X, Y) 를 맞추고, 잔차가 가장 작은 yaw 둘레를 10°, 3°, 1° 로 좁힌다.
+    yaw 와 180-yaw(거울상)는 화면 가운데에서는 박스가 같아 구분이 안 되고(가운데 위치는 같다), 가장자리에서는 원근 때문에
+    조금 달라 잔차가 작은 쪽을 고른다. 반환 (X, Y, yaw, 최대 잔차 px)."""
+    X0, Y0 = _fit_start(box, r)
+    best = None
+
+    def try_yaw(yaw, X, Y, iters):
+        Xf, Yf, res = _fit_xy(lambda a, b: _lying_box(a, b, yaw, r, L), box, use, X, Y, iters=iters)
+        return (res, yaw, Xf, Yf)
+
+    for yaw in range(0, 180, 30):
+        c = try_yaw(float(yaw), X0, Y0, 8)
+        if best is None or c[0] < best[0]:
+            best = c
+    for step in (10.0, 3.0, 1.0):
+        res, yaw, Xb, Yb = best
+        for dy in (-2, -1, 1, 2):
+            y2 = (yaw + dy * step) % 180.0
+            c = try_yaw(y2, Xb, Yb, 10)
+            if c[0] < best[0]:
+                best = c
+    res, yaw, X, Y = best
+    if res > 3.0:
+        print("   [주의] 누운 원기둥 맞춤 잔차 %.0f px (박스 %s): 화면 가장자리에 걸렸거나 모양이 모델과 다름" % (res, [int(round(v)) for v in box]))
+    return X, Y, yaw, res
+
+
+def fit_cylinder(box, r0, r1, h, iters=25, use=(0, 1, 2), profile=None):
+    """검출 박스에 맞는 원기둥 축의 매트 좌표 (X, Y). 박스의 좌·우·아랫변을 맞춘다 (윗변은 잘릴 수 있어 안 씀).
+    use: 맞출 변 (0 왼쪽, 1 오른쪽, 2 아랫변). 화면에 잘린 변은 빼고 남은 두 변만으로도 풀 수 있다(미지수 2개).
+    profile [(z, r), ...] 을 주면 실측 단면(병목·뚜껑)으로 맞춘다. 초기값은 _fit_start, 풀이는 _fit_xy(감쇠 가우스-뉴턴)."""
+    X, Y = _fit_start(box, r0)
+    X, Y, res = _fit_xy(lambda a, b: _cyl_box(a, b, r0, r1, h, profile), box, use, X, Y, iters)
+    if res > 3.0:
         print("   [주의] 원기둥 맞춤 잔차 %.0f px (박스 %s): 화면 가장자리에 걸려 일부만 보이는 물체일 수 있음 - 좌표 오차 클 수 있음"
-              % (np.abs(r).max(), [int(round(v)) for v in box]))
-    return float(X), float(Y)
+              % (res, [int(round(v)) for v in box]))
+    return X, Y
 
 
 def _cam_ground_xy():
@@ -285,12 +381,30 @@ def _cam_ground_xy():
     return float(c[0]), float(c[1])
 
 
+def object_pose(box, spec):
+    """검출 박스 -> dict(xy=로봇 좌표 (x, y), yaw=누운 원기둥의 축 방향 |yaw| (매트 X 축 기준 deg, 없으면 None), resid=맞춤 잔차 px 또는 None).
+    object_xy 와 같은 계산이고 맞춤 정보까지 돌려준다 (grasp_tune 화면용)."""
+    from calib_bridge import mat_to_base
+    if spec.get("ref") == "lying":
+        x0, y0, x1, y1 = box
+        w, hh = _mapper().size
+        use = [k for k, cut in enumerate((x0 <= 1, x1 >= w - 2, y1 >= hh - 2, y0 <= 1)) if not cut]
+        if len(use) < 3:
+            return dict(xy=pix2base(None, (x0 + x1) / 2.0, (y0 + y1) / 2.0, spec["h"] / 2.0), yaw=None, resid=None)
+        X, Y, yaw, res = fit_lying(box, spec["r"], spec["len"], use=use)
+        return dict(xy=mat_to_base(X, Y), yaw=yaw, resid=res)
+    return dict(xy=object_xy(box, spec), yaw=None, resid=None)
+
+
 def object_xy(box, spec):
     """검출 박스 -> 물체 중심축의 로봇 좌표 (x, y).
+    누운 원기둥(ref="lying", 건전지): fit_lying 으로 가운데와 |yaw| 를 맞춘다.
     낮은 물체: 박스 중심을 높이 h/2 의 점으로 본다.
     키 큰 물체(ref="fit"): 원기둥 모델을 보정값으로 투영해 박스(좌·우·아랫변)가 맞는 축 위치를 찾는다. 카메라가 비스듬히 보면
     박스 중심은 축 위 h/2 점이 아니고(윗면은 멀리, 바닥 앞 가장자리는 가까이 찍힘), 윗부분이 화면 밖으로 잘리면 더 어긋난다."""
     x0, y0, x1, y1 = box
+    if spec.get("ref") == "lying":
+        return object_pose(box, spec)["xy"]
     if spec.get("ref") != "fit":
         return pix2base(None, (x0 + x1) / 2.0, (y0 + y1) / 2.0, spec["h"] / 2.0)
     from calib_bridge import mat_to_base
@@ -301,7 +415,7 @@ def object_xy(box, spec):
     if len(use) < 2:                                           # 두 변 이상 잘리면 맞출 근거가 없음
         print("   [주의] %s 박스가 화면 가장자리 두 곳에 걸려 원기둥 맞춤 불가 - 박스 중심으로 대신 계산 (오차 큼)" % spec.get("name", ""))
         return pix2base(None, (x0 + x1) / 2.0, (y0 + y1) / 2.0, spec["h"] / 2.0)
-    X, Y = fit_cylinder(box, spec["r"], spec.get("r_top", spec["r"]), spec["h"], use=use)
+    X, Y = fit_cylinder(box, spec["r"], spec.get("r_top", spec["r"]), spec["h"], use=use, profile=spec.get("profile"))
     return mat_to_base(X, Y)
 
 

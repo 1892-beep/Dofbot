@@ -25,6 +25,8 @@ DEFAULT = {
     "len_min_mm": 95, "len_max_mm": 185,     # 축 평면에 투영한 길이가 이 사이면 누운 병
     "width_max_mm": 85, "width_min_mm": 38,
     "len_cut_min_mm": 80,    # 화면 가장자리에 걸린 병은 보이는 길이가 이만큼은 되어야 판정한다
+    "radial_deg": 12.0,      # 덩어리 축이 카메라 바로 아래 점에서 멀어지는 방향과 이 각도 안이면 선 병일 수 있어 누운 병으로 보지 않는다
+    "radial_neck_ratio": 0.75,   # 단, 그때 먼 끝 폭 / 가까운 끝 폭이 이보다 작으면 병목이 먼 쪽인 누운 병으로 본다 (선 병은 먼 끝이 더 넓다)
     "color_thr": 20.0,       # 바탕색과의 색 차이 (Lab 의 a, b)
     "dark_thr": 40.0,        # 바탕색보다 이만큼 넘게 어둡고
     "dark_sat": 100,         #   채도(HSV S, 0~255)가 이보다 높으면 병 (갈색 유리). 검은 마커·그림자는 채도가 낮다
@@ -102,8 +104,33 @@ def find(frame, box, mapper, cfg=None, dbg=None):
     s = -(mm[:, 0] - cx) * uy + (mm[:, 1] - cy) * ux                  # 축에 수직인 좌표
     t0, t1 = float(t.min()), float(t.max())
     cut = any(edge.values())
+    # 선 병 검사 (2026-12-04): 선 병은 카메라 바로 아래 점에서 멀어지는 방향(반경 방향)으로 길게 투영되므로 덩어리 축이 항상 그 방향이다
+    # (가상 장면 선 병 5~9°, 화면 구석의 작은 조각만 10~28°). 투영 길이·폭 임계값은 선 병과 겹쳐 쓸모가 없었다 (실물: 멀리 있는
+    # 선 병이 길이 183 폭 75 로 len_max·width_max 바로 안쪽, 가운데 (12~19, 250~291) 에서 누운 병으로 오판). 그래서 잘렸을 때만 하던
+    # 반경 방향 검사를 항상 한다: 축이 반경 방향 ±radial_deg 안이면 선 병일 수 있으므로 누운 병으로 보지 않는다
+    # (카메라를 향해·등지고 누운 병은 놓치지만, 선 병을 누운 병으로 보면 집게가 병 위로 내려오므로 안전한 쪽을 택한다).
+    cam = _cam_xy(mapper)
+    rad = math.atan2(cy - cam[1], cx - cam[0])
+    radial_off = abs((math.degrees(a - rad) + 90.0) % 180.0 - 90.0)
     if dbg is not None:
-        dbg.update(length=length, width=width, edge=[k for k in edge if edge[k]])
+        dbg.update(length=length, width=width, edge=[k for k in edge if edge[k]], radial_off=radial_off)
+
+    def half_width(lo, hi):
+        sel = s[(t >= lo) & (t <= hi)]
+        return float(np.percentile(sel, 95) - np.percentile(sel, 5)) if len(sel) >= 8 else None
+
+    # 양 끝에서 12~40 mm 구간의 폭 (병목 쪽 Ø26~35, 바닥 쪽 몸통 Ø45). 맨 끝은 둥글거나 비스듬히 잘려 쓰지 않는다
+    qa, qb = 12.0, min(40.0, (t1 - t0) * 0.33)
+    w0, w1 = half_width(t0 + qa, t0 + qb), half_width(t1 - qb, t1 - qa)
+    if radial_off <= float(c["radial_deg"]):
+        # 예외: 카메라에서 먼 끝이 가까운 끝보다 뚜렷이 좁으면 병목이 먼 쪽인 누운 병이다. 선 병은 축 높이 평면에 투영하면
+        # 먼 끝(뚜껑, 카메라에 가까워 크게 찍힘)이 가까운 끝(바닥)보다 오히려 넓다 (가상·실물 모두 먼 끝 / 가까운 끝 > 1).
+        # 병목이 카메라 쪽인 누운 병은 선 병과 같은 모양이라 구분하지 못한다 -> 선 병으로 둔다.
+        d0 = math.hypot(cx + ux * t0 - cam[0], cy + uy * t0 - cam[1])
+        d1 = math.hypot(cx + ux * t1 - cam[0], cy + uy * t1 - cam[1])
+        w_near, w_far = (w0, w1) if d1 > d0 else (w1, w0)
+        if not (w_near and w_far and w_far / w_near < float(c["radial_neck_ratio"])):
+            return None
     if width > c["width_max_mm"] or length > c["len_max_mm"]:
         return None                                                    # 선 병(길게 투영됨)이거나 다른 물체와 붙은 덩어리
     if length < c["len_min_mm"] and not cut:
@@ -112,25 +139,12 @@ def find(frame, box, mapper, cfg=None, dbg=None):
         return None                                                    # 보이는 부분이 너무 짧다
     if width < c["width_min_mm"]:
         return None                                                    # 화면 가장자리에 걸린 좁은 조각 (선 병의 일부일 수 있다)
-    if cut:
-        # 선 병도 화면 밖으로 잘리면 짧게 보인다. 선 병은 카메라 바로 아래 점에서 멀어지는 방향으로 투영되므로
-        # 축이 그 방향(±25도)이고 어느 한 끝이 화면 가장자리에 걸렸으면 구분할 수 없다 -> 선 병으로 둔다.
-        # (누운 병을 선 병으로 보면 못 집을 뿐이지만, 선 병을 누운 병으로 보면 집게가 병 위로 내려온다)
-        cam = _cam_xy(mapper)
-        rad = math.atan2(cy - cam[1], cx - cam[0])
-        if abs(math.cos(a - rad)) > math.cos(math.radians(25)):
-            for tt in (t0, t1):
-                u, v = _to_px(mapper, cx + ux * tt, cy + uy * tt, r)
-                if u <= 8 or u >= w - 9 or v <= 8 or v >= h - 9:
-                    return None
+    if cut and radial_off <= 25.0:
+        # 선 병도 화면 밖으로 잘리면 짧게 보이고, 옆이 잘리면 축이 반경 방향에서 더 벗어난다(±25도). 그러면 구분할 수 없다 -> 선 병으로 둔다.
+        # (2026-12-04 전에는 축의 끝이 가장자리에 걸렸을 때만 그랬는데, 화면 왼쪽 가장자리에 옆으로 걸린 선 병(매트 (-90, 190),
+        #  길이 149 폭 40 축 15°)은 끝이 가장자리에 없어 누운 병으로 봤다.)
+        return None
 
-    def half_width(lo, hi):
-        sel = s[(t >= lo) & (t <= hi)]
-        return float(np.percentile(sel, 95) - np.percentile(sel, 5)) if len(sel) >= 8 else None
-
-    # 양 끝에서 12~40 mm 구간의 폭을 비교한다 (병목 쪽 Ø26~35, 바닥 쪽 몸통 Ø45). 맨 끝은 둥글거나 비스듬히 잘려 쓰지 않는다
-    qa, qb = 12.0, min(40.0, (t1 - t0) * 0.33)
-    w0, w1 = half_width(t0 + qa, t0 + qb), half_width(t1 - qb, t1 - qa)
     neck_sign = 0                                                      # +1: 병목이 t1 쪽, -1: t0 쪽
     if dbg is not None:
         dbg.update(w0=w0, w1=w1)

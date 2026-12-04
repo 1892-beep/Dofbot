@@ -37,6 +37,7 @@ class SimWorld(object):
         sim = cfg["sim"]
         self.tol, self.jitter, self.on_table = float(sim["tol_mm"]), float(sim["jitter_px"]), int(sim["on_table"])
         self.rng = random.Random(seed)
+        self.rng_yaw = random.Random(seed + 1000)
         self.lock = threading.Lock()
         self.objs = []
         for n, e in enumerate(sim.get("scene") or DEFAULT_SCENE):
@@ -59,7 +60,14 @@ class SimWorld(object):
         spec = self.P.OBJ[base]
         if spec.get("ref") == "fit":
             return spec["r"], spec.get("r_top", spec["r"]), spec["h"]
+        if spec.get("ref") == "lying":                       # 누운 원기둥(건전지): 높이 = 지름
+            return spec["r"], spec["r"], 2 * spec["r"]
         return C.DIM[base]
+
+    def _lying_spec(self, cls):
+        """누운 원기둥 품목이면 (r, 길이), 아니면 None"""
+        spec = self.P.OBJ[C.DEFECT_BASE.get(cls, cls)]
+        return (spec["r"], spec["len"]) if spec.get("ref") == "lying" else None
 
     def _feed(self):
         used = set(o["slot"] for o in self.objs if o["state"] == "table")
@@ -71,6 +79,8 @@ class SimWorld(object):
             if o["state"] == "queue":
                 k = free.pop(0)
                 o.update(state="table", slot=k, X=SLOTS[k][0] + self.rng.uniform(-6, 6), Y=SLOTS[k][1] + self.rng.uniform(-6, 6))
+                if self._lying_spec(o["cls"]) and o["lie"] is None:          # 누운 건전지: 놓인 방향 무작위 (자리 난수열은 건드리지 않게 따로)
+                    o["lie"] = self.rng_yaw.uniform(0, 180)
                 n += 1
         self.version += 1
 
@@ -98,6 +108,9 @@ class SimWorld(object):
         return (o["X"] - math.cos(a) * LIE_LEN / 2.0, o["Y"] - math.sin(a) * LIE_LEN / 2.0), (math.cos(a), math.sin(a))
 
     def box_of(self, o):
+        ls = self._lying_spec(o["cls"])
+        if ls:
+            return self.P._lying_box(o["X"], o["Y"], o["lie"] if o["lie"] is not None else 0.0, ls[0], ls[1])
         if o.get("lie") is not None:
             body, neck = self._lying_pts(o)
             uv = self._project(body + neck)
@@ -105,7 +118,10 @@ class SimWorld(object):
             uv[:, 1] = uv[:, 1].clip(0, 479)
             return [uv[:, 0].min(), uv[:, 1].min(), uv[:, 0].max(), uv[:, 1].max()]
         r0, r1, h = self._dims(o["cls"])
-        return self.P._cyl_box(o["X"], o["Y"], r0, r1, h)
+        return self.P._cyl_box(o["X"], o["Y"], r0, r1, h, self._profile(o["cls"]))
+
+    def _profile(self, cls):
+        return self.P.OBJ[C.DEFECT_BASE.get(cls, cls)].get("profile")
 
     def detect(self):
         """YOLO 출력과 같은 모양: [{"class", "score", "box"}]"""
@@ -127,7 +143,7 @@ class SimWorld(object):
             best, dist = None, 1e9
             for o in self.table():
                 X, Y = o["X"], o["Y"]
-                if o.get("lie") is not None:                     # 누운 병은 몸통 가운데가 기준
+                if o.get("lie") is not None and not self._lying_spec(o["cls"]):   # 누운 병은 몸통 가운데가 기준
                     (bx, by), (ux, uy) = self.lying_target(o)
                     X, Y = bx + ux * LIE_BODY / 2.0, by + uy * LIE_BODY / 2.0
                 x, y = mat_to_base(X, Y)
@@ -137,7 +153,7 @@ class SimWorld(object):
             if best is None:
                 return None, "물체 없음"
             h = self._dims(best["cls"])[2]
-            if best.get("lie") is not None:
+            if best.get("lie") is not None and not self._lying_spec(best["cls"]):
                 # 누운 병: 집는 점이 몸통 위(바닥 끝에서 15~90 mm, 축에서 tol 안)이고 손가락이 축에 수직(±20도)으로 닫혀야 한다
                 (bx, by), (ux, uy) = self.lying_target(best)
                 gX, gY = base_to_mat(*item["xy"])
@@ -198,11 +214,35 @@ class SimWorld(object):
             for o in sorted(self.table(), key=lambda o: -o["Y"]):               # 먼 것부터 그려 가까운 것이 위에
                 r0, r1, h = self._dims(o["cls"])
                 base = C.DEFECT_BASE.get(o["cls"], o["cls"])
-                if o.get("lie") is not None:                                     # 누운 병: 몸통과 병목을 따로 그린다
+                ls = self._lying_spec(o["cls"])
+                if ls:                                                           # 누운 건전지: 누운 원기둥
+                    uv, inside = self.P._lying_pts(o["X"], o["Y"], o["lie"] if o["lie"] is not None else 0.0, ls[0], ls[1])
+                    uv = uv.copy()
+                    uv[:, 0] = uv[:, 0].clip(0, 639)
+                    uv[:, 1] = uv[:, 1].clip(0, 479)
+                    hull = cv2.convexHull(uv.astype(np.int32))
+                    cv2.fillConvexPoly(f, hull, COLOR[base])
+                    cv2.polylines(f, [hull], True, (30, 30, 30), 1)
+                elif o.get("lie") is not None:                                   # 누운 병: 몸통과 병목을 따로 그린다
                     for part in self._lying_pts(o):
                         hull = cv2.convexHull(self._project(part).astype(np.int32))
                         cv2.fillConvexPoly(f, hull, COLOR[base])
                     h = 2 * LIE_R
+                elif self._profile(o["cls"]):                                    # 실측 단면이 있는 병: 단면대로 그린다
+                    uv, inside = self.P._cyl_pts(o["X"], o["Y"], r0, r1, h, self._profile(o["cls"]))
+                    uv = uv.copy()
+                    uv[:, 0] = uv[:, 0].clip(-50, 689)
+                    uv[:, 1] = uv[:, 1].clip(-50, 529)
+                    prof = self._profile(o["cls"])
+                    zs = sorted(set([0.0] + [float(z) for z, _ in prof]))
+                    for z0, z1 in zip(zs, zs[1:]):                               # 구간별 볼록 껍질 (전체 껍질은 병목의 잘록함을 메운다)
+                        sel = [[o["X"] + self.P._profile_r(prof, z) * math.cos(t), o["Y"] + self.P._profile_r(prof, z) * math.sin(t), z]
+                               for z in (z0, (z0 + z1) / 2.0, z1) for t in th]
+                        hull = cv2.convexHull(self._project(sel).astype(np.int32))
+                        cv2.fillConvexPoly(f, hull, COLOR[base])
+                    cv2.polylines(f, [cv2.convexHull(self._project([[o["X"] + r0 * math.cos(t), o["Y"] + r0 * math.sin(t), 0] for t in th] +
+                                                                   [[o["X"] + r0 * math.cos(t), o["Y"] + r0 * math.sin(t), zs[1]] for t in th]).astype(np.int32))],
+                                  True, (30, 30, 30), 1)
                 else:
                     pts = [[o["X"] + r0 * math.cos(t), o["Y"] + r0 * math.sin(t), 0] for t in th] + \
                           [[o["X"] + r1 * math.cos(t), o["Y"] + r1 * math.sin(t), h] for t in th]
