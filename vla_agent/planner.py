@@ -199,6 +199,8 @@ def messages(command, scene):
 
 
 # ------------------------------------------------------------------ LLM 호출
+OLLAMA_URL = "http://127.0.0.1:11435/v1/chat/completions"     # 팀 규약: Windows 의 Ollama(11434)를 SSH -R 로 Jetson 11435 에 묶는다 (DOFBOT_대회_v02_사용법.md)
+OLLAMA_MODEL = "qwen2.5:3b"
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_MODEL = "claude-opus-5-5"
 ANTHROPIC_VERSION = "2023-06-01"
@@ -207,9 +209,10 @@ ANTHROPIC_VERSION = "2023-06-01"
 def backend(cfg=None):
     """LLM 연결 설정 dict 또는 None.
     kind "anthropic": Claude Messages API 를 직접 호출 (Jetson Python 3.6 에는 SDK 가 없어 urllib). 키는 ANTHROPIC_API_KEY (없으면 DOFBOT_LLM_KEY).
-    kind "openai":    OpenAI 호환 chat/completions (팀 규약: DOFBOT_LLM_URL / DOFBOT_LLM_MODEL / DOFBOT_LLM_KEY).
-    고르는 법: cfg["llm"]["backend"] 또는 환경 변수 DOFBOT_LLM_BACKEND 가 "anthropic" 이면 anthropic. "cloud"(기본)면 ANTHROPIC_API_KEY 가 있으면
-    anthropic, 아니면 DOFBOT_LLM_URL 이 있으면 openai, 둘 다 없으면 None(규칙 파서)."""
+    kind "openai":    OpenAI 호환 chat/completions (팀 규약: DOFBOT_LLM_URL / DOFBOT_LLM_MODEL / DOFBOT_LLM_KEY). 로컬 Ollama 도 이것.
+    고르는 법: cfg["llm"]["backend"] 또는 환경 변수 DOFBOT_LLM_BACKEND 가 "anthropic" 이면 anthropic, "ollama" 면 DOFBOT_LLM_URL/MODEL 이 없어도
+    OLLAMA_URL/OLLAMA_MODEL 로 openai. "cloud"(기본)면 ANTHROPIC_API_KEY 가 있으면 anthropic, 아니면 DOFBOT_LLM_URL 이 있으면 openai,
+    둘 다 없으면 None(규칙 파서)."""
     l = (cfg or {}).get("llm") or {}
     kind = os.getenv("DOFBOT_LLM_BACKEND") or l.get("backend", "cloud")
     if kind == "rules":
@@ -224,12 +227,16 @@ def backend(cfg=None):
     url = l.get("url") or os.getenv("DOFBOT_LLM_URL", "")
     model = l.get("model") or os.getenv("DOFBOT_LLM_MODEL", "")
     key = os.getenv(l.get("key_env") or "DOFBOT_LLM_KEY")
+    timeout = None
+    if kind == "ollama":
+        url, model = url or OLLAMA_URL, model or OLLAMA_MODEL
+        timeout = float(os.getenv("DOFBOT_LLM_TIMEOUT") or l.get("timeout_ollama_s") or 20.0)   # 3B 모델은 첫 호출이 수 초~수십 초
     if not url or not model:
         return None
     u = _urlparse.urlsplit(url)
     if not (u.scheme == "https" or (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1"))):
         raise ValueError("LLM 주소는 HTTPS 또는 로컬 HTTP 여야 합니다: %s" % url)
-    return {"kind": "openai", "url": url, "model": model, "key": key}
+    return {"kind": "openai", "url": url, "model": model, "key": key, "timeout": timeout}
 
 
 def parse_json(text):
@@ -268,7 +275,7 @@ def call_llm(msgs, cfg=None, timeout=None, max_tokens=400):
     if b is None:
         raise RuntimeError("LLM 미설정 (ANTHROPIC_API_KEY 또는 DOFBOT_LLM_URL / DOFBOT_LLM_MODEL)")
     l = (cfg or {}).get("llm") or {}
-    timeout = float(timeout or l.get("timeout_s") or 3.0)
+    timeout = float(timeout or b.get("timeout") or l.get("timeout_s") or 3.0)
     max_tokens = int(l.get("max_tokens") or max_tokens)
     t0 = time.time()
     if b["kind"] == "anthropic":

@@ -43,7 +43,27 @@ python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 a
   - **Claude (Messages API 직접 호출)**: `export ANTHROPIC_API_KEY="sk-ant-..."` 만 있으면 된다. 모델 기본 `claude-opus-5-5`(`DOFBOT_LLM_MODEL` 로 바꿈), 생각 깊이 `llm.effort`(기본 low: 빨리 답해야 함).
     Jetson Python 3.6 에는 공식 SDK 가 설치되지 않아 urllib 로 직접 보낸다. `stop_reason` 이 `refusal` 이면 규칙 파서로 넘어간다.
   - **OpenAI 호환 chat/completions**(로컬 Ollama·다른 서버): `DOFBOT_LLM_URL`(전체 주소, HTTPS 또는 로컬 HTTP), `DOFBOT_LLM_MODEL`, 필요하면 `DOFBOT_LLM_KEY`.
-  - 둘 다 설정돼 있으면 Claude 가 우선. `DOFBOT_LLM_BACKEND=openai|anthropic|rules` 또는 `agent_config.json` 의 `llm.backend` 로 못 박는다.
+  - 둘 다 설정돼 있으면 Claude 가 우선. `DOFBOT_LLM_BACKEND=openai|anthropic|ollama|rules` 또는 `agent_config.json` 의 `llm.backend` 로 못 박는다.
+  - 점검: `python3 llm_check.py` (설정된 백엔드로 예열 + 시험 명령 6개의 응답 시간·정확도). `--ollama` 면 아래 로컬 Ollama 기본값으로.
+
+### 로컬 LLM (Ollama)
+
+Jetson Nano(RAM 4 GB, CPU 전용, Ollama arm64 배포판 1.7 GB)에서는 YOLO 와 함께 3B 모델을 돌릴 메모리가 없다. 그래서 **Windows PC 의 Ollama 를 SSH 역터널로 Jetson 의 11435 포트에 묶는 팀 규약**(`DOFBOT_대회_v02_사용법.md`)을 그대로 쓴다.
+
+1. Windows: Ollama 설치 후 `ollama pull qwen2.5:3b` (한 번). Ollama 는 트레이에서 11434 로 떠 있다.
+2. Windows PowerShell 창 하나를 열어 두고 (닫으면 연결이 끊긴다):
+   ```powershell
+   ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:11435:127.0.0.1:11434 jetson
+   ```
+3. Jetson:
+   ```bash
+   cd ~/src/vla_agent
+   python3 llm_check.py --ollama                     # 예열·응답 시간·정확도. 첫 호출은 모델 적재로 수 초~수십 초, 그 뒤는 프롬프트 앞부분이 캐시돼 빨라진다
+   DOFBOT_LLM_BACKEND=ollama python3 agent_ui.py     # 또는 agent.py. 다른 모델이면 DOFBOT_LLM_MODEL=qwen2.5:7b 처럼
+   ```
+- 응답 제한은 `llm.timeout_ollama_s`(20초, 환경 변수 `DOFBOT_LLM_TIMEOUT`). 넘기면 규칙 파서로 넘어간다. 3분 예산 안에서 계획에 쓸 수 있는 시간을 생각해 정한다.
+- 작은 모델은 few-shot 이 많으면 느리고 적으면 틀린다. `llm_check.py --rounds 2` 로 캐시된 뒤 시간과 정확도를 보고 모델(1.5b/3b/7b)을 고른다.
+- Jetson 에 직접 설치하려면(권장하지 않음): `ollama-linux-arm64.tar.zst` 를 풀어 사용자 권한으로 `ollama serve` 를 띄우고 `qwen2.5:0.5b`·`1.5b` 만 가능하다. JetPack 4.6 에서는 GPU 를 쓰지 못한다.
 
 ## 단계별 동작
 
