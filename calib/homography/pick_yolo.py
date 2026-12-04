@@ -61,9 +61,10 @@ OBJ = {
     #   비타500 높이 140 바닥 Ø53 몸통 높이 78 병목 높이 47 병목 최소 둘레 80(Ø25.5) 뚜껑 Ø28, 종이컵 바닥 Ø51 윗면 Ø72 높이 71.
     #   ref="box": 방향이 있는 상자 모델(L x W x h, 박스 네 변으로 가운데와 yaw 를 맞춤). ref="fit" + profile: 회전 대칭 실측 단면.
     "wood_cube":     dict(h=30, z=18, close=139, box="left", roll=0, safe=80, drop=95, ref="box", L=30.0, W=30.0),
-    # 건전지 (AA, Ø14.5 x 50.5, 눕혀 둠): 누운 원기둥 모델(ref="lying")로 박스에서 가운데와 |yaw| 를 맞춘다 (2026-12-04).
-    #   박스 중심을 h/2 점으로 풀면 가장자리에서 X=0 쪽으로 5~20 mm 치우쳤다(가상 장면). 손목은 아직 roll 0 그대로(방향 부호 미판정).
-    "battery":       dict(h=14, z=10, close=168, box="left", roll=0, safe=80, drop=95, ref="lying", r=7.0, len=49.0),
+    # 건전지 (AA Ø14, 몸체 48 + 극 1): **세워 둔다** (2026-12-04 실물 영상·스테레오 높이 48). 세운 원기둥 단면으로 맞춘다.
+    #   2026-12-04 한때 누운 모델(ref="lying", 아래 fit_lying)로 뒀다가 실물이 세워져 있어 되돌렸다. 눕혀 쓰려면 ref="lying", r=7, len=49 로.
+    "battery":       dict(h=49, z=10, close=168, box="left", roll=0, safe=80, drop=95, ref="fit", r=7.0, r_top=2.5,
+                          profile=[(0, 7.0), (48, 7.0), (48, 2.5), (49, 2.5)]),
     "eraser":        dict(h=11, z=9,  close=168, box="left", roll=0, safe=80, drop=95, ref="box", L=60.0, W=19.5),
     "pingpong_ball": dict(h=39, z=20, close=122, box="left", roll=0, safe=80, drop=95, ref="fit", r=19.5, r_top=19.5,
                           profile=[(z, math.sqrt(max(0.0, 19.5 ** 2 - (z - 19.5) ** 2))) for z in range(0, 40, 3)] + [(39, 0.0)]),

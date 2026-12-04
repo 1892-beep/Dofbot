@@ -18,7 +18,8 @@
   - 보정: 물체를 고르고 "물체가 그리퍼 끝에서 어느 쪽으로 얼마나 떨어져 있나"(매트 X 오른쪽 +, Y 정면 +, mm)를 넣으면
     off 에 더해져 바로 화면에 반영된다. 저장을 누르면 sort_config.json 의 objects.<품목>.off 에 쓴다.
     (불량 품목은 같은 품목의 정상 이름으로 저장된다. defect_dent 처럼 따로 적힌 것은 그 이름으로.)
-  - 기록: 지금 보이는 값과 입력한 차이를 runs/grasp_tune_<날짜>.csv 에 한 줄 적는다. 화면 여러 위치에서 기록해
+  - 기록: 지금 보이는 값과 입력한 차이를 runs/grasp_tune_<날짜>.csv 에 한 줄 적고, 그 순간의 카메라 프레임·외곽선 영상·검출 표를
+    runs/grasp_tune_frames/ 에 저장한다 ('화면 저장' 버튼은 기록 없이 저장만). 외곽선이 안 맞는 장면은 이렇게 저장해 두면 나중에 분석할 수 있다. 화면 여러 위치에서 기록해
     차이가 위치와 무관하게 일정하면 off 로 보정하고, 위치에 따라 달라지면 off 가 아니라 카메라 보정(extrinsics,
     calib_bridge.BASE_IN_MAT)이나 높이(h)·원기둥 맞춤 문제다.
   - 팔(--execute): 팔 연결 → 관측 자세로 → 집는 점 위로(safe 높이, 그리퍼 열림) → 내려가기(z + 여유, 기본 20 mm)
@@ -361,6 +362,7 @@ class TuneUI(object):
         tk.Button(row, text="off 에 더하기", font=f(10, True), command=self.apply_off).pack(side="left")
         tk.Button(row, text="off 를 0 으로", font=f(10), command=self.zero_off).pack(side="left", padx=(4, 0))
         tk.Button(row, text="기록 (CSV)", font=f(10), command=self.record).pack(side="left", padx=(12, 0))
+        tk.Button(row, text="화면 저장", font=f(10), command=self.save_frame).pack(side="left", padx=(4, 0))
         tk.Button(row, text="저장 (sort_config.json)", font=f(10, True), command=self.save).pack(side="left", padx=(12, 0))
         tk.Label(box, text="off 는 '물체가 끝에서 떨어진 방향·거리'를 그대로 더한다. 끝이 물체보다 로봇 쪽(가까이)에 멈췄으면 Y 를 +, 물체 오른쬭이면 X 를 +.".replace("쬭", "쪽"),
                  bg=BG, fg=MUTED, font=f(9), anchor="w", wraplength=560, justify="left").grid(row=3, column=0, columnspan=8, sticky="w", pady=(6, 0))
@@ -620,6 +622,26 @@ class TuneUI(object):
                         ("팔 끝 %.0f mm" % self.arm.hover[5]) if self.arm.hover else r["note"]])
         self.log("기록: %s 중심 %s 집는 점 %s 차이 (%g, %g, %g) -> %s" % (r["cls"], fmt_xy(r["center"]).strip(), fmt_xy(r["grasp"]).strip(), m[0], m[1], m[2],
                                                                    os.path.relpath(self.csv_path, HERE)))
+        self.save_frame(r["cls"])
+
+    def save_frame(self, tag=""):
+        """지금 카메라 프레임(원본)과 외곽선을 그린 영상, 검출 표를 runs/grasp_tune_frames/ 에 저장한다 (나중에 분석용)."""
+        import cv2
+        import json
+        frame, _, _, _ = self.camera.latest()
+        if frame is None:
+            return self.log("프레임 없음")
+        d = os.path.join(HERE, "runs", "grasp_tune_frames")
+        os.makedirs(d, exist_ok=True)
+        stem = time.strftime("%Y%m%d_%H%M%S") + (("_" + tag) if tag else "")
+        cv2.imwrite(os.path.join(d, stem + ".jpg"), frame)
+        cv2.imwrite(os.path.join(d, stem + "_overlay.jpg"), self.overlay(frame))
+        rows = self.frozen if self.frozen is not None else self.rows
+        with open(os.path.join(d, stem + ".json"), "w", encoding="utf-8") as fp:
+            json.dump([dict(cls=r["cls"], box=r["box"], center=r["center"], grasp=r["grasp"], where=r["where"], off=list(r["off"]), z=r["z"], note=r["note"])
+                       for r in rows], fp, ensure_ascii=False, indent=1)
+        self.log("화면 저장: runs/grasp_tune_frames/%s.jpg (+_overlay.jpg, .json)" % stem)
+        return stem
 
     def save(self):
         try:
