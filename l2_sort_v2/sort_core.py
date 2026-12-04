@@ -48,8 +48,8 @@ KO = {"battery": "건전지", "wood_cube": "원목큐브", "eraser": "지우개"
       "defect_crush": "종이컵(찌그러짐)", "defect": "결함(품목 추정)"}
 DEST_KO = {"right": "우측", "left": "좌측", "center": "중앙", "skip": "제외"}
 # 영상에 그릴 때·7클래스 'defect' 의 품목 추정에 쓰는 대략의 겉모양 (바닥 반지름, 윗 반지름, 높이 mm)
-DIM = {"battery": (20, 20, 14), "eraser": (22, 22, 12), "wood_cube": (19, 19, 30), "pingpong_ball": (20, 12, 39),
-       "vita500": (22.5, 22.5, 141), "paper_cup": (25, 35, 71)}
+DIM = {"battery": (7, 7, 14), "eraser": (10, 10, 11), "wood_cube": (15, 15, 30), "pingpong_ball": (19.5, 19.5, 39),
+       "vita500": (22.5, 14, 140), "paper_cup": (25.5, 36, 71)}        # 실측 2026-12-04 (상자 모양은 짧은 변 반지름). 그리기·높이용, 좌표는 pick_yolo.OBJ 모델
 GUESS_KINDS = ("vita500", "paper_cup", "pingpong_ball", "wood_cube")     # 불량이 있는 품목
 
 DEFAULT_CONFIG = {
@@ -441,16 +441,22 @@ def guess_base(box):
     for kind in GUESS_KINDS:
         spec = dict(P.OBJ[kind], name=kind)
         try:
-            x, y = P.object_xy(box, spec)
-            X, Y = base_to_mat(x, y)
-            r0, r1, hh = DIM[kind]
-            b = P._cyl_box(X, Y, r0, r1, hh)
+            if spec.get("ref") == "box":
+                # 상자 모델은 네 변을 다 맞추므로 맞춘 자세로 비교하면 늘 맞아 버린다 -> 박스 중심 자리에 몇 방향으로 세운 상자 중 가장 가까운 것과 비교
+                x, y = P.pix2base(None, (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0, spec["h"] / 2.0)
+                X, Y = base_to_mat(x, y)
+                bs = [P._box_box(X, Y, yaw, spec["L"], spec["W"], spec["h"]) for yaw in (0.0, 22.5, 45.0, 67.5, 90.0, 112.5, 135.0, 157.5)]
+            else:
+                x, y = P.object_xy(box, spec)
+                X, Y = base_to_mat(x, y)
+                bs = [P._cyl_box(X, Y, spec["r"], spec.get("r_top", spec["r"]), spec["h"], spec.get("profile"))]
         except Exception:
             continue
-        ew = abs(w - (b[2] - b[0])) / max(1.0, b[2] - b[0])
-        eh = 0.0 if cut and b[1] <= 3 else abs(h - (b[3] - b[1])) / max(1.0, b[3] - b[1])
-        if ew + eh < err:
-            best, err = kind, ew + eh
+        for b in bs:
+            ew = abs(w - (b[2] - b[0])) / max(1.0, b[2] - b[0])
+            eh = 0.0 if cut and b[1] <= 3 else abs(h - (b[3] - b[1])) / max(1.0, b[3] - b[1])
+            if ew + eh < err:
+                best, err = kind, ew + eh
     return best
 
 

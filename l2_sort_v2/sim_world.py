@@ -26,7 +26,7 @@ SHORT = {"battery": "bat", "wood_cube": "cube", "eraser": "eras", "vita500": "vi
          "paper_cup": "cup"}
 # 작업대 자리 (매트 X 오른쪽, Y 정면 mm): 관측 자세 화면에 들어오고 팔이 닿는 곳
 SLOTS = [(-55, 215), (5, 210), (-60, 275), (0, 270), (40, 282), (50, 225)]
-LIE_LEN, LIE_BODY, LIE_R = 141.0, 95.0, 22.5       # 누운 병: 전체 길이, 몸통 길이, 몸통 반지름 (mm)
+LIE_LEN, LIE_BODY, LIE_R = 140.0, 78.0, 22.5       # 누운 병: 전체 길이, 몸통 길이, 몸통 반지름 (mm, 길이는 실측 2026-12-04)
 DEFAULT_SCENE = ["wood_cube", "defect_dent", "vita500", "eraser", "defect_crush", "battery", "defect_stain",
                  "paper_cup", "defect_cap", "pingpong_ball", "defect_label", "wood_cube"]
 
@@ -62,12 +62,26 @@ class SimWorld(object):
             return spec["r"], spec.get("r_top", spec["r"]), spec["h"]
         if spec.get("ref") == "lying":                       # 누운 원기둥(건전지): 높이 = 지름
             return spec["r"], spec["r"], 2 * spec["r"]
+        if spec.get("ref") == "box":                         # 상자(큐브·지우개): 짧은 변의 반
+            return spec["W"] / 2.0, spec["W"] / 2.0, spec["h"]
         return C.DIM[base]
 
     def _lying_spec(self, cls):
-        """누운 원기둥 품목이면 (r, 길이), 아니면 None"""
+        """방향(yaw)이 있는 모델 품목이면 ("lying", r, 길이) 또는 ("box", L, W, h), 아니면 None"""
         spec = self.P.OBJ[C.DEFECT_BASE.get(cls, cls)]
-        return (spec["r"], spec["len"]) if spec.get("ref") == "lying" else None
+        if spec.get("ref") == "lying":
+            return ("lying", spec["r"], spec["len"])
+        if spec.get("ref") == "box":
+            return ("box", spec["L"], spec["W"], spec["h"])
+        return None
+
+    def _yaw_pts(self, o):
+        """방향이 있는 모델의 투영 점 (uv, 화면 안 마스크)"""
+        ls = self._lying_spec(o["cls"])
+        yaw = o["lie"] if o["lie"] is not None else 0.0
+        if ls[0] == "lying":
+            return self.P._lying_pts(o["X"], o["Y"], yaw, ls[1], ls[2])
+        return self.P._box_pts(o["X"], o["Y"], yaw, ls[1], ls[2], ls[3])
 
     def _feed(self):
         used = set(o["slot"] for o in self.objs if o["state"] == "table")
@@ -93,7 +107,7 @@ class SimWorld(object):
         ux, uy = math.cos(a), math.sin(a)
         bx, by = o["X"] - ux * LIE_LEN / 2.0, o["Y"] - uy * LIE_LEN / 2.0          # 바닥 끝
         out = []
-        for t0, t1, r in ((0.0, LIE_BODY, LIE_R), (LIE_BODY, LIE_LEN, 14.0)):
+        for t0, t1, r in ((0.0, LIE_BODY, LIE_R), (LIE_BODY, LIE_LEN, 12.75)):
             pts = []
             for t in (t0, t1):
                 for k in range(16):
@@ -108,9 +122,8 @@ class SimWorld(object):
         return (o["X"] - math.cos(a) * LIE_LEN / 2.0, o["Y"] - math.sin(a) * LIE_LEN / 2.0), (math.cos(a), math.sin(a))
 
     def box_of(self, o):
-        ls = self._lying_spec(o["cls"])
-        if ls:
-            return self.P._lying_box(o["X"], o["Y"], o["lie"] if o["lie"] is not None else 0.0, ls[0], ls[1])
+        if self._lying_spec(o["cls"]):
+            return self.P._pts_box(*self._yaw_pts(o))
         if o.get("lie") is not None:
             body, neck = self._lying_pts(o)
             uv = self._project(body + neck)
@@ -215,8 +228,8 @@ class SimWorld(object):
                 r0, r1, h = self._dims(o["cls"])
                 base = C.DEFECT_BASE.get(o["cls"], o["cls"])
                 ls = self._lying_spec(o["cls"])
-                if ls:                                                           # 누운 건전지: 누운 원기둥
-                    uv, inside = self.P._lying_pts(o["X"], o["Y"], o["lie"] if o["lie"] is not None else 0.0, ls[0], ls[1])
+                if ls:                                                           # 누운 건전지·큐브·지우개: 방향이 있는 모델
+                    uv, inside = self._yaw_pts(o)
                     uv = uv.copy()
                     uv[:, 0] = uv[:, 0].clip(0, 639)
                     uv[:, 1] = uv[:, 1].clip(0, 479)

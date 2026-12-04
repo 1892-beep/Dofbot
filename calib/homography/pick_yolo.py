@@ -57,25 +57,30 @@ from calib_bridge import pix2base, base_to_mat, camera_base  # noqa: E402
 #   off  = 집는 점 보정 (매트 좌표 X 오른쪽, Y 정면, mm). 실물에서 그리퍼가 못 미치는 만큼 더한다. --dx/--dy 로 전체에 더할 수도 있음
 #   safe 는 들고 있는 물체 바닥이 작업대 위 물체·상자 벽(40 mm)보다 높게: 물체가 그리퍼 끝 아래로 매달린 길이를 더한다
 OBJ = {
-    "wood_cube":     dict(h=30, z=18, close=139, box="left", roll=0, safe=80, drop=95),
+    # 실측 치수 (2026-12-04 사용자 제공): 원목 큐브 30 (정육면체로 봄), 지우개 60 x 19.5 x 11, 탁구공 Ø39, 건전지 몸체 Ø14 x 48 + 극 1,
+    #   비타500 높이 140 바닥 Ø53 몸통 높이 78 병목 높이 47 병목 최소 둘레 80(Ø25.5) 뚜껑 Ø28, 종이컵 바닥 Ø51 윗면 Ø72 높이 71.
+    #   ref="box": 방향이 있는 상자 모델(L x W x h, 박스 네 변으로 가운데와 yaw 를 맞춤). ref="fit" + profile: 회전 대칭 실측 단면.
+    "wood_cube":     dict(h=30, z=18, close=139, box="left", roll=0, safe=80, drop=95, ref="box", L=30.0, W=30.0),
     # 건전지 (AA, Ø14.5 x 50.5, 눕혀 둠): 누운 원기둥 모델(ref="lying")로 박스에서 가운데와 |yaw| 를 맞춘다 (2026-12-04).
     #   박스 중심을 h/2 점으로 풀면 가장자리에서 X=0 쪽으로 5~20 mm 치우쳤다(가상 장면). 손목은 아직 roll 0 그대로(방향 부호 미판정).
-    "battery":       dict(h=14.5, z=10, close=168, box="left", roll=0, safe=80, drop=95, ref="lying", r=7.25, len=50.5),
-    "eraser":        dict(h=12, z=9,  close=168, box="left", roll=0, safe=80, drop=95),
-    "pingpong_ball": dict(h=39, z=20, close=122, box="left", roll=0, safe=80, drop=95),
+    "battery":       dict(h=14, z=10, close=168, box="left", roll=0, safe=80, drop=95, ref="lying", r=7.0, len=49.0),
+    "eraser":        dict(h=11, z=9,  close=168, box="left", roll=0, safe=80, drop=95, ref="box", L=60.0, W=19.5),
+    "pingpong_ball": dict(h=39, z=20, close=122, box="left", roll=0, safe=80, drop=95, ref="fit", r=19.5, r_top=19.5,
+                          profile=[(z, math.sqrt(max(0.0, 19.5 ** 2 - (z - 19.5) ** 2))) for z in range(0, 40, 3)] + [(39, 0.0)]),
     # 비타500 (141 mm, 103 g): 병목(Ø26, 뚜껑 턱 바로 아래)을 잡는다. 몸통(Ø45)은 고무 패드와 곡면의 접촉이 작아 불안정했음 (2026-11-23).
     #   z 112 = 그리퍼 끝 높이. 쥐는 면 가운데가 끝에서 5 mm 위라 약 117 mm, 뚜껑 턱(약 125 mm) 아래 목에 걸린다
     #   close 156 = contract 의 목 150 보다 6° 더 (약 3 mm 더 조임, 더 세게). 병이 끝 아래로 112 mm 매달리므로 이동 높이 185(미끄러짐 15 mm 여유), 놓기 160
     #   닿는 범위: 1번 축에서 165~290 mm (z 112~165 전 구간). 몸통으로 되돌리려면 z=60, close=113, safe=120, drop=110
     #   off (0, 18): 실측 2026-11-23 - 매트 (26, 215) 에 둔 병목을 잡을 때 정면으로 18 mm 못 미침 (원인 미확정, 아래 설명)
-    #   profile: 실측 단면 [(높이, 반지름)] - 몸통 Ø45 를 95 까지, 어깨, 목 Ø26, 뚜껑 Ø30 (2026-12-04 추정값, 실측으로 고칠 것).
+    #   profile: 실측 단면 [(높이, 반지름)] - 몸통 Ø45 를 78 까지, 어깨 78~93, 목 Ø25.5, 뚜껑 Ø28 (높이 125~140). 높이·목·뚜껑은 실측 2026-12-04.
     #   반듯한 원기둥(r 22.5 x 141)은 가까운 병에서 병목 부분이 실물보다 넓어 박스 좌우가 20~25 px 씩 어긋났다 (실제 영상).
-    "vita500":       dict(h=141, z=112, close=156, box="right", roll=0, safe=185, drop=160, ref="fit", r=22.5, r_top=22.5,
-                          off=(0, 18), profile=[(0, 22.5), (95, 22.5), (115, 13), (133, 13), (133, 15), (141, 15)]),
+    #   몸통은 실측 '바닥지름 53' 대신 Ø45 를 유지: 실제 영상 41개에서 Ø53 은 YOLO 박스와 잔차 14 px, Ø45 는 3.2 px (바닥만 넓은 것으로 봄. 확인 필요).
+    "vita500":       dict(h=140, z=112, close=156, box="right", roll=0, safe=185, drop=160, ref="fit", r=22.5, r_top=14.0,
+                          off=(0, 18), profile=[(0, 22.5), (78, 22.5), (93, 12.75), (125, 12.75), (125, 14.0), (140, 14.0)]),
     # 종이컵 (데모): 컵 중심에서 로봇 쪽으로 rim_r 만큼 간 윗테두리 벽을 손가락 하나는 안, 하나는 밖으로 집는다
     #   (림 Ø70 은 집게 최대 간격보다 넓음).  팀 contract 의 rim180: 서보5 180 (손가락이 팔 방향으로 닫힘), 서보6 180
     #   z 60 = 그리퍼 끝이 림(71 mm)보다 11 mm 아래 -> 쥐는 면이 벽 윗부분에 걸림.  컵이 끝 아래로 약 60 mm 매달리므로 safe 135
-    "paper_cup":     dict(h=71, z=60, close=180, box="right", roll=90, safe=135, drop=120, rim_r=35, ref="fit", r=25, r_top=35),
+    "paper_cup":     dict(h=71, z=60, close=180, box="right", roll=90, safe=135, drop=120, rim_r=36, ref="fit", r=25.5, r_top=36),
 }
 BOX = {"right": (45, -215), "left": (45, 215), "center": None}   # 강의 좌표 (x 정면, y 왼쪽) mm. center(불량 상자) 는 아직 미측정 → None 이면 그 물체는 건너뜀
 # 불량 5종 (11클래스 모델): 집기 방식은 같은 품목의 정상 값을 그대로 쓰고 상자만 DEFECT_BOX 로 보낸다.
@@ -266,6 +271,28 @@ def _lying_pts(X, Y, yaw_deg, r, L):
     return uv, inside
 
 
+def _box_pts(X, Y, yaw_deg, L, W, H):
+    """가운데 (X, Y) 에 놓인 상자(길이 L 은 yaw 방향, 너비 W, 높이 H)의 모서리·변을 CYL_RING_MM 간격으로 찍어 영상에 투영한 점과 화면 안 마스크."""
+    import numpy as np
+    m = _mapper()
+    a = math.radians(yaw_deg)
+    ux, uy = math.cos(a), math.sin(a)
+    nz = max(1, int(math.ceil(float(H) / CYL_RING_MM)))
+    nl, nw = max(1, int(math.ceil(float(L) / CYL_RING_MM))), max(1, int(math.ceil(float(W) / CYL_RING_MM)))
+    ring = [(-L / 2.0 + L * k / float(nl), -W / 2.0) for k in range(nl)] + [(L / 2.0, -W / 2.0 + W * k / float(nw)) for k in range(nw)] + \
+           [(L / 2.0 - L * k / float(nl), W / 2.0) for k in range(nl)] + [(-L / 2.0, W / 2.0 - W * k / float(nw)) for k in range(nw)]
+    pts = [[X + ux * t - uy * q, Y + uy * t + ux * q, H * k / float(nz)] for k in range(nz + 1) for t, q in ring]
+    uv, _ = cv2.projectPoints(np.array(pts, float).reshape(-1, 1, 3), m.rvec, m.tvec, m.K, m.dist)
+    uv = uv.reshape(-1, 2)
+    w, hh = m.size
+    inside = (uv[:, 0] >= 0) & (uv[:, 0] <= w - 1) & (uv[:, 1] >= 0) & (uv[:, 1] <= hh - 1)
+    return uv, inside
+
+
+def _box_box(X, Y, yaw_deg, L, W, H):
+    return _pts_box(*_box_pts(X, Y, yaw_deg, L, W, H))
+
+
 def _pts_box(uv, inside):
     """투영한 점들의 영상 박스 [u0, v0, u1, v1]: 화면 안 점만. 거의 다 밖이면 clamp."""
     if inside.sum() >= 8:
@@ -330,34 +357,44 @@ def _fit_start(box, r0):
     return X, Y
 
 
-def fit_lying(box, r, L, use=(0, 1, 2, 3)):
-    """검출 박스에 맞는 누운 원기둥(반지름 r, 길이 L)의 가운데 (X, Y) 와 축 방향 yaw (0~180, 매트 X 축 기준).
-    박스 네 변(낮은 물체라 윗변도 보인다. 세 변만 쓰면 yaw 0 과 90 이 같은 세 값을 낼 수 있어 자리에 따라 틀렸다)으로
-    (X, Y, yaw) 를 푼다: yaw 를 0~180 에서 30° 간격으로 훑어 각각 (X, Y) 를 맞추고, 잔차가 가장 작은 yaw 둘레를 10°, 3°, 1° 로 좁힌다.
-    yaw 와 180-yaw(거울상)는 화면 가운데에서는 박스가 같아 구분이 안 되고(가운데 위치는 같다), 가장자리에서는 원근 때문에
-    조금 달라 잔차가 작은 쪽을 고른다. 반환 (X, Y, yaw, 최대 잔차 px)."""
-    X0, Y0 = _fit_start(box, r)
+def _fit_yaw(box, use, r_start, box_fn, period, label):
+    """방향이 있는 모델의 (X, Y, yaw) 맞춤. box_fn(X, Y, yaw) 가 모델 박스를 돌려준다. yaw 를 0~period 에서 30° 간격으로 훑어
+    각각 (X, Y) 를 맞추고 잔차가 가장 작은 yaw 둘레를 10°, 3°, 1° 로 좁힌다. 반환 (X, Y, yaw, 최대 잔차 px)."""
+    X0, Y0 = _fit_start(box, r_start)
     best = None
 
     def try_yaw(yaw, X, Y, iters):
-        Xf, Yf, res = _fit_xy(lambda a, b: _lying_box(a, b, yaw, r, L), box, use, X, Y, iters=iters)
+        Xf, Yf, res = _fit_xy(lambda a, b: box_fn(a, b, yaw), box, use, X, Y, iters=iters)
         return (res, yaw, Xf, Yf)
 
-    for yaw in range(0, 180, 30):
+    for yaw in range(0, int(period), 30):
         c = try_yaw(float(yaw), X0, Y0, 8)
         if best is None or c[0] < best[0]:
             best = c
     for step in (10.0, 3.0, 1.0):
         res, yaw, Xb, Yb = best
         for dy in (-2, -1, 1, 2):
-            y2 = (yaw + dy * step) % 180.0
-            c = try_yaw(y2, Xb, Yb, 10)
+            c = try_yaw((yaw + dy * step) % period, Xb, Yb, 10)
             if c[0] < best[0]:
                 best = c
     res, yaw, X, Y = best
     if res > 3.0:
-        print("   [주의] 누운 원기둥 맞춤 잔차 %.0f px (박스 %s): 화면 가장자리에 걸렸거나 모양이 모델과 다름" % (res, [int(round(v)) for v in box]))
+        print("   [주의] %s 맞춤 잔차 %.0f px (박스 %s): 화면 가장자리에 걸렸거나 모양이 모델과 다름" % (label, res, [int(round(v)) for v in box]))
     return X, Y, yaw, res
+
+
+def fit_lying(box, r, L, use=(0, 1, 2, 3)):
+    """검출 박스에 맞는 누운 원기둥(반지름 r, 길이 L)의 가운데 (X, Y) 와 축 방향 yaw (0~180, 매트 X 축 기준).
+    박스 네 변(낮은 물체라 윗변도 보인다. 세 변만 쓰면 yaw 0 과 90 이 같은 세 값을 낼 수 있어 자리에 따라 틀렸다)으로
+    (X, Y, yaw) 를 푼다. yaw 와 180-yaw(거울상)는 화면 가운데에서는 박스가 같아 구분이 안 되고(가운데 위치는 같다), 가장자리에서는
+    원근 때문에 조금 달라 잔차가 작은 쪽을 고른다. 반환 (X, Y, yaw, 최대 잔차 px)."""
+    return _fit_yaw(box, use, r, lambda a, b, yaw: _lying_box(a, b, yaw, r, L), 180.0, "누운 원기둥")
+
+
+def fit_box(box, L, W, H, use=(0, 1, 2, 3)):
+    """검출 박스에 맞는 상자(L x W x H, L 이 yaw 방향)의 가운데 (X, Y) 와 yaw. 정사각형(L == W)이면 yaw 는 0~90 만 뜻이 있다."""
+    period = 90.0 if abs(L - W) < 1e-6 else 180.0
+    return _fit_yaw(box, use, W / 2.0, lambda a, b, yaw: _box_box(a, b, yaw, L, W, H), period, "상자")
 
 
 def fit_cylinder(box, r0, r1, h, iters=25, use=(0, 1, 2), profile=None):
@@ -385,13 +422,16 @@ def object_pose(box, spec):
     """검출 박스 -> dict(xy=로봇 좌표 (x, y), yaw=누운 원기둥의 축 방향 |yaw| (매트 X 축 기준 deg, 없으면 None), resid=맞춤 잔차 px 또는 None).
     object_xy 와 같은 계산이고 맞춤 정보까지 돌려준다 (grasp_tune 화면용)."""
     from calib_bridge import mat_to_base
-    if spec.get("ref") == "lying":
+    if spec.get("ref") in ("lying", "box"):
         x0, y0, x1, y1 = box
         w, hh = _mapper().size
         use = [k for k, cut in enumerate((x0 <= 1, x1 >= w - 2, y1 >= hh - 2, y0 <= 1)) if not cut]
         if len(use) < 3:
             return dict(xy=pix2base(None, (x0 + x1) / 2.0, (y0 + y1) / 2.0, spec["h"] / 2.0), yaw=None, resid=None)
-        X, Y, yaw, res = fit_lying(box, spec["r"], spec["len"], use=use)
+        if spec["ref"] == "lying":
+            X, Y, yaw, res = fit_lying(box, spec["r"], spec["len"], use=use)
+        else:
+            X, Y, yaw, res = fit_box(box, spec["L"], spec["W"], spec["h"], use=use)
         return dict(xy=mat_to_base(X, Y), yaw=yaw, resid=res)
     return dict(xy=object_xy(box, spec), yaw=None, resid=None)
 
@@ -403,7 +443,7 @@ def object_xy(box, spec):
     키 큰 물체(ref="fit"): 원기둥 모델을 보정값으로 투영해 박스(좌·우·아랫변)가 맞는 축 위치를 찾는다. 카메라가 비스듬히 보면
     박스 중심은 축 위 h/2 점이 아니고(윗면은 멀리, 바닥 앞 가장자리는 가까이 찍힘), 윗부분이 화면 밖으로 잘리면 더 어긋난다."""
     x0, y0, x1, y1 = box
-    if spec.get("ref") == "lying":
+    if spec.get("ref") in ("lying", "box"):
         return object_pose(box, spec)["xy"]
     if spec.get("ref") != "fit":
         return pix2base(None, (x0 + x1) / 2.0, (y0 + y1) / 2.0, spec["h"] / 2.0)

@@ -471,13 +471,19 @@ class TuneUI(object):
         spec = r["item"].get("spec") or {}
         X, Y = r["center"]
         try:
-            if spec.get("ref") == "lying":                                   # 누운 원기둥(건전지): 맞춘 |yaw| 로 그린다 (박스별로 한 번만 계산)
+            if spec.get("ref") in ("lying", "box"):                          # 방향이 있는 모델: 맞춘 yaw 로 그린다 (박스별로 한 번만 계산)
                 key = (r["cls"], tuple(r["box"]))
                 if key not in self._pose_cache:
-                    self._pose_cache = {key: P.object_pose(r["box"], spec)}
-                yaw = self._pose_cache[key].get("yaw")
-                uv, inside = P._lying_pts(X, Y, yaw if yaw is not None else 0.0, float(spec["r"]), float(spec["len"]))
-                h = 2 * float(spec["r"])
+                    self._pose_cache[key] = P.object_pose(r["box"], spec)
+                    if len(self._pose_cache) > 32:
+                        self._pose_cache = {key: self._pose_cache[key]}
+                yaw = self._pose_cache[key].get("yaw") or 0.0
+                if spec["ref"] == "lying":
+                    uv, inside = P._lying_pts(X, Y, yaw, float(spec["r"]), float(spec["len"]))
+                    h = 2 * float(spec["r"])
+                else:
+                    uv, inside = P._box_pts(X, Y, yaw, float(spec["L"]), float(spec["W"]), float(spec["h"]))
+                    h = float(spec["h"])
             else:
                 if "r" in spec:
                     r0, r1, h = float(spec["r"]), float(spec.get("r_top", spec["r"])), float(spec["h"])
