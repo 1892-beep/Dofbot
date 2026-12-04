@@ -1,4 +1,4 @@
-# Windows PowerShell: Ollama(11434) 를 Jetson 의 127.0.0.1:11435 로 묶는 SSH 역터널을 유지한다.
+﻿# Windows PowerShell: Ollama(11434) 를 Jetson 의 127.0.0.1:11435 로 묶는 SSH 역터널을 유지한다.
 # Jetson 주소는 mDNS 이름(ubuntu-desktop.local)으로 찾으므로 집 공유기·핫스팟 등 네트워크가 바뀌어도 그대로 쓴다.
 # 끊기면 10초마다 다시 연결한다. 창을 닫으면 터널도 끊긴다. 사용법:
 #   powershell -ExecutionPolicy Bypass -File X:\src\vla_agent\ollama_tunnel.ps1
