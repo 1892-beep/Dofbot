@@ -484,8 +484,9 @@ class TuneUI(object):
                     uv, inside = P._lying_pts(X, Y, yaw, float(spec["r"]), float(spec["len"]))
                     h = 2 * float(spec["r"])
                 else:
-                    uv, inside = P._box_pts(X, Y, yaw, float(spec["L"]), float(spec["W"]), float(spec["h"]))
-                    h = float(spec["h"])
+                    h = float(self._pose_cache[key].get("h") or spec["h"])          # 맞춤이 고른 놓임새(어느 면이 바닥인지)
+                    W = float(spec["W"]) if abs(h - float(spec["h"])) < 1e-6 else float(spec["h"])
+                    uv, inside = P._box_pts(X, Y, yaw, float(spec["L"]), W, h)
             else:
                 if "r" in spec:
                     r0, r1, h = float(spec["r"]), float(spec.get("r_top", spec["r"])), float(spec["h"])

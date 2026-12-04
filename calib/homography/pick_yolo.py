@@ -198,6 +198,15 @@ _TH12 = [k * 2.0 * math.pi / 12 for k in range(12)]
 
 
 CYL_RING_MM = 5.0      # _cyl_box 가 원기둥 표면을 찍는 고리 간격 (높이 mm)
+EDGE_CUT_PX = 6        # 박스 변이 화면 가장자리에서 이 픽셀 안이면 '잘린 변'으로 보고 맞춤에서 뺀다
+#   (2026-12-05: 1 px 로 두니 화면 왼쪽에 걸친 병의 YOLO 박스가 x0=2 로 나와 잘린 변을 실제 변으로 맞춰 모델이 좁아지고 기울기가 틀렸다)
+
+
+def box_cut(box):
+    """박스 [u0, v0, u1, v1] 의 (왼, 오른, 아래, 위) 변이 화면 가장자리에 걸렸는지"""
+    w, hh = _mapper().size
+    u0, v0, u1, v1 = box
+    return (u0 <= EDGE_CUT_PX, u1 >= w - 1 - EDGE_CUT_PX, v1 >= hh - 1 - EDGE_CUT_PX, v0 <= EDGE_CUT_PX)
 
 
 def _profile_r(profile, z):
@@ -424,15 +433,23 @@ def object_pose(box, spec):
     from calib_bridge import mat_to_base
     if spec.get("ref") in ("lying", "box"):
         x0, y0, x1, y1 = box
-        w, hh = _mapper().size
-        use = [k for k, cut in enumerate((x0 <= 1, x1 >= w - 2, y1 >= hh - 2, y0 <= 1)) if not cut]
+        use = [k for k, cut in enumerate(box_cut(box)) if not cut]
         if len(use) < 3:
             return dict(xy=pix2base(None, (x0 + x1) / 2.0, (y0 + y1) / 2.0, spec["h"] / 2.0), yaw=None, resid=None)
         if spec["ref"] == "lying":
             X, Y, yaw, res = fit_lying(box, spec["r"], spec["len"], use=use)
-        else:
-            X, Y, yaw, res = fit_box(box, spec["L"], spec["W"], spec["h"], use=use)
-        return dict(xy=mat_to_base(X, Y), yaw=yaw, resid=res)
+            return dict(xy=mat_to_base(X, Y), yaw=yaw, resid=res)
+        # 상자: 어느 면이 바닥인지 모르면(지우개 60 x 19.5 x 11 을 눕히거나 옆으로 세움) 두 놓임새를 다 맞춰 잔차가 작은 쪽을 쓴다
+        cands = [(spec["L"], spec["W"], spec["h"])]
+        if spec.get("stand_ok", True) and abs(spec["W"] - spec["h"]) > 1e-6:
+            cands.append((spec["L"], spec["h"], spec["W"]))
+        best = None
+        for L, W, H in cands:
+            X, Y, yaw, res = fit_box(box, L, W, H, use=use)
+            if best is None or res < best[3]:
+                best = (X, Y, yaw, res, H)
+        X, Y, yaw, res, H = best
+        return dict(xy=mat_to_base(X, Y), yaw=yaw, resid=res, h=H)
     return dict(xy=object_xy(box, spec), yaw=None, resid=None)
 
 
@@ -451,7 +468,7 @@ def object_xy(box, spec):
     w, hh = _mapper().size
     # 화면에 잘린 변은 물체의 실제 가장자리가 아니므로 뺀다. 한 변만 잘렸으면 남은 두 변으로 맞춘다
     # (2026-11-24 실물: 매트 (-80, 268) 의 비타500 이 왼쪽에 잘려 박스 중심 계산으로 (-72, 237) 이 나와 31 mm 못 미쳤다).
-    use = [k for k, cut in enumerate((x0 <= 1, x1 >= w - 2, y1 >= hh - 2)) if not cut]
+    use = [k for k, cut in enumerate(box_cut(box)[:3]) if not cut]
     if len(use) < 2:                                           # 두 변 이상 잘리면 맞출 근거가 없음
         print("   [주의] %s 박스가 화면 가장자리 두 곳에 걸려 원기둥 맞춤 불가 - 박스 중심으로 대신 계산 (오차 큼)" % spec.get("name", ""))
         return pix2base(None, (x0 + x1) / 2.0, (y0 + y1) / 2.0, spec["h"] / 2.0)
