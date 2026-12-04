@@ -59,15 +59,19 @@ python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 a
 Jetson Nano(RAM 4 GB, CPU 전용, Ollama arm64 배포판 1.7 GB)에서는 YOLO 와 함께 3B 모델을 돌릴 메모리가 없다. 그래서 **Windows PC 의 Ollama 를 SSH 역터널로 Jetson 의 11435 포트에 묶는 팀 규약**(`DOFBOT_대회_v02_사용법.md`)을 그대로 쓴다.
 
 1. Windows: Ollama 설치 후 `ollama pull qwen2.5:3b` (한 번). Ollama 는 트레이에서 11434 로 떠 있다.
-2. Windows PowerShell 창 하나를 열어 두고 (닫으면 연결이 끊긴다):
+2. Windows PowerShell 에서 터널 스크립트를 띄워 둔다(창을 닫으면 끊김). Jetson 을 mDNS 이름 `ubuntu-desktop.local` 로 찾으므로 공유기·핫스팟 등 네트워크가 바뀌어도 그대로 쓰고, 끊기면 10초마다 다시 붙는다:
    ```powershell
-   ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:11435:127.0.0.1:11434 jetson
+   powershell -ExecutionPolicy Bypass -File X:\src\vla_agent\ollama_tunnel.ps1
    ```
+   - 손으로 한 번만 열 때: `ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:11435:127.0.0.1:11434 ubuntu@ubuntu-desktop.local`
+   - `~/.ssh/config` 의 `jetson` 별칭도 `HostName ubuntu-desktop.local` 로 바꿔 두면 IP 가 바뀌어도 `ssh jetson` 이 된다(X: 드라이브 연결도 같은 이름을 쓸 수 있다).
+   - 이름이 안 풀리는 망(일부 핫스팟의 클라이언트 격리)이면 Jetson 에서 `ip -4 addr show wlan1` 로 IP 를 보고 `-Hosts ubuntu-desktop.local,<IP>` 로 띄운다.
 3. Jetson:
    ```bash
    cd ~/src/vla_agent
    python3 llm_check.py --ollama                     # 예열·응답 시간·정확도. 첫 호출은 모델 적재로 수 초~수십 초, 그 뒤는 프롬프트 앞부분이 캐시돼 빨라진다
-   DOFBOT_LLM_BACKEND=ollama python3 agent_ui.py     # 또는 agent.py. 다른 모델이면 DOFBOT_LLM_MODEL=qwen2.5:7b 처럼
+   python3 agent_ui.py                              # 시작 때 11435 를 자동으로 찾는다. Claude 키가 있으면 Claude 가 우선이므로 화면 LLM 목록에서 Ollama 를 고른다
+   DOFBOT_LLM_BACKEND=ollama python3 agent_ui.py     # 못 박을 때. 다른 모델이면 DOFBOT_LLM_MODEL=qwen2.5:7b 처럼
    ```
 - 응답 제한은 `llm.timeout_ollama_s`(20초, 환경 변수 `DOFBOT_LLM_TIMEOUT`). 넘기면 규칙 파서로 넘어간다. 3분 예산 안에서 계획에 쓸 수 있는 시간을 생각해 정한다.
 - 작은 모델은 few-shot 이 많으면 느리고 적으면 틀린다. `llm_check.py --rounds 2` 로 캐시된 뒤 시간과 정확도를 보고 모델(1.5b/3b/7b)을 고른다.
