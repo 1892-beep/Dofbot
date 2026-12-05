@@ -147,6 +147,7 @@ class ArmWorker(threading.Thread):
         self.run_ = None
         self.busy = None
         self.hover = None        # 지금 집는 점 위에 있을 때 (gx, gy, zs, roll, pitch, z_now)
+        self.grip = None         # 집은 상태면 유지 중인 서보6 각도, 열려 있으면 None
 
     def request(self, name, *args):
         self.cmds.put((name, args))
@@ -183,6 +184,11 @@ class ArmWorker(threading.Thread):
                 pass
             self.run_ = None
         self.hover = None
+        self.grip = None
+
+    def grip_angle(self):
+        """경유점에 넣을 서보6: 집은 상태면 유지 각도, 아니면 열림"""
+        return int(self.grip) if self.grip is not None else C.load_pick().GRIP_OPEN
 
     def need(self):
         if self.run_ is None:
@@ -221,9 +227,11 @@ class ArmWorker(threading.Thread):
         run = self.need()
         self.vision.live = False
         start, plan = C.look_plan(run, C.check_traj)
-        if plan is None:
+        if plan is None or (self.grip is not None and C.at_look(start)):
             self.log("이미 관측 자세입니다: %s" % start)
         else:
+            if self.grip is not None:                                           # 쥔 채면 look_plan 의 '열림'을 유지 각도로 바꾼다
+                plan = [(label, [(list(s6[:5]) + [int(self.grip)], order, z) for s6, order, z in rows]) for label, rows in plan]
             self.log("현재 %s -> 관측 자세 (경유점 %d개)" % (start, sum(len(r) for _, r in plan)))
             run.set_speed(self.speed)
             C.run_plan(plan, start, run)
@@ -260,22 +268,96 @@ class ArmWorker(threading.Thread):
         run = self.need()
         start = [int(v) for v in run.angles()]
         sol, pitch = P.segment((gx, gy, z_now), (gx, gy, z_to), pitch0=pitch, roll=roll)
-        steps = [("내려가기 %.0f -> %.0f mm" % (z_now, z_to), [s + [P.GRIP_OPEN] for s in sol])]
+        g = self.grip_angle()
+        steps = [("내려가기 %.0f -> %.0f mm" % (z_now, z_to), [s + [g] for s in sol])]
         now = self._go(steps, start)
         self.hover = (gx, gy, zs, roll, pitch, z_to)
-        self.log("그리퍼 끝 높이 %.0f mm 도착: %s. 끝과 물체의 어긋남을 재서 입력하세요." % (z_to, now))
+        self.log("쥐는 면 높이 %.0f mm (그리퍼 끝 약 %.0f mm) 도착: %s. 끝과 물체의 어긋남을 재서 입력하세요."
+                 % (z_to, z_to - P.GRASP_BACK, now))
 
-    def do_up_look(self):
-        """내려간 상태면 safe 높이로 올린 뒤 관측 자세로."""
+    def do_grip(self, spec, opt):
+        """지금 자리에서 집게를 닫는다. sort 와 같은 '막힐 때까지 닫기'(close_until_blocked): close 보다 앞에서부터 조금씩 닫고
+        읽은 값이 뒤처지면 멈춰 그 각도 + squeeze 로 유지한다. 막힌 채 큰 각도를 계속 명령하지 않게 하기 위함."""
+        if self.hover is None:
+            raise C.Stopped("먼저 '집는 점 위로'와 '내려가기'를 하세요")
+        if self.grip is not None:
+            raise C.Stopped("이미 집은 상태입니다 (서보6 %d°). 먼저 '놓기'를 누르세요" % self.grip)
+        run = self.need()
+        start = [int(v) for v in run.angles()]
+        feel = C.feel_for(spec, opt)
+        close = int(spec["close"])
+        run.set_speed(self.speed)
+        self.vision.live = False
+        if feel is None:
+            self._go([("집기 (서보6 %d)" % close, [start[:5] + [close]])], start)
+            hold = close
+        else:
+            self.log("집기: 서보6 %d° 까지 막힐 때까지 닫기 (한계 %d°)" % (feel[0], feel[1]))
+            hold = C.close_until_blocked(run, start[:5] + [close], start, feel[0], feel[1], feel[2])
+            time.sleep(0.3)
+            run.drain()
+        self.grip = int(hold)
+        self.log("집음: 서보6 %d° 유지. 쥔 채 들어 보려면 '들어올리기', 놓으려면 '놓기'." % self.grip)
+
+    def do_lift(self):
+        """지금 집게 상태(쥐었든 열렸든) 그대로 safe 높이로 올린다. 쥔 채면 물체를 든 동안의 속도 상한(carry_speed)을 쓴다."""
         P = C.load_pick()
+        if self.hover is None:
+            raise C.Stopped("집는 점 위에 있지 않습니다")
+        gx, gy, zs, roll, pitch, z_now = self.hover
+        if z_now >= zs - 1:
+            return self.log("이미 safe 높이(%.0f mm)입니다" % zs)
+        run = self.need()
+        start = [int(v) for v in run.angles()]
+        sol, pitch = P.segment((gx, gy, z_now), (gx, gy, zs), pitch0=pitch, roll=roll)
+        label = "들어올리기 %.0f mm%s" % (zs, " (쥔 채)" if self.grip is not None else "")
+        plan = P.with_orders([(label, [s + [self.grip_angle()] for s in sol])], start)
+        bad = C.check_traj(plan, start)
+        if bad:
+            raise RuntimeError("경로 검사: %s" % bad[0])
+        speed = self.speed
+        if self.grip is not None:
+            speed = min(speed, float((self.motion or {}).get("carry_speed", C.MOTION["carry_speed"])))
+        run.set_speed(speed)
+        self.vision.live = False
+        C.run_plan(plan, start, run)
+        time.sleep(0.3)
+        run.drain()
+        self.hover = (gx, gy, zs, roll, pitch, zs)
+        self.log("%s 도착: %s" % (label, [int(v) for v in run.angles()]))
+
+    def do_release(self):
+        """집게를 연다 (자리는 그대로)."""
+        P = C.load_pick()
+        run = self.need()
+        start = [int(v) for v in run.angles()]
+        if self.grip is None and int(start[5]) == int(P.GRIP_OPEN):
+            return self.log("이미 열려 있습니다")
+        self._go([("놓기", [start[:5] + [P.GRIP_OPEN]])], start)
+        self.grip = None
+        self.log("놓음: 서보6 %d°" % P.GRIP_OPEN)
+
+    def do_back(self):
+        """한 단계 뒤로: 집은 상태면 놓기 → 내려간 상태면 safe 높이로 → 집는 점 위면 관측 자세로."""
+        P = C.load_pick()
+        if self.grip is not None:
+            self.log("한 단계 뒤로: 놓기")
+            return self.do_release()
         if self.hover is not None:
             gx, gy, zs, roll, pitch, z_now = self.hover
             if z_now < zs - 1:
-                run = self.need()
-                start = [int(v) for v in run.angles()]
-                sol, pitch = P.segment((gx, gy, z_now), (gx, gy, zs), pitch0=pitch, roll=roll)
-                self._go([("들어올리기 %.0f mm" % zs, [s + [P.GRIP_OPEN] for s in sol])], start)
-                self.hover = (gx, gy, zs, roll, pitch, zs)
+                self.log("한 단계 뒤로: %.0f -> safe %.0f mm 로 올리기" % (z_now, zs))
+                return self.do_lift()
+            self.log("한 단계 뒤로: 관측 자세로")
+            return self.do_look()
+        self.log("되돌릴 동작이 없습니다 (관측 자세 또는 미연결)")
+
+    def do_up_look(self):
+        """내려간 상태면 safe 높이로 올린 뒤 관측 자세로."""
+        if self.hover is not None and self.hover[5] < self.hover[2] - 1:
+            self.do_lift()
+        if self.grip is not None:
+            self.log("물체를 쥔 채 관측 자세로 갑니다 (서보6 %d° 유지)" % self.grip)
         self.do_look()
 
 
@@ -382,6 +464,15 @@ class TuneUI(object):
             b.pack(side="left", padx=(0, 4))
         row = tk.Frame(box, bg=BG)
         row.pack(fill="x", pady=(6, 0))
+        self.btn_grip = tk.Button(row, text="집기 (막힐 때까지)", font=f(10, True), width=15, command=self.grip)
+        self.btn_lift = tk.Button(row, text="들어올리기 (safe)", font=f(10), width=14, command=lambda: self.arm.request("lift"))
+        self.btn_release = tk.Button(row, text="놓기", font=f(10), width=8, command=lambda: self.arm.request("release"))
+        self.btn_back = tk.Button(row, text="한 단계 뒤로", font=f(10), width=11, command=lambda: self.arm.request("back"))
+        for b in (self.btn_grip, self.btn_lift, self.btn_release, self.btn_back):
+            b.pack(side="left", padx=(0, 4))
+        tk.Label(row, text="뒤로: 집음→놓기, 내려감→safe 높이, 집는 점 위→관측 자세", bg=BG, fg=MUTED, font=f(9)).pack(side="left", padx=(6, 0))
+        row = tk.Frame(box, bg=BG)
+        row.pack(fill="x", pady=(6, 0))
         tk.Label(row, text="내려가기 높이 = 집는 높이 z +", bg=BG, fg=TEXT, font=f(10)).pack(side="left")
         self.var_hover = tk.StringVar(value=str(self.args.hover_mm))
         tk.Entry(row, textvariable=self.var_hover, **e).pack(side="left", padx=(4, 0))
@@ -416,7 +507,7 @@ class TuneUI(object):
         elif not self.arm.connected():
             self.state_text.set("팔: 연결 안 됨")
         elif self.arm.hover is not None:
-            self.state_text.set("팔: 집는 점 위, 그리퍼 끝 높이 %.0f mm" % self.arm.hover[5])
+            self.state_text.set("팔: 집는 점 위, 쥐는 면 높이 %.0f mm%s" % (self.arm.hover[5], ", 집음 (서보6 %d°)" % self.arm.grip if self.arm.grip is not None else ""))
         else:
             self.state_text.set("팔: 연결됨 (%s)" % ("관측 자세" if C.at_look(self.arm.run_.angles()) else "관측 자세 아님"))
         self.root.after(100, self.poll_events)
@@ -676,6 +767,12 @@ class TuneUI(object):
         if extra < 0:
             return self.log("여유는 0 이상이어야 합니다 (집는 높이 아래로는 내려가지 않음)")
         self.arm.request("down", float(r["z"]) + extra)
+
+    def grip(self):
+        r = self.current()
+        if r is None or r["item"] is None:
+            return self.log("물체를 먼저 고르세요")
+        self.arm.request("grip", dict(r["item"]["spec"]), self.cfg.get("grip_feel"))
 
     def stop(self):
         self.arm.stop.set()
