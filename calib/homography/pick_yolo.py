@@ -142,9 +142,23 @@ SETTLE_S = 1.0         # 관측 자세 도착 후 검출 전 대기 (초)
 LOOK_TOL = 5.0         # 시작 각도가 관측 자세와 이만큼 넘게 다르면 거부
 
 
+# 쥐는 면 가운데가 그리퍼 끝단에서 그리퍼 축을 따라 안쪽(손목 쪽)으로 들어간 거리 (mm). 실측 10 (2026-12-01).
+# 0 이면 전과 같이 목표 (x, y, z) 에 그리퍼 끝단을 보낸다.
+# 값을 주면 목표에 '쥐는 면 가운데'가 오게 끝단을 축 방향으로 그만큼 더 보낸다: 그리퍼가 수직(기울기 180)이면 끝단이 그만큼 더 내려가고,
+# 기울어 있으면 바깥쪽으로 GRASP_BACK x sin, 아래로 GRASP_BACK x cos 만큼 간다. 물체별 z·safe·drop 의 뜻이 '끝단 높이'에서
+# '쥐는 면 가운데 높이'로 바뀌므로, 값을 바꾸면 물체별 z 를 다시 정해야 한다. 바닥 검사(tip_z)는 그대로 끝단 높이로 한다.
+GRASP_BACK = 0.0
+
+
 # ------------------------------------------------------------------ 계획
 def ik_fixed(x, y, z, pitch, roll=0.0):
     """dofbot_arm 과 같은 처짐 보정·작업영역·여유로, 기울기 pitch 하나로 푼 서보 [s1..s5]. 안 되면 None"""
+    if GRASP_BACK:
+        r, a = math.hypot(x, y), math.radians(pitch)
+        if r > 1e-6:
+            k = GRASP_BACK * math.sin(a) / r
+            x, y = x * (1.0 + k), y * (1.0 + k)
+        z = z + GRASP_BACK * math.cos(a)
     xc, yc, zc = arm._corrected(x, y, z)
     for k, val in zip("xyz", (xc, yc, zc)):
         lo, hi = arm.WORKSPACE[k]
