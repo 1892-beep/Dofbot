@@ -8,7 +8,7 @@
     "center": null
   },
   "_tip_z_fix_mm": "그리퍼 끝 높이 보정 mm. 실물 끝이 계획보다 높으면 음수(-15 = 15 mm 더 내림). 물체별 z·safe·drop 모두에 적용된다. 범위 -30~30",
-  "tip_z_fix_mm": -15,
+  "tip_z_fix_mm": 0,
   "conf": 0.6,
   "cap_edge_px": 3,
   "order": {
