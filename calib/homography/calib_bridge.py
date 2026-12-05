@@ -35,7 +35,10 @@ except ImportError:
 # 1번 서보 회전축의 매트 좌표 (X, Y) mm.  매트 원점(베이스 중심 십자)이 축과 정확히 맞으면 (0, 0).
 # 2026-11-20 터치 측정 11점 + 실습 A 5자세: 축이 매트 원점보다 정면으로 약 10.5 mm 앞 (좌우·방향 어긋남은 측정 오차 수준)
 # 매트를 옮겨 원점을 축에 맞추고 extrinsics 를 다시 했다면 (0.0, 0.0) 으로 바꿀 것.
-BASE_IN_MAT = (0.0, 10.5)
+BASE_IN_MAT = (0.8, 2.0)
+# 매트 좌표축과 로봇 정면 방향 사이의 회전 (도). 팔이 목표보다 시계 방향(위에서 볼 때)으로 w 도 돌아가 찍히면 +w 를 넣는다.
+# 매트가 로봇 정면과 나란하지 않게 놓였거나 1번 서보의 정면(90도)이 어긋난 양이다. touch_test.py fit 이 제안한다. 0 이면 전과 같다.
+BASE_YAW_DEG = 0.32
 
 _mapper = [None]
 
@@ -47,16 +50,27 @@ def _m():
             if not os.path.exists(j(f)):
                 sys.exit("%s 가 없습니다 (%s). calib_all.py intrinsics / extrinsics 를 먼저 실행하세요." % (f, CALIB_DIR))
         _mapper[0] = _ca.Mapper(calib=j("camera_calib.yaml"), ext=j("extrinsics.yaml"),
-                                aux=j("aux_markers.json"), layout=j("aruco_mat_layout.json"), use_layout=False)
+                                aux=j("aux_markers.json"), layout=j("aruco_mat_layout.json"), use_layout=True)   # 매트 마커(0~21)도 refresh 에 쓴다 (2026-12-05)
     return _mapper[0]
 
 
+def _yaw():
+    a = np.radians(BASE_YAW_DEG)
+    return float(np.cos(a)), float(np.sin(a))
+
+
 def mat_to_base(X, Y):
-    return Y - BASE_IN_MAT[1], -(X - BASE_IN_MAT[0])
+    c, s = _yaw()
+    vx, vy = X - BASE_IN_MAT[0], Y - BASE_IN_MAT[1]           # 1번 축에서 본 매트 좌표
+    vx, vy = c * vx - s * vy, s * vx + c * vy                 # 반시계로 BASE_YAW_DEG 돌려 팔의 어긋남을 상쇄
+    return vy, -vx
 
 
 def base_to_mat(x, y):
-    return BASE_IN_MAT[0] - y, BASE_IN_MAT[1] + x
+    c, s = _yaw()
+    vx, vy = -y, x
+    vx, vy = c * vx + s * vy, -s * vx + c * vy                # mat_to_base 의 역
+    return BASE_IN_MAT[0] + vx, BASE_IN_MAT[1] + vy
 
 
 def pix2base(H, u, v, h=0.0, cam=None):
@@ -68,9 +82,25 @@ def pix2base(H, u, v, h=0.0, cam=None):
     return float(x), float(y)
 
 
+LAST_REFRESH = {"n": 0, "dx": 0.0, "dy": 0.0}   # 마지막 refresh 결과 (사용한 마커 수, 저장 보정 대비 화면 가운데 지면 점의 이동 mm)
+
+
 def refresh(frame_bgr):
-    """가장자리 기준 마커(30~33)가 등록돼 있으면 카메라 자세를 갱신. 사용한 마커 수 반환."""
-    return _m().refresh(frame_bgr)
+    """화면에 보이는 매트 마커(0~21)·보조 마커(40~47)로 카메라 자세를 다시 푼다. 사용한 마커 수 반환(0 이면 이전 자세 유지).
+    관측 자세의 반복 오차·카메라 마운트 틀어짐·매트 밀림으로 저장 보정(extrinsics.yaml)과 실제가 어긋나면
+    지면 좌표가 거리에 비례해 치우친다(2026-12-05: 1.8° 기울기 차이로 5~9 mm 멀게 읽힘). 촬영마다 이 함수를 부른다.
+    마커가 2개 미만이거나 카메라 위치가 저장 보정에서 30 mm 넘게 튀면 갱신하지 않는다(오검출 보호)."""
+    m = _m()
+    n = m.refresh(frame_bgr)
+    if n:
+        w, h = m.size
+        rv, tv = m.rvec, m.tvec
+        m.rvec, m.tvec = m.rvec0, m.tvec0
+        x0, y0 = m.to_mm(w / 2.0, h / 2.0, 0.0)
+        m.rvec, m.tvec = rv, tv
+        x1, y1 = m.to_mm(w / 2.0, h / 2.0, 0.0)
+        LAST_REFRESH.update(n=int(n), dx=float(x1 - x0), dy=float(y1 - y0))
+    return n
 
 
 def camera_base():
@@ -100,7 +130,7 @@ def export_H(path="H.npy", nx=17, ny=13):
 if __name__ == "__main__":
     m = _m()
     print("보정 폴더:", CALIB_DIR)
-    print("1번 축 위치 (매트 좌표) = (%.1f, %.1f) mm  ← BASE_IN_MAT" % BASE_IN_MAT)
+    print("1번 축 위치 (매트 좌표) = (%.1f, %.1f) mm  ← BASE_IN_MAT,  방향 보정 %.2f 도 ← BASE_YAW_DEG" % (BASE_IN_MAT + (BASE_YAW_DEG,)))
     print("카메라 위치 (강의 좌표 x, y, z) = (%.0f, %.0f, %.0f) mm   ← 강의 코드의 CAM" % camera_base())
     w, h = m.size
     for name, (u, v) in [("화면 중앙", (w / 2, h / 2)), ("왼쪽 위", (40, 40)), ("오른쪽 위", (w - 40, 40)),

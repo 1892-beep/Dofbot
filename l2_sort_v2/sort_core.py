@@ -56,6 +56,7 @@ DEFAULT_CONFIG = {
     "rule_text": "정상 제품은 우측, 결함 제품은 좌측",
     "boxes": {"right": [45, -215], "left": [45, 215], "center": None},   # 로봇 좌표 (x 정면, y 왼쪽) mm
     "conf": 0.6,
+    "marker_refresh": True,      # 촬영마다 화면의 매트 마커로 카메라 자세를 다시 푼다 (calib_bridge.refresh). false 면 저장 보정만 쓴다
     "cap_edge_px": 3,            # 병 박스 윗변이 화면 위 이 픽셀 안이면 뚜껑 판정 보류(정상 병으로 봄). 0 이면 모델 판정 그대로
     "order": {"w_near": 1.0, "w_box": 1.0},
     "retries": 1,                # 같은 물체를 놓쳤을 때 다시 시도하는 횟수
@@ -461,6 +462,40 @@ def guess_base(box):
 
 
 LYING_CACHE_PX = 8     # 화면 미리보기: 박스가 이 픽셀 안에서만 움직였으면 누운 병 판정·좌표 계산을 다시 하지 않는다
+
+
+_POSE = {"t": 0.0, "n": None, "dx": 0.0, "dy": 0.0}
+
+
+def refresh_pose(frame, cfg, log=None, min_gap=0.0):
+    """촬영한 프레임의 매트 마커로 카메라 자세를 다시 푼다 (cfg marker_refresh). 반환: 자세가 1 mm 넘게 바뀌었으면 True.
+    min_gap 초 안에 다시 부르면 건너뛴다(미리보기용). 결과가 바뀌면(마커 수·이동량) log 로 알린다."""
+    if frame is None or not cfg.get("marker_refresh", True):
+        return False
+    now = time.time()
+    if min_gap and now - _POSE["t"] < min_gap:
+        return False
+    _POSE["t"] = now
+    from calib_bridge import refresh, LAST_REFRESH
+    try:
+        n = int(refresh(frame))
+    except Exception as exc:
+        if log and _POSE["n"] != -1:
+            log("[주의] 마커 자세 갱신 실패: %s (저장 보정 사용)" % exc)
+        _POSE["n"] = -1
+        return False
+    if n == 0:
+        if log and _POSE["n"] != 0:
+            log("[주의] 화면에 매트 마커가 2개 미만: 카메라 자세를 갱신하지 못해 %s" %
+                ("저장 보정을 씁니다" if _POSE["n"] is None else "앞서 푼 자세를 그대로 씁니다"))
+        _POSE["n"] = 0
+        return False
+    dx, dy = LAST_REFRESH["dx"], LAST_REFRESH["dy"]
+    moved = math.hypot(dx - _POSE["dx"], dy - _POSE["dy"]) > 1.0
+    if log and (moved or _POSE["n"] != n):
+        log("마커 %d개로 카메라 자세 갱신: 저장 보정 대비 화면 가운데 지면 점 (X %+.1f, Y %+.1f) mm" % (n, dx, dy))
+    _POSE.update(n=n, dx=dx, dy=dy)
+    return moved
 
 
 def analyse(dets, rules, cfg, frame=None, cache=None):
@@ -1500,6 +1535,8 @@ class VisionThread(threading.Thread):
                         if frame is None:
                             reply.put(RuntimeError("카메라 프레임 없음"))
                         else:
+                            if refresh_pose(frame, self.cfg, lambda s: self.events.put(("log", s))):
+                                self._lying_cache = []                     # 자세가 바뀌면 앞 프레임 좌표를 다시 쓰지 않는다
                             items = analyse(found, self.get_rules(), self.cfg, frame)
                             self.items, self.items_count = items, last
                             reply.put((items, frame))
@@ -1509,6 +1546,8 @@ class VisionThread(threading.Thread):
                         if f is not None and count != last:
                             last = count
                             found = merge([], det.infer(f), self.cfg["conf"], self.cfg["cap_edge_px"], f if cap_on else None, self._cap_cache)
+                            if refresh_pose(f, self.cfg, lambda s: self.events.put(("log", s)), min_gap=1.0):
+                                self._lying_cache = []
                             self.items, self.items_count = analyse(found, self.get_rules(), self.cfg, f, self._lying_cache), count
                             self.ms = (time.time() - t0) * 1000
                         self._quit.wait(max(0.0, 1.0 / self.rate - (time.time() - t0)))
