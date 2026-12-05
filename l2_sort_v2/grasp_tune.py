@@ -373,6 +373,7 @@ class TuneUI(object):
         self._pose_cache = {}
         self.frozen = None            # "고정" 을 누르면 그 순간의 행을 유지 (팔이 움직여도 표가 바뀌지 않게)
         self.csv_path = os.path.join(HERE, "runs", "grasp_tune_%s.csv" % datetime.date.today().strftime("%Y%m%d"))
+        self.log_path = os.path.join(HERE, "runs", "grasp_tune_%s_%s.log" % (datetime.datetime.now().strftime("%Y%m%d_%H%M%S"), mode))
         self._build()
         self.log("모드: %s. 설정 %s" % (MODE_KO[mode], args.config))
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -489,6 +490,14 @@ class TuneUI(object):
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
         print("%s  %s" % (t, text))
+        try:                                                    # 실행 뒤 되짚어 볼 수 있게 파일에도 남긴다 (runs/grasp_tune_<시각>_<모드>.log)
+            d = os.path.dirname(self.log_path)
+            if not os.path.isdir(d):
+                os.makedirs(d)
+            with open(self.log_path, "a", encoding="utf-8") as fp:
+                fp.write("%s  %s\n" % (t, text))
+        except OSError:
+            pass
 
     def log_async(self, text):
         self.events.put(("log", text))
