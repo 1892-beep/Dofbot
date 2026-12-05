@@ -172,7 +172,7 @@ class SimWorld(object):
                 gX, gY = base_to_mat(*item["xy"])
                 t = (gX - bx) * ux + (gY - by) * uy
                 side = abs(-(gX - bx) * uy + (gY - by) * ux)
-                if item["spec"]["z"] > 2 * LIE_R:
+                if item["spec"]["z"] - self.P.GRASP_BACK > 2 * LIE_R:
                     return None, "누운 병인데 선 병으로 잡으려 함 (집는 높이 %.0f)" % item["spec"]["z"]
                 if not 15 <= t <= 90 or side > self.tol:
                     return None, "몸통을 벗어남 (바닥 끝에서 %.0f mm, 축에서 %.0f mm)" % (t, side)
@@ -185,8 +185,8 @@ class SimWorld(object):
                 return best["id"], "누운 병 몸통 (바닥 끝에서 %.0f mm, 축에서 %.0f mm, 손목 오차 %.0f도)" % (t, side, err)
             if dist > self.tol:
                 return None, "중심 오차 %.0f mm (허용 %.0f)" % (dist, self.tol)
-            if item["spec"]["z"] > h:
-                return None, "집는 높이 %.0f 가 물체 높이 %.0f 보다 높음" % (item["spec"]["z"], h)
+            if item["spec"]["z"] - self.P.GRASP_BACK > h:                # 그리퍼 끝(쥐는 면 가운데에서 GRASP_BACK 아래)이 물체 위를 지나면 못 잡음
+                return None, "집는 높이 %.0f(끝단 %.0f)가 물체 높이 %.0f 보다 높음" % (item["spec"]["z"], item["spec"]["z"] - self.P.GRASP_BACK, h)
             best["state"] = "held"
             self.version += 1
             return best["id"], "중심 오차 %.0f mm" % dist

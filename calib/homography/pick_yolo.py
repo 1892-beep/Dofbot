@@ -51,9 +51,9 @@ import dofbot_arm as arm                        # noqa: E402
 import dofbot_kin as K                          # noqa: E402
 from calib_bridge import pix2base, base_to_mat, camera_base  # noqa: E402
 
-# 물체별 값.  h = 물체 높이(mm, 좌표 높이 보정),  z = 잡는 높이(그리퍼 끝, mm),  close = 서보6 닫힘 각도
+# 물체별 값.  h = 물체 높이(mm, 좌표 높이 보정),  z = 잡는 높이(쥐는 면 가운데, mm. 끝단은 GRASP_BACK 만큼 더 아래),  close = 서보6 닫힘 각도
 #   close 는 팀 contract.CLOSE (교체한 6번 서보 기준) 값.  z 는 처음엔 높게 시작해서 줄일 것
-#   roll = 손목 회전(deg, 서보5 = 90 + roll),  safe = 수평 이동 높이,  drop = 놓는 높이 (모두 그리퍼 끝 기준 mm)
+#   roll = 손목 회전(deg, 서보5 = 90 + roll),  safe = 수평 이동 높이,  drop = 놓는 높이 (모두 쥐는 면 가운데 기준 mm)
 #   off  = 집는 점 보정 (매트 좌표 X 오른쪽, Y 정면, mm). 실물에서 그리퍼가 못 미치는 만큼 더한다. --dx/--dy 로 전체에 더할 수도 있음
 #   safe 는 들고 있는 물체 바닥이 작업대 위 물체·상자 벽(40 mm)보다 높게: 물체가 그리퍼 끝 아래로 매달린 길이를 더한다
 OBJ = {
@@ -63,9 +63,9 @@ OBJ = {
     "wood_cube":     dict(h=30, z=18, close=139, box="left", roll=0, safe=80, drop=95, ref="box", L=30.0, W=30.0),
     # 건전지 (AA Ø14, 몸체 48 + 극 1): **세워 둔다** (2026-12-04 실물 영상·스테레오 높이 48). 세운 원기둥 단면으로 맞춘다.
     #   2026-12-04 한때 누운 모델(ref="lying", 아래 fit_lying)로 뒀다가 실물이 세워져 있어 되돌렸다. 눕혀 쓰려면 ref="lying", r=7, len=49 로.
-    "battery":       dict(h=49, z=10, close=168, box="left", roll=0, safe=80, drop=95, ref="fit", r=7.0, r_top=2.5,
+    "battery":       dict(h=49, z=24, close=168, box="left", roll=0, safe=80, drop=95, ref="fit", r=7.0, r_top=2.5,
                           profile=[(0, 7.0), (48, 7.0), (48, 2.5), (49, 2.5)]),
-    "eraser":        dict(h=11, z=9,  close=168, box="left", roll=0, safe=80, drop=95, ref="box", L=60.0, W=19.5),
+    "eraser":        dict(h=11, z=15, close=168, box="left", roll=0, safe=80, drop=95, ref="box", L=60.0, W=19.5),
     "pingpong_ball": dict(h=39, z=20, close=122, box="left", roll=0, safe=80, drop=95, ref="fit", r=19.5, r_top=19.5,
                           profile=[(z, math.sqrt(max(0.0, 19.5 ** 2 - (z - 19.5) ** 2))) for z in range(0, 40, 3)] + [(39, 0.0)]),
     # 비타500 (141 mm, 103 g): 병목(Ø26, 뚜껑 턱 바로 아래)을 잡는다. 몸통(Ø45)은 고무 패드와 곡면의 접촉이 작아 불안정했음 (2026-11-23).
@@ -147,7 +147,8 @@ LOOK_TOL = 5.0         # 시작 각도가 관측 자세와 이만큼 넘게 다�
 # 값을 주면 목표에 '쥐는 면 가운데'가 오게 끝단을 축 방향으로 그만큼 더 보낸다: 그리퍼가 수직(기울기 180)이면 끝단이 그만큼 더 내려가고,
 # 기울어 있으면 바깥쪽으로 GRASP_BACK x sin, 아래로 GRASP_BACK x cos 만큼 간다. 물체별 z·safe·drop 의 뜻이 '끝단 높이'에서
 # '쥐는 면 가운데 높이'로 바뀌므로, 값을 바꾸면 물체별 z 를 다시 정해야 한다. 바닥 검사(tip_z)는 그대로 끝단 높이로 한다.
-GRASP_BACK = 0.0
+# 2026-12-05: 물체별 z·safe·drop 은 이 값(10) 기준의 '쥐는 면 가운데 높이'다. 끝단은 수직일 때 z - 10 에 온다.
+GRASP_BACK = 10.0
 
 
 # ------------------------------------------------------------------ 계획
