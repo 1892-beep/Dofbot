@@ -19,14 +19,18 @@ def validate(plan, scene, command=None):
     if not isinstance(plan, dict):
         return None, "계획이 JSON 객체가 아님"
     status = plan.get("status")
-    if status not in ("ok", "clarify", "refuse"):
-        return None, "status 가 ok/clarify/refuse 가 아님: %r" % (status,)
+    if status not in ("ok", "clarify", "refuse", "info"):
+        return None, "status 가 ok/clarify/refuse/info 가 아님: %r" % (status,)
     und = plan.get("understanding")
     und = und.strip() if _text(und) else ""                  # 이해한 내용 (대화 칸 표시용, 없어도 됨)
     if status == "clarify":
         if not _text(plan.get("question")):
             return None, "clarify 인데 question 이 없음"
         return {"status": "clarify", "steps": [], "question": plan["question"].strip(), "understanding": und}, None
+    if status == "info":                                      # 장면을 묻는 말에 대한 답 (규칙 파서). 팔은 움직이지 않는다
+        if not _text(plan.get("report")):
+            return None, "info 인데 report 가 없음"
+        return {"status": "info", "steps": [], "report": plan["report"].strip(), "understanding": und}, None
     if status == "refuse":
         if not _text(plan.get("reason")):
             return None, "refuse 인데 reason 이 없음"

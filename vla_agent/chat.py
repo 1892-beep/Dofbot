@@ -67,6 +67,8 @@ def describe(plan, scene, phys=None, confirm=False):
             lines.append("이해한 내용: %s" % und)
         lines.append("할 수 없습니다: %s" % plan["reason"])
         return "\n".join(lines)
+    if plan["status"] == "info":
+        return plan["report"]
     lines.append("이해한 내용: %s" % (und or plan.get("report") or "명령대로 옮깁니다"))
     lines.append("계획:")
     lines.extend("  " + l for l in step_lines(plan, scene))
@@ -104,8 +106,11 @@ class ChatSession(object):
             self.say("system", "대화를 새로 시작합니다.")
 
     def rules_command(self, text):
-        """규칙 파서용: 앞 명령들과 이번 답을 한 글로 잇는다."""
-        return " ".join([u for u, _ in self.turns] + [text]).strip()
+        """규칙 파서용: 앞 명령들과 이번 답을 한 글로 합친다 (planner.combine_answer: 상자만 답하면 뒤에 잇고, 대상·개수만 답하면 앞 명령의 칸·상자를 물려받는다)."""
+        cmd = ""
+        for u, _ in self.turns:
+            cmd = PL.combine_answer(cmd, u) if cmd else u
+        return PL.combine_answer(cmd, text) if cmd else text
 
     def handle(self, text, stereo=None):
         """사용자 글 하나를 처리한다. 반환: 기록 dict(명령을 처리했을 때) 또는 None."""
@@ -138,6 +143,8 @@ class ChatSession(object):
             self.say("assistant", "진행 중인 계획이 없습니다. 무엇을 어느 상자에 옮길지 말해 주세요.")
             return None
         history = list(self.turns) if self.state == "clarify" else []
+        if PL.is_question(text):                             # "뭐가 있어?" 는 열린 대화와 무관하게 장면을 답한다
+            history = []
         rules_cmd = self.rules_command(text) if history else None
         rec, plan, phys = self.ag.prepare(text, stereo, history=history or None, rules_command=rules_cmd)
         if plan is None:                                     # 관측·계획 중 정지·오류
@@ -156,10 +163,11 @@ class ChatSession(object):
             else:
                 self.state = "clarify"
             return rec
-        if plan["status"] == "refuse":
+        if plan["status"] in ("refuse", "info"):            # info: 장면 질문의 답. 열린 대화는 유지한다
             self.say("assistant", describe(plan, self.ag.scene))
             rec = self.ag.finish(rec, plan, {})
-            self.reset(quiet=True)
+            if plan["status"] == "refuse":
+                self.reset(quiet=True)
             return rec
         self.say("assistant", describe(plan, self.ag.scene, phys, confirm=self.confirm))
         self.turns = []

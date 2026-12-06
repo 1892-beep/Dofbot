@@ -1,6 +1,10 @@
 # Changelog
 
 ## 2026-12-07
+- 변경: `vla_agent/planner.py` `plan()` 을 규칙 우선으로 바꿈. 규칙 파서가 명령의 낱말을 다 알면(`sure()`: 품목·상태·불량·상자·개수·순서·칸·동작·조사·채움말을 지우고 남는 글이 없고 위치·비교 표현이 없음) 그 결과를 쓰고 LLM 을 부르지 않는다. 모르는 말이 남거나 검증 실패 재계획일 때만 LLM. `llm.order`(`rules_first` 기본 / `llm_first`)·`DOFBOT_LLM_ORDER` 로 바꿈. 이유: Ollama qwen2.5:3b 가 호출당 7~55초이고 칸·history 를 못 따라가는데(어제 시험) 시연 영역(품목 6종·칸 P1~P6·상자 둘)은 규칙으로 정확히 풀린다.
+- 추가: `vla_agent/planner.py` 규칙 파서 보강. 상자가 먼저 오는 어순("왼쪽에 건전지 넣어"), 품목별 개수(`parse_targets`, "건전지 하나랑 큐브 두 개"), 상자 부정("오른쪽 말고 왼쪽에"), 개수만 있는 절의 대상 물려받기("하나는 오른쪽에"), 동의어(왼편·바구니·통·집어·둬·가져다·몽땅), 대명사 되묻기, 상자를 묻기 전에 없는 대상은 바로 거부, 장면 질문("뭐가 있어?") → 새 status `info` 로 장면 요약(`validator`·`agent.sentence`·`chat`·`agent_ui` 가 `info` 를 다룸). `josa()` 가 숫자로 끝나는 말(비타500)의 받침을 처리.
+- 추가: `vla_agent/planner.py` `combine_answer()`: 되묻기 답을 앞 명령과 합칠 때 상자만 답하면 뒤에 잇고, "전부"·"두 개"·"정상 병" 처럼 대상·개수만 답하면 앞 명령의 칸·상자를 물려받는다. `chat.ChatSession.rules_command` 가 이것을 쓴다. 장면 질문은 열린 대화와 무관하게 답한다.
+- 시험: `selftest_agent.py` 71/71 통과(규칙 문형 14개·sure·combine·info 추가). `agent.py --sim --confirm` 대화 9 turn 과 `agent_ui.py --sim --autotest` 통과(규칙 파서만으로 처리, "저쪽 어딘가" 만 LLM 으로 넘어감). 실물 팔 미시험.
 - 변경: `vla_agent/agent_config.json` 의 `llm.timeout_ollama_s` 20→60 초. SSH 터널의 Windows Ollama(qwen2.5:3b)는 호출당 7~20 초라 20 초 제한에서 절반 이상이 규칙 파서로 넘어갔다. `--sim --confirm` 대화 시험(2026-12-07): 3B 모델은 없는 물체 id 를 지어내거나 칸(P1/P2)을 혼동해 검증기가 막았고, 되묻기 답("왼쪽")을 앞 명령과 잇지 못해 4회 되묻기로 대화가 닫혔다. 팔은 움직이지 않았다. 대화형 시연에는 Claude 또는 7B 이상 모델을 권장.
 
 ### 추가

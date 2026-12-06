@@ -482,6 +482,8 @@ class Agent(object):
             return "질문: " + plan["question"]
         if plan["status"] == "refuse":
             return "거부: " + plan["reason"]
+        if plan["status"] == "info":
+            return plan["report"]
         done, failed = {}, []
         for r in results:
             if r.get("skill") == "go_home":

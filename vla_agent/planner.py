@@ -51,15 +51,35 @@ ALIAS_DEFECT = [("뚜껑 없는", "defect_cap"), ("뚜껑없는", "defect_cap"),
                 ("얼룩 묻은", "defect_stain"), ("얼룩", "defect_stain")]
 STATUS_WORDS = [("정상품", "normal"), ("정상 제품", "normal"), ("정상", "normal"), ("양품", "normal"), ("멀쩡한", "normal"),
                 ("불량품", "defect"), ("불량 제품", "defect"), ("불량", "defect"), ("결함품", "defect"), ("결함", "defect"), ("하자", "defect")]
-BOX_WORDS = [("왼쪽", "left"), ("좌측", "left"), ("왼", "left"), ("left", "left"), ("오른쪽", "right"), ("우측", "right"), ("오른", "right"), ("right", "right")]
+BOX_WORDS = [("왼쪽", "left"), ("왼편", "left"), ("좌측", "left"), ("왼", "left"), ("left", "left"),
+             ("오른쪽", "right"), ("오른편", "right"), ("우측", "right"), ("오른", "right"), ("right", "right")]
+BOX_NOUNS = ["상자", "박스", "통", "바구니", "칸", "쪽", "편", "box"]
+# "오른쪽 말고 왼쪽에" 처럼 상자 하나를 부정하는 말: 부정한 상자는 지운다
+BOX_NEG_RE = re.compile(r"(왼쪽|왼편|좌측|오른쪽|오른편|우측)\s*(?:상자|박스|통|바구니)?\s*(?:에|으로|로|은|는|이|가)?\s*(?:말고|빼고|아니고|아니라|이\s*아니라|가\s*아니라|이\s*아닌|이\s*아니고)")
+PRONOUN_WORDS = ["그거", "그것", "이거", "이것", "저거", "저것", "요거", "그 물체", "그 물건", "이 물체", "그걸", "이걸", "저걸", "얘", "걔"]
+# 장면을 묻는 말 (옮기라는 말이 아님) → status "info" 로 장면 요약을 돌려준다
+QUESTION_RE = re.compile(r"(뭐가\s*있|무엇이\s*있|뭐\s*있|뭐뭐|몇\s*개|보여\s*줘|보여줘|알려|목록|상태\s*(알|말|좀|보)|어떤\s*물체|무슨\s*물체|무엇무엇|뭐야|뭐니|뭐냐|있어\s*\?|있나|있니|있습니까|있나요|있어요\s*\?)")
 ORDER_SPLIT = ["먼저", "그다음에", "그 다음에", "그다음", "그 다음", "다음에", "다음으로", "그리고 나서", "그런 다음", "그리고", "마지막으로", "마지막에", "마지막엔",
                "그 후에", "그후에", "이어서", ",", ".", "。"]
 NUM_WORDS = {"한": 1, "하나": 1, "한개": 1, "두": 2, "둘": 2, "세": 3, "셋": 3, "네": 4, "넷": 4, "다섯": 5, "여섯": 6}
-ALL_WORDS = ["전부", "모두", "모든", "다 ", "다,", "싹", "전체"]
+ALL_WORDS = ["전부", "모두", "모든", "다 ", "다,", "싹", "전체", "다른 것도", "다른것도", "통째로", "몽땅", "죄다"]
 REST_WORDS = ["나머지", "남은", "남아 있는", "남아있는"]
 ONLY_WORDS = ["하나만", "한 개만", "한개만", "1개만"]
 EXCLUDE_WORDS = ["빼고", "제외하고", "제외한", "말고", "빼놓고", "제외"]
-MOVE_WORDS = ["넣어", "넣고", "옮겨", "옮기", "놓아", "놓고", "놔", "치워", "정리", "버려", "버리", "모아", "분류", "담아", "담고", "보내", "이동", "넣", "옮"]
+MOVE_WORDS = ["넣어", "넣고", "옮겨", "옮기", "놓아", "놓고", "놔", "치워", "치우", "정리", "버려", "버리", "모아", "분류", "담아", "담고", "보내", "이동",
+              "집어", "주워", "가져", "가져다", "두고", "둬", "두어", "처리", "꺼내", "빼서", "빼내", "넣", "옮", "놓", "집"]
+CONJ_WORDS = ["와", "과", "랑", "이랑", "하고", "및", "또", "그리고", "도"]
+# 규칙 파서가 '안다' 고 보는 그 밖의 낱말 (뜻을 바꾸지 않는 조사·높임·채움말). sure() 가 남은 글을 셀 때 지운다
+FILLER_WORDS = ["아니라", "아니고", "아닌", "아니면", "작업대", "매트", "테이블", "책상", "위에 있는", "위에", "있는", "있으면", "있다면", "보이면", "거를", "거는", "것을", "것은", "것들", "것", "거", "걸", "건",
+                "물체", "물건", "제품", "애들", "녀석", "놈", "개", "병", "잔", "장", "마리",
+                "해 주세요", "해주세요", "해 줘", "해줘", "해 줄래", "해줄래", "해 볼래", "해볼래", "해라", "하자", "할래", "하세요", "하라", "해", "주세요", "줘", "줄래", "주라",
+                "좀", "제발", "빨리", "천천히", "조심해서", "조심히", "살짝", "그냥", "일단", "우선", "지금", "이번엔", "이번에는", "이제", "다시", "또",
+                "순서대로", "차례로", "차례대로", "한 번에", "한번에", "각각", "따로", "함께", "같이", "전체적으로", "모두", "다 ", "다", "그 ", "이 ", "저 ",
+                "쪽으로", "쪽에", "에다가", "에다", "으로", "에는", "에서", "에게", "로", "에", "을", "를", "은", "는", "이", "가", "의", "만", "도", "까지", "부터", "처럼",
+                "요", "네", "아", "어", "음", "응", "ㅇㅇ", "ok", "yes", "please"]
+# 위치·비교 표현: 규칙 파서는 못 다루므로 보이면 LLM 에 묻는다
+UNSURE_RE = re.compile(r"(뒤|앞|옆|아래|밑|사이|근처|가장|제일|큰\s|작은|가까|멀리|먼\s|높은|낮은|긴\s|짧은|비슷|같은 것|똑같)")
+JOSA_RE = re.compile(r"(?<=[가-힣0-9a-z])(이랑|으로|에다가|에다|에서|에는|에게|까지|부터|처럼|들|을|를|은|는|이|가|의|만|도|에|로|와|과|랑|야|요)(?=\s|$|[,.!?])")
 HOME_WORDS = ["기본 자세", "원위치", "홈으로", "관측 자세", "집으로"]
 CELL_RE = re.compile(r"(?<![a-z])p\s*-?\s*([1-9])(?![0-9])|([1-9])\s*번\s*(?:칸|구역|자리)")   # "P3", "p 3", "3번 칸"
 
@@ -70,6 +90,8 @@ def josa(word, with_batchim, without):
     ch = w[-1] if w else ""
     if "가" <= ch <= "힣":
         return word + (with_batchim if (ord(ch) - 0xAC00) % 28 else without)
+    if ch.isdigit():                                          # 비타500 → 오 → 받침 없음
+        return word + (with_batchim if ch in "01367" else without)
     return word + with_batchim + "(" + without + ")"
 
 
@@ -380,7 +402,7 @@ def _count(clause):
     if m:
         return int(m.group(1)), "n"
     for w, n in (("하나", 1), ("둘", 2), ("셋", 3), ("넷", 4)):
-        if re.search(w + r"(?![가-힣])", low) or re.search(w + r"(는|은|를|만|도)", low):
+        if re.search(w + r"(?![가-힣])", low) or re.search(w + r"(는|은|를|만|도|랑|이랑|와|과|하고|씩)", low):
             return n, "n"
     for w, n in (("한", 1), ("두", 2), ("세", 3), ("네", 4), ("다섯", 5), ("여섯", 6)):
         if re.search(w + r"\s*(개|병|잔|장|마리)", low):
@@ -457,9 +479,54 @@ def _matches(o, t):
     return False
 
 
+def normalize(text):
+    """규칙 파서가 읽기 전 손질: 부정한 상자("오른쪽 말고")는 지운다. 그 외는 그대로."""
+    return BOX_NEG_RE.sub(" ", text or "")
+
+
+def is_question(text):
+    """장면을 묻는 말인가 (옮기라는 말·상자 낱말이 없고 물음 꼴)"""
+    low = (text or "").lower()
+    if parse_box(low) is not None or any(w in low for w in MOVE_WORDS if len(w) >= 2):
+        return False
+    return bool(QUESTION_RE.search(low))
+
+
+def has_pronoun(text):
+    low = (text or "").lower()
+    return any(w in low for w in PRONOUN_WORDS)
+
+
+def parse_targets(clause):
+    """절 → [Target]. "건전지 하나랑 큐브 두 개" 처럼 품목마다 개수가 붙으면 품목별로 나눈다. 아니면 parse_target 하나."""
+    t = parse_target(clause)
+    if len(t.classes) < 2 or t.defects:
+        return [t]
+    low = normalize(clause).lower()
+    pos = [(i, v) for i, w, v in _find_words(low, ALIAS_CLASS)]
+    if len(pos) < 2:
+        return [t]
+    segs = []
+    for k, (i, v) in enumerate(pos):
+        end = pos[k + 1][0] if k + 1 < len(pos) else len(low)
+        seg = low[i:end]
+        for m in sorted(CELL_RE.finditer(seg), key=lambda m: -m.start()):
+            seg = seg[:m.start()] + " " + seg[m.end():]
+        segs.append((v, _count(seg)))
+    if not any(m in ("n", "only") for _, (c, m) in segs):
+        return [t]
+    out = []
+    for v, (c, m) in segs:
+        if v in [o.classes[0] for o in out]:
+            continue
+        out.append(Target([v], t.status, set(), c if m in ("n", "only") else None,
+                          m if m in ("n", "only") else ("all" if t.mode == "all" else "default"), t.exclude, set(t.cells)))
+    return out
+
+
 def parse_target(clause):
     """절 → Target (대상 낱말이 없으면 classes/status/defects 가 모두 빔)"""
-    low = clause.lower()
+    low = normalize(clause).lower()
     exclude = None
     for w in EXCLUDE_WORDS:
         i = low.find(w)
@@ -525,50 +592,72 @@ class RulePlanner(object):
     def plan(self, command, scene):
         out = self._plan(command, scene)
         if "understanding" not in out:
-            names = [self._name(parse_target(cl)) for cl in _split_clauses(command)]
+            names = [self._name(t) for cl in _split_clauses(normalize(command)) for t in parse_targets(cl)]
             names = [n for n in names if n]
             out["understanding"] = ("대상: " + ", ".join(names)) if names else "대상을 알아듣지 못했습니다"
         return out
 
     def _plan(self, command, scene):
         objs = [o for o in scene["objects"]]
-        text = command.strip()
+        text = normalize(command).strip()
         low = text.lower()
         if any(w in low for w in HOME_WORDS) and not _find_words(low, ALIAS_CLASS):
-            return {"status": "ok", "steps": [{"skill": "go_home"}], "report": "기본 자세로 돌아갑니다"}
+            return {"status": "ok", "steps": [{"skill": "go_home"}], "report": "기본 자세로 돌아갑니다", "understanding": "기본 자세로 돌아간다"}
+        if is_question(low):
+            return {"status": "info", "steps": [], "report": "작업대: " + summary(objs), "understanding": "작업대에 무엇이 있는지 묻는 말"}
         if re.search(r"쌓|위에 올|던지|밖에|바닥에|뒤집|세워", low):
             return {"status": "refuse", "steps": [], "reason": "할 수 없는 동작입니다. 왼쪽·오른쪽 상자에 넣는 것만 할 수 있습니다"}
         clauses = _split_clauses(text)
         steps, used, report = [], set(), []
         last_box = None
         pending = []            # 상자 낱말이 없는 절은 뒤 절의 상자를 따른다 ("A 와 B 를 왼쪽에")
+        box_ahead = None        # 상자가 대상보다 먼저 나온 절 ("왼쪽에 건전지 넣어"): 다음 대상에 붙인다
+        last_t = None           # 바로 앞 대상: 개수만 있는 절("하나는 오른쪽에")이 물려받는다
         for cl in clauses:
             box = parse_box(cl)
-            t = parse_target(cl)
-            has_target = bool(t.classes or t.status or t.defects or t.cells or t.mode in ("all", "rest"))
+            ts = parse_targets(cl)
+            if len(ts) == 1 and ts[0].mode in ("n", "only") and not (ts[0].classes or ts[0].status or ts[0].defects or ts[0].cells) and last_t is not None:
+                t0 = ts[0]
+                ts = [Target(list(last_t.classes), last_t.status, set(last_t.defects), t0.count, t0.mode, last_t.exclude, set(last_t.cells))]
+            has_target = any(t.classes or t.status or t.defects or t.cells or t.mode in ("all", "rest") for t in ts)
             if has_target:
-                pending.append((t, cl))
+                pending.extend((t, cl) for t in ts)
+                if any(t.classes or t.status or t.defects or t.cells for t in ts):
+                    last_t = ts[-1]
             if box is None:
-                continue
+                if pending and box_ahead is not None:
+                    box = box_ahead
+                else:
+                    continue
             if not pending:
-                return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s 상자에 넣을까요?" % ("왼쪽" if box == "left" else "오른쪽")}
+                box_ahead = box
+                continue
             for t2, cl2 in pending:
                 r = self._apply(t2, box, objs, used, steps, cl2)
                 if r is not None:
                     return r
                 report.append(self._say(t2, box, objs, used))
-            pending = []
+            pending, box_ahead = [], None
             last_box = box
+        if box_ahead is not None and not steps and not pending:
+            return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s 상자에 넣을까요?" % ("왼쪽" if box_ahead == "left" else "오른쪽")}
         if pending:
             if last_box is None:
                 has = any(t.classes or t.status or t.defects or t.cells for t, _ in pending)
+                if has:                                      # 상자를 묻기 전에 대상이 작업대에 있는지 먼저 본다 ("지우개를 치워" 인데 지우개가 없으면 바로 거부)
+                    missing = [t for t, _ in pending if (t.classes or t.status or t.defects or t.cells) and not any(o["id"] not in used and t.match(o) for o in objs)]
+                    if missing and len(missing) == sum(1 for t, _ in pending if t.classes or t.status or t.defects or t.cells):
+                        return {"status": "refuse", "steps": [], "reason": "작업대에 %s 없습니다" % josa(self._name(missing[0]), "이", "가")}
                 what = self._what(pending[0][0]) if has else "어떤 물체를"
                 return {"status": "clarify", "steps": [], "question": "%s 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?" % what}
             for t2, cl2 in pending:
                 r = self._apply(t2, last_box, objs, used, steps, cl2)
                 if r is not None:
                     return r
+                report.append(self._say(t2, last_box, objs, used))
         if not steps:
+            if has_pronoun(low):
+                return {"status": "clarify", "steps": [], "question": "'그거' 가 어느 물체인지 모릅니다. 물체 이름이나 칸(P1~P6)으로 말해 주세요."}
             return {"status": "clarify", "steps": [], "question": "어떤 물체를 어느 상자(왼쪽/오른쪽)에 넣을까요?"}
         if len(steps) > MAX_STEPS:
             return {"status": "refuse", "steps": [], "reason": "한 번에 %d개까지만 옮길 수 있습니다 (요청 %d개)" % (MAX_STEPS // 2, len(steps) // 2)}
@@ -629,25 +718,98 @@ class RulePlanner(object):
 def mentioned_ids(command, scene):
     """명령이 지목한 물체 id 집합. 품목·상태·불량 낱말이 하나도 없으면(전부·나머지·그거) None = 제한 없음."""
     ids, specific = set(), False
-    for cl in _split_clauses(command):
-        t = parse_target(cl)
-        if t.classes or t.status or t.defects or t.cells:
-            specific = True
-            for o in scene["objects"]:
-                if t.match(o):
-                    ids.add(o["id"])
-        elif t.mode in ("all", "rest"):
-            return None
+    for cl in _split_clauses(normalize(command)):
+        for t in parse_targets(cl):
+            if t.classes or t.status or t.defects or t.cells:
+                specific = True
+                for o in scene["objects"]:
+                    if t.match(o):
+                        ids.add(o["id"])
+            elif t.mode in ("all", "rest"):
+                return None
     return ids if specific else None
 
 
-# ------------------------------------------------------------------ 계획 (LLM → 규칙)
+def sure(command):
+    """규칙 파서가 명령을 다 알아들었다고 볼 수 있나: 아는 낱말(품목·상태·불량·상자·개수·순서·칸·동작·조사·채움말)을 지우고 남은 글이 없으면 True.
+    남은 글이 있으면 모르는 표현이 있다는 뜻이므로 LLM 에 묻는다. 반환 (sure, 남은 글)."""
+    low = normalize(command).lower()
+    if is_question(low):
+        return True, ""
+    m = UNSURE_RE.search(low)
+    if m:
+        return False, m.group(1).strip()
+    low = CELL_RE.sub(" ", low)
+    words = []
+    for tbl in (ALIAS_CLASS, ALIAS_DEFECT, STATUS_WORDS, BOX_WORDS):
+        words += [w for w, _ in tbl]
+    for lst in (BOX_NOUNS, ORDER_SPLIT, list(NUM_WORDS.keys()), ALL_WORDS, REST_WORDS, ONLY_WORDS, EXCLUDE_WORDS, MOVE_WORDS, HOME_WORDS,
+                PRONOUN_WORDS, CONJ_WORDS, FILLER_WORDS, ["하나", "둘", "셋", "넷"]):
+        words += list(lst)
+    table = [(w, 1) for w in set(words) if len(w.strip()) >= 2]      # 한 글자 낱말은 다른 낱말 속 글자를 지울 수 있어 빼고, 조사는 JOSA_RE 로
+    for i, w, _ in sorted(_find_words(low, table), key=lambda t: -t[0]):
+        low = low[:i] + " " + low[i + len(w):]
+    low = re.sub(r"\d+", " ", low)
+    low = JOSA_RE.sub(" ", low)
+    rest = re.sub(r"[\s,.!?~·…()\[\]\"'`-]+", " ", low).strip()
+    rest = " ".join(w for w in rest.split() if len(w) >= 2)
+    return (not rest), rest
+
+
+def combine_answer(prev, answer):
+    """되묻기의 답을 앞 명령과 합쳐 규칙 파서가 읽을 한 글로 만든다.
+    - 답이 상자만("왼쪽", "그거 오른쪽에"): 앞 명령 + 답.
+    - 답이 대상만("건전지", "전부", "두 개"): 앞 명령의 칸·상자를 붙여 답을 명령으로 (앞 명령의 대상은 답이 대신한다).
+    - 답에 대상과 상자가 다 있으면 답을 명령으로 보되 앞 명령의 칸을 물려받는다."""
+    prev, answer = normalize(prev).strip(), normalize(answer).strip()
+    a_box = parse_box(answer)
+    a_ts = parse_targets(answer)
+    a_has = any(t.classes or t.status or t.defects or t.cells or t.mode in ("all", "rest", "n", "only") for t in a_ts)
+    if not a_has:
+        return (prev + " " + answer).strip()
+    p_cells, p_box = set(), None
+    for cl in _split_clauses(prev):
+        for t in parse_targets(cl):
+            p_cells |= t.cells
+        b = parse_box(cl)
+        if b is not None:
+            p_box = b
+    if not any(t.classes or t.status or t.defects or t.cells for t in a_ts):     # 개수·전부·나머지만: 앞 명령의 상자 낱말 앞에 끼운다
+        bw = _find_words(prev, BOX_WORDS)
+        if bw:
+            i = bw[0][0]
+            return (prev[:i] + answer + " " + prev[i:]).strip()
+        return (prev + " " + answer).strip()
+    a_cells = set()
+    for t in a_ts:
+        a_cells |= t.cells
+    head = (" ".join(sorted(p_cells)) + " ") if (p_cells and not a_cells) else ""
+    tail = (" %s에" % ("왼쪽" if p_box == "left" else "오른쪽")) if (a_box is None and p_box is not None) else ""
+    return (head + answer + tail).strip()
+
+
+# ------------------------------------------------------------------ 계획 (규칙 → LLM, 2026-12-07 순서 바꿈)
 def plan(command, scene, cfg=None, log=None, feedback=None, history=None, rules_command=None):
     """계획 한 번. 반환 (출력 dict, 정보 dict: source, model, latency_s, error).
-    history: 이번 대화의 앞 turn [(사용자 글, 응답 dict)] (LLM 에 그대로). rules_command: 규칙 파서가 읽을 글(앞 명령 + 답을 이은 것, 없으면 command)."""
+    history: 이번 대화의 앞 turn [(사용자 글, 응답 dict)] (LLM 에 그대로). rules_command: 규칙 파서가 읽을 글(앞 명령 + 답을 이은 것, 없으면 command).
+    순서(cfg llm.order 또는 DOFBOT_LLM_ORDER): "rules_first"(기본) 는 규칙 파서가 명령을 다 알아들었으면(sure) 그 결과를 쓰고, 모르는 낱말이 남을 때만
+    LLM 을 부른다. "llm_first" 는 이전 방식(LLM → 실패하면 규칙). 재계획(feedback)은 규칙 결과가 검증에 걸린 경우이므로 항상 LLM 에 묻는다."""
     info = {"source": None, "model": None, "latency_s": 0.0, "error": None}
     l = (cfg or {}).get("llm") or {}
     use_llm = (l.get("backend", "cloud") != "rules")
+    order = os.getenv("DOFBOT_LLM_ORDER") or l.get("order", "rules_first")
+    rc = rules_command or command
+    if use_llm and order == "rules_first" and not feedback:
+        ok, rest = sure(rc)
+        if ok:
+            t0 = time.time()
+            out = RulePlanner().plan(rc, scene)
+            info.update(source="rules", model="rules", latency_s=time.time() - t0)
+            if log:
+                log("규칙 파서(확실): %s" % json.dumps(out, ensure_ascii=False)[:200])
+            return out, info
+        if log:
+            log("규칙 파서가 모르는 말 %r → LLM 에 묻는다" % rest)
     if use_llm and backend(cfg) is not None:
         msgs = messages(command, scene, history)
         if feedback:

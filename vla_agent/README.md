@@ -56,8 +56,18 @@ python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 a
 | 계획 상태 | 로봇의 말 | 그다음 |
 |---|---|---|
 | ok | `이해한 내용: …` + `계획: 1. 건전지 [battery_1 · P2] → 왼쪽 상자 …` (+ 건너뛰는 단계와 이유) | 바로 구동. '계획 확인 후 실행'(`--confirm`, `chat.confirm`)이 켜져 있으면 `실행할까요? (네 / 아니오)` 뒤에 '네/응/실행'이면 구동, '아니/취소'면 취소 |
-| clarify | `이해한 내용: …` + `질문: …` | 다음 글을 그 질문의 답으로 본다. LLM 에는 앞 turn 이 `history` 로, 규칙 파서에는 앞 명령 + 답을 이은 글("지우개를 치워 왼쪽")로 간다. 4번 이어도 계획이 안 나오면 닫는다. '아니'면 취소 |
+| clarify | `이해한 내용: …` + `질문: …` | 다음 글을 그 질문의 답으로 본다. LLM 에는 앞 turn 이 `history` 로, 규칙 파서에는 `planner.combine_answer` 로 합친 글(상자만 답하면 앞 명령 뒤에 잇고, "전부"·"두 개"·"정상 병" 처럼 대상만 답하면 앞 명령의 칸·상자를 물려받음)로 간다. 4번 이어도 계획이 안 나오면 닫는다. '아니'면 취소 |
 | refuse | `할 수 없습니다: …` | 대화를 닫는다 |
+| info | `작업대: 건전지 2개(P1, P2), …` | "뭐가 있어?"·"몇 개 있어" 같은 장면 질문의 답(규칙 파서). 팔은 움직이지 않고 열린 대화는 그대로 둔다 |
+
+**규칙 우선 (2026-12-07).** 시연 영역이 닫혀 있어(품목 6종, 칸 P1~P6, 상자 둘) 규칙 파서가 명령의 낱말을 다 알면(`planner.sure`) 그 결과를 쓰고 LLM 은 부르지 않는다.
+품목·상태·불량·상자·개수·순서·칸·동작 낱말과 조사·채움말("좀", "빨리", "해 줘")을 지우고 남는 글이 있을 때, 또는 위치·비교 표현("뒤에", "가장 큰")이 보일 때만 LLM 에 묻는다.
+검증에 걸려 재계획할 때도 LLM 에 묻는다. `llm.order`(`rules_first` 기본 / `llm_first` 이전 방식) 또는 `DOFBOT_LLM_ORDER` 로 바꾼다.
+Ollama qwen2.5:3b 는 호출당 7~55초가 걸리고 칸·history 를 잘 못 따라가서(2026-12-07 시험) 이 순서로 바꿨다.
+
+규칙 파서가 읽는 문형(2026-12-07 보강): 상자가 먼저 오는 어순("왼쪽에 건전지 넣어"), 품목별 개수("건전지 하나랑 큐브 두 개"), 상자 부정("오른쪽 말고 왼쪽에"),
+개수만 있는 절의 대상 물려받기("건전지 하나 왼쪽에 넣고 하나는 오른쪽에"), 동의어(왼편·바구니·통, 집어·둬·가져다), 대명사("그거"는 대화 안에서만 뜻이 있고 혼자 오면 되묻기),
+상자를 묻기 전에 대상이 없으면 바로 거부("지우개를 치워" 인데 지우개가 없음). 사례는 `selftest_agent.py` 의 `test_rules` 에 있다.
 
 - 실제 팔(`--execute`)에서는 메시지를 보낼 때마다 확인 창이 뜬다(관측 자세로 가는 것도 팔 이동이므로). 취소 답('아니')만 창 없이 보낸다.
 - 칸 이름으로 지목할 수 있다: "P3 에 있는 거 오른쪽에", "3번 칸 물체 전부 왼쪽에", "P1 건전지를 왼쪽에". 칸은 `agent_config.json` `cells`(매트 mm 사각형)이고 장면 JSON 의 `cell` 로 LLM 에 간다.
@@ -73,7 +83,7 @@ python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 a
 - 화면의 '마이크' 단추: 누르면 녹음(최대 `max_s` 초), 다시 누르면 끝내고 인식한 글을 입력 칸에 넣는다(`auto_send` 면 바로 보냄). `voice.enabled` 가 false 면 안내만 한다.
 - 장치 확인: `python3 voice_input.py --list` (2026-12-06: USB 카메라의 마이크 `plughw:2,0` 이 보임. `device` 를 그 값으로 두면 된다), `python3 voice_input.py --record 3` 으로 녹음·인식 시험.
 - Ctrl+C 는 정지 요청: 읽은 위치에 멈춘다.
-- LLM 백엔드 둘 중 하나. 없거나 `llm.timeout_s`(6초)를 넘기거나 JSON 이 아니면 규칙 파서로 넘어가고 기록에 `plan_source` 로 남는다. `--no-llm` 이면 처음부터 규칙 파서.
+- LLM 백엔드 둘 중 하나. 기본은 규칙 우선(`llm.order: rules_first`, 위 '대화형 명령')이라 규칙 파서가 모르는 말일 때만 LLM 을 부른다. 없거나 `llm.timeout_s`(6초)를 넘기거나 JSON 이 아니면 규칙 파서로 넘어가고 기록에 `plan_source` 로 남는다. `--no-llm` 이면 처음부터 규칙 파서.
   - **Claude (Messages API 직접 호출)**: `export ANTHROPIC_API_KEY="sk-ant-..."` 만 있으면 된다. 모델 기본 `claude-opus-5-5`(`DOFBOT_LLM_MODEL` 로 바꿈), 생각 깊이 `llm.effort`(기본 low: 빨리 답해야 함).
     Jetson Python 3.6 에는 공식 SDK 가 설치되지 않아 urllib 로 직접 보낸다. `stop_reason` 이 `refusal` 이면 규칙 파서로 넘어간다.
   - **OpenAI 호환 chat/completions**(로컬 Ollama·다른 서버): `DOFBOT_LLM_URL`(전체 주소, HTTPS 또는 로컬 HTTP), `DOFBOT_LLM_MODEL`, 필요하면 `DOFBOT_LLM_KEY`.
@@ -99,7 +109,7 @@ Jetson Nano(RAM 4 GB, CPU 전용, Ollama arm64 배포판 1.7 GB)에서는 YOLO �
    python3 agent_ui.py                              # 시작 때 11435 를 자동으로 찾는다. Claude 키가 있으면 Claude 가 우선이므로 화면 LLM 목록에서 Ollama 를 고른다
    DOFBOT_LLM_BACKEND=ollama python3 agent_ui.py     # 못 박을 때. 다른 모델이면 DOFBOT_LLM_MODEL=qwen2.5:7b 처럼
    ```
-- 응답 제한은 `llm.timeout_ollama_s`(20초, 환경 변수 `DOFBOT_LLM_TIMEOUT`). 넘기면 규칙 파서로 넘어간다. 3분 예산 안에서 계획에 쓸 수 있는 시간을 생각해 정한다.
+- 응답 제한은 `llm.timeout_ollama_s`(60초, 환경 변수 `DOFBOT_LLM_TIMEOUT`). 넘기면 규칙 파서로 넘어간다. 3분 예산 안에서 계획에 쓸 수 있는 시간을 생각해 정한다.
 - 작은 모델은 few-shot 이 많으면 느리고 적으면 틀린다. `llm_check.py --rounds 2` 로 캐시된 뒤 시간과 정확도를 보고 모델(1.5b/3b/7b)을 고른다.
 - Jetson 에 직접 설치하려면(권장하지 않음): `ollama-linux-arm64.tar.zst` 를 풀어 사용자 권한으로 `ollama serve` 를 띄우고 `qwen2.5:0.5b`·`1.5b` 만 가능하다. JetPack 4.6 에서는 GPU 를 쓰지 못한다.
 
@@ -107,7 +117,7 @@ Jetson Nano(RAM 4 GB, CPU 전용, Ollama arm64 배포판 1.7 GB)에서는 YOLO �
 
 1. **OBSERVE** `observe()`: 관측 자세 확인(아니면 `look_plan` 으로 이동) → (`--stereo` 또는 `stereo.enabled`) `stereo_bridge.scan` → `detect()`(`snapshot(3)`) → `apply_heights` → 장면 JSON.
    같은 클래스는 `battery_1, _2`(매트 Y 큰 순). `cells` 를 설정하면 P1~P6 같은 칸 이름이 붙는다.
-2. **PLAN** `plan()`: LLM → 실패 시 규칙 파서. 출력 `{"status": ok|clarify|refuse, "steps": [pick/place/go_home…], "question", "reason", "report"}`.
+2. **PLAN** `plan()`: 규칙 파서(낱말을 다 알 때) → 아니면 LLM → 실패 시 규칙 파서. 출력 `{"status": ok|clarify|refuse|info, "steps": [pick/place/go_home…], "question", "reason", "report"}`.
 3. **VALIDATE** `validate()`: `validator.validate`(형식·의미) → 물체마다 `plan_pick`(물리: clearance+상자 벽, 놓기 높이, 상자 자리 여유, plan_path, check_traj).
    형식·의미 오류는 이유를 붙여 LLM 에 한 번 재계획을 청하고, 그래도 안 되면 refuse.
    **물리 검사에 걸린 단계는 그 단계만 건너뛰고(이유 기록) 나머지를 실행한다.** 하나도 못 하면 refuse. (설계안은 전체 재계획이지만 부분 수행이 득점에 낫다고 보고 이렇게 했다.)

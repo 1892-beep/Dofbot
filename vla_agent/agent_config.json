@@ -40,6 +40,8 @@
     "effort": "low",
     "_ollama": "backend ollama: 로컬 Ollama(기본 http://127.0.0.1:11435, qwen2.5:3b = Windows Ollama 를 SSH -R 터널로 묶은 팀 규약). 응답 제한은 timeout_ollama_s",
     "timeout_ollama_s": 60.0,
+    "_order": "rules_first(기본): 규칙 파서가 명령의 낱말을 다 알면 그 결과를 쓰고(LLM 호출 없음), 모르는 낱말이 남을 때만 LLM 에 묻는다. llm_first: 이전 방식(LLM 먼저, 실패하면 규칙). 환경 변수 DOFBOT_LLM_ORDER 로도 바꿀 수 있다",
+    "order": "rules_first",
     "backend": "cloud",
     "fallback": "rules",
     "timeout_s": 6.0,

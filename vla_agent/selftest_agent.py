@@ -73,6 +73,20 @@ def test_rules():
         ("병 말고 나머지 정상품을 오른쪽에", [("battery_1", "right"), ("battery_2", "right"), ("paper_cup_1", "right"), ("wood_cube_1", "right")]),
         ("기본 자세로 돌아가", [(None, None)]),
         ("원목큐브와 종이컵을 왼쪽에 넣어", [("wood_cube_1", "left"), ("paper_cup_1", "left")]),
+        # 2026-12-07 정교화: 상자 먼저, 품목별 개수, 상자 부정, 채움말, 개수만 있는 절의 대상 물려받기, 동의어
+        ("왼쪽에 건전지 넣어", [("battery_1", "left"), ("battery_2", "left")]),
+        ("왼쪽 상자에 건전지 하나만 넣어 줘", [("battery_1", "left")]),
+        ("건전지 하나랑 큐브 하나를 왼쪽에", [("battery_1", "left"), ("wood_cube_1", "left")]),
+        ("건전지 2개와 컵 1개 오른쪽에", [("battery_1", "right"), ("battery_2", "right"), ("paper_cup_1", "right")]),
+        ("오른쪽 말고 왼쪽에 공 넣어", [("pingpong_ball_1", "left")]),
+        ("공은 오른쪽이 아니라 왼쪽에", [("pingpong_ball_1", "left")]),
+        ("건전지 하나 왼쪽에 넣고 하나는 오른쪽에", [("battery_1", "left"), ("battery_2", "right")]),
+        ("지금 건전지 빨리 오른쪽에 넣어 주세요", [("battery_1", "right"), ("battery_2", "right")]),
+        ("건전지 집어서 왼편 바구니에 둬", [("battery_1", "left"), ("battery_2", "left")]),
+        ("컵이랑 큐브 몽땅 오른쪽 통에", [("paper_cup_1", "right"), ("wood_cube_1", "right")]),
+        ("그거 왼쪽에 둬", "clarify"),
+        ("지우개를 치워", "refuse"),                                   # 상자를 묻기 전에 없는 물체는 거부
+        ("왼쪽에", "clarify"),
     ]
     bad = []
     for text, want in cases:
@@ -104,6 +118,13 @@ def test_rules():
     out = rp.plan("건전지 2개를 왼쪽 상자에 넣어", SCENE)
     check("규칙 파서: understanding 문장", "건전지" in out.get("understanding", "") and "왼쪽" in out["understanding"], out.get("understanding"))
     check("지목 집합: 칸 → 그 칸의 물체", PL.mentioned_ids("P3 전부 오른쪽에", cs) == {"vita500_1", "vita500_2"})
+    out = rp.plan("작업대에 뭐가 있어?", cs)
+    check("규칙 파서: 장면 질문 → info 요약", out["status"] == "info" and "건전지 2개" in out["report"] and "P1" in out["report"], out)
+    v, err = VL.validate(out, cs)
+    check("검증기: info 통과", err is None and v["status"] == "info")
+    comb = [PL.combine_answer(*pa) for pa in (("지우개를 치워", "왼쪽"), ("P3 거 오른쪽에", "정상 병"), ("P3 물체를 오른쪽에", "전부"), ("건전지 치워", "두 개 왼쪽"))]
+    got = [pairs(rp.plan(c, cs)) for c in comb]
+    check("대화 합치기: 상자만·대상만·전부·개수만 답", got == ["refuse", [("vita500_2", "right")], [("vita500_1", "right"), ("vita500_2", "right")], [("battery_1", "left"), ("battery_2", "left")]], list(zip(comb, got)))
 
 
 def test_validator():
@@ -251,7 +272,17 @@ class FakeLLM(object):
 def test_llm(cfg):
     f = FakeLLM()
     try:
-        lcfg = dict(cfg, llm=dict(cfg["llm"], url=f.url, model="fake", timeout_s=1.0))
+        lcfg = dict(cfg, llm=dict(cfg["llm"], url=f.url, model="fake", timeout_s=1.0, order="llm_first"))
+        # 규칙 우선(기본): 아는 낱말만 있는 명령은 LLM 을 부르지 않고, 모르는 낱말이 남으면 LLM 에 묻는다
+        rcfg = dict(cfg, llm=dict(cfg["llm"], url=f.url, model="fake", timeout_s=1.0))
+        f.answer = json.dumps({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_2"}, {"skill": "place", "box": "right"}], "report": "x"})
+        out, info = PL.plan("건전지 하나만 왼쪽에 넣어 줘", SCENE, rcfg)
+        check("규칙 우선: 아는 낱말만 → 규칙 파서, LLM 호출 없음", info["source"] == "rules" and VL.pairs(out) == [("battery_1", "left")] and len(f.calls) == 0, (info, len(f.calls)))
+        out, info = PL.plan("건전지 아무거나 하나 저쪽 어딘가에 놔", SCENE, rcfg)
+        check("규칙 우선: 모르는 낱말 → LLM", info["source"] == "llm" and len(f.calls) == 1 and VL.pairs(out) == [("battery_2", "right")], (info, len(f.calls)))
+        out, info = PL.plan("건전지를 왼쪽에", SCENE, rcfg, feedback="검증 오류")
+        check("규칙 우선: 재계획(feedback)은 LLM 에", info["source"] == "llm" and len(f.calls) == 2, (info, len(f.calls)))
+        f.calls[:] = []
         f.answer = json.dumps({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}], "report": "건전지 1개"})
         out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, lcfg)
         check("LLM: 응답을 그대로 계획으로", info["source"] == "llm" and VL.pairs(out) == [("battery_1", "left")], (info, out))
@@ -278,6 +309,10 @@ def test_llm(cfg):
         check("LLM: JSON 아님 → 규칙 파서", info["source"] == "rules")
         out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, dict(lcfg, llm=dict(lcfg["llm"], backend="rules")))
         check("backend rules: LLM 을 부르지 않음", info["source"] == "rules" and len(f.calls) == 5, len(f.calls))
+        su = [PL.sure(c)[0] for c in ("건전지 두 개 왼쪽 상자에 넣어 주세요", "P3 거 전부 오른쪽에", "오른쪽 말고 왼쪽에 공 넣어", "작업대에 뭐가 있어?", "그거 왼쪽에 둬")]
+        check("sure(): 아는 문형 5개", all(su), su)
+        su = [PL.sure(c)[0] for c in ("건전지 저쪽 어디로 보내", "탁구공 던져", "비타500 뒤에 있는 거 왼쪽에")]
+        check("sure(): 모르는 낱말 3개", not any(su), su)
         # 검증 실패 → 이유를 붙여 재계획 (feedback 이 마지막 메시지에 들어감)
         f.answer = json.dumps({"status": "ok", "steps": [{"skill": "pick", "object_id": "paper_cup_1"}, {"skill": "place", "box": "left"}]})
         out, info = PL.plan("건전지를 왼쪽에", SCENE, lcfg)
@@ -287,7 +322,7 @@ def test_llm(cfg):
         ok, dt = PL.warmup(lcfg)
         check("예열 호출", ok is True)
         # Claude Messages API 백엔드 (가짜 서버의 /v1/messages)
-        acfg = dict(cfg, llm=dict(cfg["llm"], backend="anthropic", url=f.url.replace("/v1/chat/completions", "/v1/messages"), model="claude-test", timeout_s=1.0))
+        acfg = dict(cfg, llm=dict(cfg["llm"], backend="anthropic", url=f.url.replace("/v1/chat/completions", "/v1/messages"), model="claude-test", timeout_s=1.0, order="llm_first"))
         os.environ["ANTHROPIC_API_KEY"] = "sk-test"
         try:
             f.answer = json.dumps({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}], "report": "r"})

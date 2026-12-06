@@ -556,7 +556,7 @@ class AgentUI(object):
         self.tree.delete(*self.tree.get_children())
         self.plan_src.set("계획: %s" % {"llm": "LLM", "rules": "규칙 파서"}.get(plan.get("source"), plan.get("source") or ""))
         if plan["status"] != "ok":
-            self.result_text.set(("질문: " + plan["question"]) if plan["status"] == "clarify" else ("거부: " + plan["reason"]))
+            self.result_text.set(("질문: " + plan["question"]) if plan["status"] == "clarify" else plan["report"] if plan["status"] == "info" else ("거부: " + plan["reason"]))
             return
         names = {o["id"]: o for o in (plan.get("scene") or {}).get("objects", [])}
         n = 0
