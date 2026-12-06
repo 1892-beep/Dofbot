@@ -433,6 +433,112 @@ def fit_cylinder(box, r0, r1, h, iters=25, use=(0, 1, 2), profile=None):
     return X, Y
 
 
+def _sil_pts(X, Y, r0, r1, h, profile=None, ring_mm=2.0):
+    """_cyl_pts 와 같되 실루엣 맞춤용으로 고리를 ring_mm 간격으로 촘촘히 찍는다 (36 방향)."""
+    import numpy as np
+    m = _mapper()
+    n = max(1, int(math.ceil(float(h) / ring_mm)))
+    zs = [h * k / float(n) for k in range(n + 1)]
+    if profile:
+        zs = sorted(set(zs) | set(float(z) for z, _ in profile if 0 <= z <= h))
+        rz = [(z, _profile_r(profile, z)) for z in zs]
+    else:
+        rz = [(z, r0 + (r1 - r0) * z / float(h)) for z in zs] if h > 0 else [(0.0, r0)]
+    pts = [[X + r * math.cos(t), Y + r * math.sin(t), z] for z, r in rz for t in _TH]
+    uv, _ = cv2.projectPoints(np.array(pts, float).reshape(-1, 1, 3), m.rvec, m.tvec, m.K, m.dist)
+    uv = uv.reshape(-1, 2)
+    w, hh = m.size
+    inside = (uv[:, 0] >= 0) & (uv[:, 0] <= w - 1) & (uv[:, 1] >= 0) & (uv[:, 1] <= hh - 1)
+    return uv, inside
+
+
+def fit_silhouette(mask, box, r0, r1, h, profile=None, use=(0, 1, 2, 3), iters=25, step_px=4):
+    """박스가 화면 가장자리에 걸려 쓸 변이 둘 미만일 때, 박스 대신 병의 색 실루엣(mask, 화면 전체 크기 bool)으로 축 (X, Y) 를 푼다.
+    잘리지 않은 쪽 변(use: 0 왼 1 오른 2 아래 3 위)에 대해, 실루엣의 행마다 그쪽 끝 x 와 모델(원기둥 단면을 투영한 점)의 같은 행 끝 x 가
+    맞게 하고, 아래·위가 잘리지 않았으면 실루엣의 맨 아래·위 행도 맞춘다. 변 하나만 남아도 행이 여럿이라(병목·어깨의 폭 변화가
+    거리를 정한다) 미지수 2개를 풀 수 있다. 반환 (X, Y, 잔차 RMS px) 또는 None(실루엣 없음·행 부족). 2026-12-06, 실물 영상 2장으로만 확인."""
+    import numpy as np
+    m = _mapper()
+    w, hh = m.size
+    ys, xs = np.nonzero(mask)
+    if len(xs) < 50:
+        return None
+    vmin, vmax = int(ys.min()), int(ys.max())
+    targets = []
+    for v in range(vmin, vmax + 1, step_px):
+        if not (EDGE_CUT_PX < v < hh - 1 - EDGE_CUT_PX):
+            continue
+        sel = xs[ys == v]
+        if len(sel) == 0:
+            continue
+        if 0 in use and sel.min() > EDGE_CUT_PX:
+            targets.append(("l", v, float(sel.min())))
+        if 1 in use and sel.max() < w - 1 - EDGE_CUT_PX:
+            targets.append(("r", v, float(sel.max())))
+    if 2 in use:
+        targets.append(("b", None, float(vmax)))
+    if 3 in use:
+        targets.append(("t", None, float(vmin)))
+    if len(targets) < 4:
+        return None
+
+    def resid(X, Y):
+        uv, inside = _sil_pts(X, Y, r0, r1, h, profile)
+        uv = uv[inside]
+        if len(uv) < 10:
+            return np.full(len(targets), 50.0)
+        out = []
+        for kind, v, val in targets:
+            if kind in ("l", "r"):
+                sel = uv[np.abs(uv[:, 1] - v) <= step_px]
+                if len(sel) == 0:
+                    out.append(float(np.abs(uv[:, 1] - v).min()))         # 그 행에 모델이 없음: 모델이 그 행까지 오도록 세로 간격을 잔차로
+                else:
+                    out.append((sel[:, 0].min() if kind == "l" else sel[:, 0].max()) - val)
+            elif kind == "b":
+                out.append(uv[:, 1].max() - val)
+            else:
+                out.append(uv[:, 1].min() - val)
+        return np.array(out)
+
+    # 실물 실루엣에는 병이 아닌 것(케이블·테이블·마커가 붙은 덩어리, 라벨 아래 어두운 유리가 빠진 행)이 30~40 % 섞일 수 있어
+    # 반복 재가중 최소제곱(코시 가중, c = 8 px)으로 푼다: 잔차가 큰 행은 가중이 1/(1+(r/c)^2) 로 줄어 결과를 끌지 못한다.
+    # 실물(2026-12-05 저장 화면 2장): 병목·어깨에서 모델과 ±15 px 물결이 남고 마커가 붙은 행이 −20 px 라 안쪽 비율이 45~55 % 다.
+    c = 8.0
+
+    def wls(X, Y, w):
+        rr = resid(X, Y)
+        for _ in range(iters):
+            if np.sqrt(np.sum(w * rr ** 2) / np.sum(w)) < 0.5:
+                break
+            d = 1.0
+            J = np.c_[(resid(X + d, Y) - rr) / d, (resid(X, Y + d) - rr) / d]
+            Jw = J * w[:, None]
+            JtJ = Jw.T.dot(J) + 1e-6 * np.eye(2)
+            step = np.clip(np.linalg.solve(JtJ, -Jw.T.dot(rr)), -25, 25)
+            best = None
+            for _k in range(5):
+                r2 = resid(X + step[0], Y + step[1])
+                if np.sum(w * r2 ** 2) < np.sum(w * rr ** 2):
+                    best = (X + step[0], Y + step[1], r2)
+                    break
+                step = step / 2.0
+            if best is None:
+                break
+            X, Y, rr = best
+        return X, Y, rr
+
+    X, Y = _fit_start(box, r0)
+    w = np.ones(len(targets))
+    for _round in range(4):
+        X, Y, rr = wls(X, Y, w)
+        w = 1.0 / (1.0 + (rr / c) ** 2)
+    inl = np.abs(rr) <= c
+    if inl.sum() < max(4, 0.35 * len(targets)):                # 행의 1/3 이상은 모델과 맞아야 믿는다
+        return float(X), float(Y), float(np.sqrt(np.mean(rr ** 2)))
+    return float(X), float(Y), float(np.sqrt(np.mean(rr[inl] ** 2)))
+
+
 def _cam_ground_xy():
     """카메라 바로 아래 점의 매트 좌표 (X, Y)"""
     import numpy as np
@@ -442,9 +548,9 @@ def _cam_ground_xy():
     return float(c[0]), float(c[1])
 
 
-def object_pose(box, spec):
+def object_pose(box, spec, mask=None):
     """검출 박스 -> dict(xy=로봇 좌표 (x, y), yaw=누운 원기둥의 축 방향 |yaw| (매트 X 축 기준 deg, 없으면 None), resid=맞춤 잔차 px 또는 None).
-    object_xy 와 같은 계산이고 맞춤 정보까지 돌려준다 (grasp_tune 화면용)."""
+    object_xy 와 같은 계산이고 맞춤 정보까지 돌려준다 (grasp_tune 화면용). mask 는 object_xy 와 같다."""
     from calib_bridge import mat_to_base
     if spec.get("ref") in ("lying", "box"):
         x0, y0, x1, y1 = box
@@ -465,11 +571,12 @@ def object_pose(box, spec):
                 best = (X, Y, yaw, res, H)
         X, Y, yaw, res, H = best
         return dict(xy=mat_to_base(X, Y), yaw=yaw, resid=res, h=H)
-    return dict(xy=object_xy(box, spec), yaw=None, resid=None)
+    return dict(xy=object_xy(box, spec, mask), yaw=None, resid=None)
 
 
-def object_xy(box, spec):
-    """검출 박스 -> 물체 중심축의 로봇 좌표 (x, y).
+def object_xy(box, spec, mask=None):
+    """검출 박스 -> 물체 중심축의 로봇 좌표 (x, y). mask(화면 전체 크기 bool, 물체의 색 실루엣)를 주면 박스가 가장자리에 걸려
+    쓸 변이 둘 미만일 때 실루엣으로 맞춘다 (fit_silhouette).
     누운 원기둥(ref="lying", 건전지): fit_lying 으로 가운데와 |yaw| 를 맞춘다.
     낮은 물체: 박스 중심을 높이 h/2 의 점으로 본다.
     키 큰 물체(ref="fit"): 원기둥 모델을 보정값으로 투영해 박스(좌·우·아랫변)가 맞는 축 위치를 찾는다. 카메라가 비스듬히 보면
@@ -484,7 +591,15 @@ def object_xy(box, spec):
     # 화면에 잘린 변은 물체의 실제 가장자리가 아니므로 뺀다. 한 변만 잘렸으면 남은 두 변으로 맞춘다
     # (2026-11-24 실물: 매트 (-80, 268) 의 비타500 이 왼쪽에 잘려 박스 중심 계산으로 (-72, 237) 이 나와 31 mm 못 미쳤다).
     use = [k for k, cut in enumerate(box_cut(box)[:3]) if not cut]
-    if len(use) < 2:                                           # 두 변 이상 잘리면 맞출 근거가 없음
+    if len(use) < 2:                                           # 두 변 이상 잘리면 박스로는 맞출 근거가 없음
+        if mask is not None:
+            use4 = [k for k, cut in enumerate(box_cut(box)) if not cut]
+            got = fit_silhouette(mask, box, spec["r"], spec.get("r_top", spec["r"]), spec["h"], spec.get("profile"), use=use4)
+            if got is not None and got[2] <= 8.0:
+                print("   [주의] %s 박스가 화면 가장자리 두 곳에 걸려 실루엣으로 맞춤 (안쪽 행 잔차 %.1f px, 변 %s)" % (spec.get("name", ""), got[2], use4))
+                return mat_to_base(got[0], got[1])
+            if got is not None:
+                print("   [주의] %s 실루엣 맞춤 잔차 %.0f px 로 커서 버림" % (spec.get("name", ""), got[2]))
         print("   [주의] %s 박스가 화면 가장자리 두 곳에 걸려 원기둥 맞춤 불가 - 박스 중심으로 대신 계산 (오차 큼)" % spec.get("name", ""))
         return pix2base(None, (x0 + x1) / 2.0, (y0 + y1) / 2.0, spec["h"] / 2.0)
     X, Y = fit_cylinder(box, spec["r"], spec.get("r_top", spec["r"]), spec["h"], use=use, profile=spec.get("profile"))

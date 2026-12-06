@@ -507,6 +507,33 @@ def refresh_pose(frame, cfg, log=None, min_gap=0.0):
     return moved
 
 
+def bottle_mask(frame, box, base, spec, lcfg):
+    """박스가 화면 좌·우 가장자리에 걸린 병이면 색 실루엣(lying._mask)을 화면 크기 bool 로 돌려준다 (object_xy 의 실루엣 맞춤용). 아니면 None."""
+    if frame is None or base != "vita500" or spec.get("ref") != "fit":
+        return None
+    P = load_pick()
+    cut = P.box_cut(box)
+    if sum(1 for c in cut[:3] if not c) >= 2:
+        return None
+    import lying
+    import numpy as np
+    got = lying._mask(frame, box, lcfg["color_thr"], lcfg["dark_thr"], lcfg["dark_sat"])
+    if got is None:
+        return None
+    mk, (x0, y0) = got
+    import cv2
+    # 병 위를 가로지르는 케이블 같은 가늘고 긴 가로 덩어리를 뗀다 (세로 열림: 높이 21 px 미만인 것은 사라짐. 병은 어디서나 그보다 높다)
+    mk = cv2.morphologyEx(mk.astype(np.uint8), cv2.MORPH_OPEN, np.ones((21, 1), np.uint8)).astype(bool)
+    # 잘리지 않은 쪽에서 덩어리가 박스 바깥 여백(pad 4 px)까지 닿는 행은 병이 아닌 것(테이블·케이블)이 이어진 행이다: 그 행은 뺀다
+    if not cut[0] and mk.shape[1] > 2:
+        mk[mk[:, 0], :] = False
+    if not cut[1] and mk.shape[1] > 2:
+        mk[mk[:, -1], :] = False
+    full = np.zeros(frame.shape[:2], bool)
+    full[y0:y0 + mk.shape[0], x0:x0 + mk.shape[1]] = mk
+    return full
+
+
 def analyse(dets, rules, cfg, frame=None, cache=None):
     """검출 목록 -> 물체 목록. 물체마다 판정(정상/결함), 품목, 좌표, 목적 상자, 집는 점, 비용(순서 기준)을 붙인다.
     frame 을 주면 병이 누웠는지 영상으로 판정해(lying.find) 누운 병은 몸통을 위에서 가로로 잡는 값으로 바꾼다.
@@ -541,7 +568,7 @@ def analyse(dets, rules, cfg, frame=None, cache=None):
             ly, xy = hit[0][2], hit[0][3]
         else:
             ly = lying.find(frame, o["box"], P._mapper(), lcfg) if base == "vita500" and frame is not None else None
-            xy = None if ly else P.object_xy(o["box"], spec)        # 원기둥 맞춤(병·컵)은 한 번에 수십 ms 걸린다
+            xy = None if ly else P.object_xy(o["box"], spec, bottle_mask(frame, o["box"], base, spec, lcfg))   # 원기둥 맞춤(병·컵)은 한 번에 수십 ms 걸린다
         fresh.append((cls, list(o["box"]), ly, xy))
         if ly:
             # 누운 병: 몸통(Ø45) 가운데를 위에서 잡는다. 손가락이 병 축에 수직으로 닫히게 손목을 돌린다
