@@ -39,7 +39,7 @@
     "_설명": "backend cloud: ANTHROPIC_API_KEY 가 있으면 Claude Messages API(모델 기본 claude-opus-5-5, DOFBOT_LLM_MODEL 로 바꿈), 아니면 DOFBOT_LLM_URL / DOFBOT_LLM_MODEL / DOFBOT_LLM_KEY 의 OpenAI 호환 chat/completions. anthropic / openai 로 못 박을 수도 있다(환경 변수 DOFBOT_LLM_BACKEND 도 같음). 없거나 timeout_s 를 넘으면 규칙 파서. rules 면 처음부터 규칙 파서. effort 는 Claude 의 생각 깊이(low/medium/high)",
     "effort": "low",
     "_ollama": "backend ollama: 로컬 Ollama(기본 http://127.0.0.1:11435, qwen2.5:3b = Windows Ollama 를 SSH -R 터널로 묶은 팀 규약). 응답 제한은 timeout_ollama_s",
-    "timeout_ollama_s": 20.0,
+    "timeout_ollama_s": 60.0,
     "backend": "cloud",
     "fallback": "rules",
     "timeout_s": 6.0,

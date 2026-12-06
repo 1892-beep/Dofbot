@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-07
+- 변경: `vla_agent/agent_config.json` 의 `llm.timeout_ollama_s` 20→60 초. SSH 터널의 Windows Ollama(qwen2.5:3b)는 호출당 7~20 초라 20 초 제한에서 절반 이상이 규칙 파서로 넘어갔다. `--sim --confirm` 대화 시험(2026-12-07): 3B 모델은 없는 물체 id 를 지어내거나 칸(P1/P2)을 혼동해 검증기가 막았고, 되묻기 답("왼쪽")을 앞 명령과 잇지 못해 4회 되묻기로 대화가 닫혔다. 팔은 움직이지 않았다. 대화형 시연에는 Claude 또는 7B 이상 모델을 권장.
 
 ### 추가
 - `vla_agent/chat.py`(신규), `agent.py`, `agent_ui.py`, `planner.py`, `validator.py`: 명령 입력을 대화 방식으로(사용자 요청 2026-12-06). 글 하나마다 `Agent.prepare`(관측·계획·검증)를 하고 로봇이 '이해한 내용'(LLM 출력의 새 항목 `understanding`, 규칙 파서도 만듦)과 계획(단계 목록·건너뛰는 단계와 이유)을 말한 뒤 구동(`Agent.finish`)한다. 되묻기(clarify)면 질문을 말하고 다음 글을 답으로 이어 계획한다(LLM 에는 앞 turn 을 `history` 로, 규칙 파서에는 앞 명령 + 답을 이은 글로. few-shot 에 대화 예 추가). 거부면 이유를 말하고 닫는다. '계획 확인 후 실행'(`chat.confirm`, `--confirm`)을 켜면 "실행할까요?" 에 '네/응/실행' 을 받아야 움직이고 '아니/취소' 면 취소한다. `run_command` 는 prepare + finish 로 동작이 같다. 화면은 명령 칸 대신 대화 칸(나/로봇 말풍선, 12~13 pt)·보내기·새 대화 단추이고 CLI 의 입력 반복도 같은 세션을 쓴다. 실제 팔에서는 메시지마다 확인 창(취소 답은 제외). 시험: `selftest_agent.py` 62/62(대화 7개 추가: 되묻기 → 답 → 구동, 거부, 확인 모드 네/아니오, 대기 중 네/아니오, history 메시지 구성), 실제 Claude(claude-opus-5-5)로 가상 장면 대화 7턴("지우개를 치워" → "왼쪽" → "네" 구동, P3 없음 거부, "P5 물체 전부" → "응" 구동) 정상, `agent_ui.py --sim --autotest "P1 과 P2 의 건전지를 왼쪽에 넣고 종이컵은 오른쪽에"` 종료 코드 0(Claude 계획 4.6초, 화면 캡처 확인). 실물 미시험.
