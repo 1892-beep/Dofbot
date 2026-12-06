@@ -58,6 +58,7 @@ DEFAULT_CONFIG = {
     "conf": 0.6,
     "marker_refresh": True,      # 촬영마다 화면의 매트 마커로 카메라 자세를 다시 푼다 (calib_bridge.refresh). false 면 저장 보정만 쓴다
     "cap_edge_px": 3,            # 병 박스 윗변이 화면 위 이 픽셀 안이면 뚜껑 판정 보류(정상 병으로 봄). 0 이면 모델 판정 그대로
+    "cap_look": {"enable": True, "max_bottles": 3, "settle_s": 1.0, "speed": 20.0},   # 보류된 병을 확인 자세에서 다시 보기 (cap_look.py)
     "order": {"w_near": 1.0, "w_box": 1.0},
     "retries": 1,                # 같은 물체를 놓쳤을 때 다시 시도하는 횟수
     "max_items": 12,
@@ -404,8 +405,16 @@ def merge(found, objects, conf, cap_edge, frame=None, cache=None):
     fresh = []
     for o in objects:
         o = dict(o)
-        if frame is not None and o["class"] in P.cap_check.BOTTLE_CLASSES and o["score"] >= conf:
+        hit = []
+        if o["class"] in P.cap_check.BOTTLE_CLASSES:
             hit = [c for c in (cache or []) if max(abs(a - b) for a, b in zip(c[0], o["box"])) <= LYING_CACHE_PX]
+        if frame is None and hit and cap_edge and o["class"] in ("vita500", "defect_cap"):
+            cap = hit[0][1]                                   # 뚜껑 확인 자세(cap_look)에서 정한 판정 (가상 장면 포함)
+            fresh.append((list(o["box"]), cap))
+            o["cap"] = cap
+            o["cap_unknown"] = cap["verdict"] == "unknown"
+            o["class"] = "defect_cap" if cap["verdict"] == "open" else ("vita500" if cap["verdict"] == "cap" else o["class"])
+        elif frame is not None and o["class"] in P.cap_check.BOTTLE_CLASSES and o["score"] >= conf:
             if hit:
                 cap = hit[0][1]
             else:
@@ -1473,6 +1482,10 @@ class VisionThread(threading.Thread):
         self.items, self.items_count, self.ms = [], -1, 0.0
         self._lying_cache = []
         self._cap_cache = []
+        self.cap_override = []       # (관측 자세 박스, 뚜껑 판정) - cap_look 이 확인 자세에서 정한 것. snapshot 의 merge 가 먼저 쓴다
+        self.refresh_off = False     # True 면 snapshot 에서 마커 자세 갱신을 하지 않는다 (확인 자세 촬영)
+        self.det = None
+        self.last_raw = []           # 마지막 snapshot 프레임의 검출기 원본 출력 (가상 장면의 참 클래스 확인용)
         self.ready = threading.Event()
         self.error = None
         self._req = queue.Queue()
@@ -1505,6 +1518,7 @@ class VisionThread(threading.Thread):
         det = None
         try:
             det = self.make_detector()
+            self.det = det
             self.events.put(("log", "검출 모델 준비됨: %s" % getattr(det, "label", "")))
         except Exception as exc:
             self.error = str(exc)
@@ -1531,11 +1545,14 @@ class VisionThread(threading.Thread):
                             if f is None:
                                 continue
                             frame = f
-                            merge(found, det.infer(f), self.cfg["conf"], self.cfg["cap_edge_px"], f if cap_on else None)
+                            raw = det.infer(f)
+                            self.last_raw = raw
+                            # cap_override 는 merge 가 cache 를 그 프레임 것으로 바꿔 쓰므로(cache[:] = fresh) 사본을 준다 - 확인 자세 판정은 분류가 끝날 때까지 남긴다
+                            merge(found, raw, self.cfg["conf"], self.cfg["cap_edge_px"], f if cap_on else None, list(self.cap_override) or None)
                         if frame is None:
                             reply.put(RuntimeError("카메라 프레임 없음"))
                         else:
-                            if refresh_pose(frame, self.cfg, lambda s: self.events.put(("log", s))):
+                            if not self.refresh_off and refresh_pose(frame, self.cfg, lambda s: self.events.put(("log", s))):
                                 self._lying_cache = []                     # 자세가 바뀌면 앞 프레임 좌표를 다시 쓰지 않는다
                             items = analyse(found, self.get_rules(), self.cfg, frame)
                             self.items, self.items_count = items, last
@@ -1730,6 +1747,28 @@ class SortWorker(threading.Thread):
             raise RuntimeError("관측 자세에 도착하지 못함: %s" % now)
         self.log("관측 자세 도착: %s" % now)
 
+    def _confirm_caps(self, items):
+        """뚜껑 판정을 보류한 병이 있으면 확인 자세에서 다시 보고(cap_look), 판정을 얻었으면 관측 자세에서 다시 검출한다.
+        얻은 판정은 vision.cap_override 에 남아 같은 자리의 병에 계속 쓰인다 (분류가 끝날 때까지)."""
+        try:
+            import cap_look
+            self.stage = "뚜껑 확인"
+            self.state()
+            got = cap_look.confirm(self.run_obj, self.vision, items, self.cfg, self.log, self.mode, self.tscale, self.speed)
+        except Stopped:
+            raise
+        except Exception as exc:
+            self.log("[주의] 뚜껑 확인 실패: %s (보류 그대로 진행)" % exc)
+            if not at_look(self.run_obj.angles()):
+                raise
+            return items
+        if not got:
+            return items
+        self.vision.cap_override.extend(got)
+        self.stage = "검출"
+        self.state()
+        return self._detect()
+
     def _detect(self):
         P = load_pick()
         self.vision.live = False
@@ -1776,10 +1815,12 @@ class SortWorker(threading.Thread):
         if self.mode == "dry":
             limit = 1                          # 실제 물체는 그대로 있으므로 하나만 가상으로 돌려 본다
         last, done = None, 0
+        self.vision.cap_override = []
         while True:
             self.stage = "검출"
             self.state()
             items = self._detect()
+            items = self._confirm_caps(items)
             self._verify(last, items)
             last = None
             if done >= limit:

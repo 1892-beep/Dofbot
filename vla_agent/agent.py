@@ -182,6 +182,23 @@ class Agent(object):
         self._pump()
         return items
 
+    def confirm_caps(self, items):
+        """뚜껑 판정을 보류한 병이 있으면 확인 자세에서 다시 본다 (l2_sort_v2/cap_look). 판정을 얻으면 관측 자세에서 다시 검출."""
+        import cap_look
+        try:
+            got = cap_look.confirm(self._need_run(), self.vision, items, self.cfg, self.log, self.mode, self.tscale, self.speed)
+        except C.Stopped:
+            raise
+        except Exception as exc:
+            self.log("[주의] 뚜껑 확인 실패: %s (보류 그대로 진행)" % exc)
+            if not C.at_look(self._need_run().angles()):
+                raise
+            return items
+        if not got:
+            return items
+        self.vision.cap_override.extend(got)
+        return self.detect()
+
     def observe(self, stereo=None):
         """관측 자세 확인 → 검출 → (스테레오 스캔) → 높이 덮어쓰기 → 장면 JSON"""
         run = self._need_run()
@@ -200,6 +217,7 @@ class Agent(object):
             if self.hm is None:
                 self.log("높이 맵 없음 → 클래스 상수(DIM) 높이로 진행")
         items = self.detect()
+        items = self.confirm_caps(items)
         SB.apply_heights(items, self.hm, self.cfg, self.log)
         self.items = items
         self.scene = PL.scene_from_items(items, self.cfg)

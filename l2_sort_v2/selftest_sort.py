@@ -119,12 +119,13 @@ def test_sim_full(cfg):
     w.request("sort", 12)
     wait_idle(w, events, 900)
     wrong = [o["cls"] for o in world.objs if not world.truth_ok(o["id"], rules)]
-    # 세워 둔 뚜껑 없는 병은 윗부분이 화면 밖이라 뚜껑 판정을 보류하고 정상 병으로 처리한다 (cap_edge_px, 알려진 제한)
-    check("가상 장면: 12개 중 11개 규칙대로, 세운 뚜껑 없는 병만 판정 보류로 우측", wrong == ["defect_cap"],
+    # 세워 둔 뚜껑 없는 병은 윗부분이 화면 밖이라 보류되지만, 뚜껑 확인 자세(cap_look)에서 다시 봐서 결함으로 가른다 (2026-12-06)
+    check("가상 장면: 12개 모두 규칙대로 (세운 뚜껑 없는 병은 확인 자세에서 판정)", wrong == [],
           "틀린 것 %s, %.0f초, %s" % (wrong, time.time() - t0, C.score_text(w.rows)))
-    check("가상 장면: 판정 보류가 비고에 표시됨", sum(1 for r in w.rows if "뚜껑 판정 보류" in r["note"]) == 2)
+    check("가상 장면: 확인 자세 판정이 비고에 표시됨", sum(1 for r in w.rows if "확인 자세" in r["note"]) >= 1
+          and not any("뚜껑 판정 보류" in r["note"] for r in w.rows), [r["note"] for r in w.rows])
     check("가상 장면: 결과 표 4단계 모두 O", len(w.rows) == 12 and all(r["stages"][s] == "O" for r in w.rows for s in C.STAGES))
-    check("가상 장면: 상자 개수", w.counts["right"] == 8 and w.counts["left"] == 4, w.counts)
+    check("가상 장면: 상자 개수", w.counts["right"] == 7 and w.counts["left"] == 5, w.counts)
     finish(vis, w)
 
 
