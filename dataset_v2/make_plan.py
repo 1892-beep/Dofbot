@@ -39,17 +39,31 @@ class Planner(object):
     def __init__(self, cfg, classes, rng):
         self.cfg, self.cl, self.rng = cfg, classes, rng
         self.objects = cfg["objects"]
-        missing = [n for n in self.objects if n not in classes.items]
+        # 변형(variant): 같은 클래스의 실물이 여럿일 때(파랑·빨강·노랑 큐브) 물체 이름을 따로 두고 `item:` 으로 classes.yaml 의
+        # 실물 이름을 가리킨다. 계획의 item 에는 변형 이름이 적히고 class11 은 가리킨 실물의 번호가 된다.
+        self.item_of = dict((n, str(spec.get("item", n))) for n, spec in self.objects.items())
+        missing = [n for n in self.objects if self.item_of[n] not in classes.items]
         if missing:
             sys.exit("plan_config.yaml 의 물체가 classes.yaml items 에 없음: {}".format(missing))
-        self.normal = [n for n in self.objects if classes.items[n] not in classes.defect_of]
-        self.defect = [n for n in self.objects if classes.items[n] in classes.defect_of]
+        self.cls_of = dict((n, classes.items[self.item_of[n]]) for n in self.objects)
+        self.normal = [n for n in self.objects if self.cls_of[n] not in classes.defect_of]
+        self.defect = [n for n in self.objects if self.cls_of[n] in classes.defect_of]
+        # base: 불량 → 같은 품목의 정상 물체 목록(변형이 여럿이면 여럿), 정상 → 자기 자신과 같은 클래스의 변형 목록
         self.base = {}
         for d in self.defect:
-            self.base[d] = classes.names11[classes.defect_of[classes.items[d]]]
-            self.base[d] = next(n for n in self.normal if classes.items[n] == classes.defect_of[classes.items[d]])
+            self.base[d] = [n for n in self.normal if self.cls_of[n] == classes.defect_of[self.cls_of[d]]]
+            if not self.base[d]:
+                sys.exit("불량 {} 의 정상 품목이 objects 에 없음".format(d))
         for n in self.normal:
-            self.base[n] = n
+            self.base[n] = [m for m in self.normal if self.cls_of[m] == self.cls_of[n]]
+        # always_prob: 배경이 아닌 장면에 그 물체가 없으면 이 확률로 더한다 (혼동되는 물체를 자주 함께 찍을 때. 예: 지우개)
+        self.always = dict((str(k), float(v)) for k, v in (cfg.get("always_prob") or {}).items())
+        bad = [k for k in self.always if k not in self.objects]
+        if bad:
+            sys.exit("always_prob 의 물체가 objects 에 없음: {}".format(bad))
+        # no_behind_tall: 키 큰 물체(60 mm 이상)의 바로 뒤 칸(같은 열의 먼 행)에 다른 물체를 두지 않는다.
+        # 100 mm 이상(세운 비타500)이면 양옆 열의 먼 행도 비운다. 화각이 좁고 카메라가 가까워 뒤가 거의 다 가려지기 때문.
+        self.no_behind_tall = bool(cfg.get("no_behind_tall", False))
         self.cells = [r + c for r in cfg["grid"]["rows"] for c in cfg["grid"]["cols"]]
         self.angles = list(cfg["angles"])
         # focus: 배경이 아닌 모든 장면에 이 목록의 물체를 하나 이상 넣는다 (보충 촬영에서 특정 품목을 매 장면에 넣을 때)
@@ -59,23 +73,33 @@ class Planner(object):
             sys.exit("focus 의 물체가 objects 에 없음: {}".format(bad))
 
     def with_focus(self, items):
-        """focus 물체가 하나도 없으면 하나를 더한다. focus_both 확률로 나머지 focus 물체도 더한다 (정상·불량 큐브가 함께 든 장면)."""
-        if not self.focus or not items:
+        """focus 물체가 하나도 없으면 하나를 더한다. focus_both 확률로 나머지 focus 물체 중 하나를 더 더한다
+        (정상·불량 큐브가 함께 든 장면). always_prob 의 물체는 없으면 그 확률로 더한다."""
+        if not items:
             return items
         # 앞에 넣는다: place() 가 자리를 못 찾으면 목록 끝에서부터 물체를 줄이므로 focus 물체는 남는다
-        if not any(it in self.focus for it in items):
-            items = [self.rng.choice(self.focus)] + items
-        rest = [f for f in self.focus if f not in items]
-        if rest and self.rng.random() < float(self.cfg.get("focus_both", 0.0)):
-            items = [self.rng.choice(rest)] + items
+        if self.focus:
+            if not any(it in self.focus for it in items):
+                items = [self.rng.choice(self.focus)] + items
+            rest = [f for f in self.focus if f not in items]
+            if rest and self.rng.random() < float(self.cfg.get("focus_both", 0.0)):
+                items = [self.rng.choice(rest)] + items
+        for name, prob in self.always.items():
+            if name not in items and self.rng.random() < prob:
+                items = items[:1] + [name] + items[1:]
         return items
 
+    def same_class(self, a, b):
+        return self.cls_of[a] == self.cls_of[b]
+
     def extras(self, used, k):
-        bases = set(self.base[u] for u in used)
-        pool = [x for x in self.objects if x not in used and self.base[x] not in bases]
+        used_cls = set(self.cls_of[u] for u in used) | set(self.cls_of[b] for u in used for b in self.base[u])
+        pool = [x for x in self.objects if x not in used and self.cls_of[x] not in used_cls]
         return self.rng.sample(pool, min(k, len(pool)))
 
     def items_for(self, kind, arg=None):
+        if kind == "single":
+            return self._items_for(kind, arg)       # 단독 장면은 그 물체 하나만 (focus_both·always_prob 를 적용하지 않음)
         return self.with_focus(self._items_for(kind, arg))
 
     def _items_for(self, kind, arg=None):
@@ -86,11 +110,11 @@ class Planner(object):
             return [arg]
         if kind == "pair":
             d = arg
-            items = [self.base[d], d]
+            items = [rng.choice(self.base[d]), d]
             return items + self.extras(items, rng.choice([1, 2]))
         if kind == "mixed":
             defects = rng.sample(self.defect, rng.choice([1, 2]))
-            bases = set(self.base[d] for d in defects)
+            bases = set(b for d in defects for b in self.base[d])
             pool = [n for n in self.normal if n not in bases]
             normals = rng.sample(pool, min(rng.choice([2, 3]), len(pool)))   # 물체 종류가 적은 보충 설정에서도 동작
             return defects + normals
@@ -103,6 +127,14 @@ class Planner(object):
             extra = [d for d in self.defect if rng.random() < 0.5]
             return (items + extra)[:k]
         raise ValueError(kind)
+
+    @staticmethod
+    def cells_behind(cell, row_names, col_names, wide=False):
+        """키 큰 물체가 있는 칸의 뒤(카메라에서 더 먼 행)에 가려지는 칸들. wide 면 양옆 열까지."""
+        r, c = row_names.index(cell[0]), col_names.index(cell[1:])
+        cols = [c] + ([c - 1, c + 1] if wide else [])
+        return set(row_names[rr] + col_names[cc] for rr in range(r + 1, len(row_names))
+                   for cc in cols if 0 <= cc < len(col_names))
 
     def footprint(self, it, pose, cell, angle):
         """바닥에 닿는 외형 사각형 (X0, Y0, X1, Y1) mm. 회전은 축 정렬 외접 사각형으로 근사"""
@@ -119,10 +151,13 @@ class Planner(object):
         키 큰 물체(60 mm 이상)는 가까운 A 행에서 뒤를 크게 가리므로 B·C 행을 더 자주 쓴다."""
         rng = self.rng
         rows_far = [c for c in self.cells if c[0] != "A"]
+        row_names = list(self.cfg["grid"]["rows"])            # 가까운 행 → 먼 행
+        col_names = list(self.cfg["grid"]["cols"])
         for attempt in range(600):
             if attempt and attempt % 200 == 0 and len(items) > 2:
                 items = items[:-1]              # 자리가 안 나오면 물체를 하나 줄인다
             rows, taken, boxes, ok = [], set(), [], True
+            shadow = set()                      # 키 큰 물체 뒤에 가려지는 칸 (no_behind_tall)
             for it in items:
                 spec = self.objects[it]
                 pose = weighted(rng, spec["poses"])
@@ -130,7 +165,7 @@ class Planner(object):
                 angle = "" if mod == 0 else rng.choice([a for a in self.angles if a < mod] or [0])
                 tall = spec["dims"][pose][2] >= 60
                 far_prob = float(self.cfg.get("tall_far_prob", 0.75))      # 키 큰 물체를 B·C 행에 둘 확률 (1.0 이면 항상)
-                pool = [c for c in (rows_far if tall and rng.random() < far_prob else self.cells) if c not in taken]
+                pool = [c for c in (rows_far if tall and rng.random() < far_prob else self.cells) if c not in taken and c not in shadow]
                 if not pool:
                     ok = False
                     break
@@ -139,12 +174,20 @@ class Planner(object):
                 if any(fp[0] < b[2] + GAP and b[0] < fp[2] + GAP and fp[1] < b[3] + GAP and b[1] < fp[3] + GAP for b in boxes):
                     ok = False
                     break
+                if self.no_behind_tall and tall:
+                    behind = self.cells_behind(cell, row_names, col_names, wide=spec["dims"][pose][2] >= 100)
+                    if any(c in taken for c in behind):
+                        ok = False              # 이미 놓인 물체가 이 키 큰 물체 뒤에 가려진다
+                        break
+                    shadow |= behind
                 taken.add(cell)
                 boxes.append(fp)
-                note = ""
+                notes = []
                 if it in self.defect:
-                    note = "결함면 " + weighted(rng, self.cfg["defect_face"])
-                rows.append(dict(item=it, class11=self.cl.items[it], cell=cell, angle=angle, pose=pose, note=note))
+                    notes.append("결함면 " + weighted(rng, self.cfg["defect_face"]))
+                if spec.get("note"):
+                    notes.append(str(spec["note"]))
+                rows.append(dict(item=it, class11=self.cls_of[it], cell=cell, angle=angle, pose=pose, note="; ".join(notes)))
             if ok:
                 return rows
         sys.exit("배치를 찾지 못함: {} (격자가 좁거나 물체가 너무 많음)".format(items))
@@ -188,14 +231,14 @@ def summary(rows, classes):
         s["scenes"].add(r["scene"])
         if r["item"]:
             s["boxes"][r["item"]] += 1
-            total[r["item"]] += 1
+            total[int(r["class11"])] += 1          # 변형(파랑·빨강 큐브 등)은 같은 클래스로 합산
     out.append("| 세션 | 조명 | split | 장면(사진) 수 | 박스 수 |")
     out.append("|---|---|---|---|---|")
     for sid, s in per_sess.items():
         out.append("| {} | {} | {} | {} | {} |".format(sid, s["light"], s["split"], len(s["scenes"]), sum(s["boxes"].values())))
     out += ["", "## 클래스별 계획 박스 수 (전체)", "", "| ID | 클래스 | 실물 | 박스 수 |", "|---|---|---|---|"]
     for name, cid in sorted(classes.items.items(), key=lambda kv: kv[1]):
-        out.append("| {} | {} | {} | {} |".format(cid, classes.names11[cid], name, total[name]))
+        out.append("| {} | {} | {} | {} |".format(cid, classes.names11[cid], name, total[cid]))
     scenes = {r["scene"] for r in rows}
     out += ["", "장면(사진) 합계: {}장, 박스 합계: {}개".format(len(scenes), sum(total.values()))]
     return "\n".join(out) + "\n"

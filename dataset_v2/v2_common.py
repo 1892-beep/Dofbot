@@ -27,6 +27,23 @@ def load_config(path=CONFIG):
     return cfg
 
 
+def known_objects():
+    """이 폴더의 모든 plan_config*.yaml 에 적힌 objects 를 합친다 (기대 박스 치수용. 같은 이름이면 plan_config.yaml 이 우선).
+    보충 촬영 설정에만 있는 물체(원목큐브 변형 등)의 치수를 촬영·라벨 도구가 알 수 있게 한다. 계획 생성에는 쓰지 않는다."""
+    import glob
+    merged = {}
+    paths = sorted(glob.glob(os.path.join(HERE, "plan_config*.yaml")), key=lambda q: (q != CONFIG, q))
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                objs = (yaml.safe_load(f) or {}).get("objects") or {}
+        except Exception:
+            continue
+        for name, spec in objs.items():
+            merged.setdefault(name, spec)
+    return merged
+
+
 class Store(object):
     """데이터 폴더 구조.
       root/plan.csv                 촬영 계획 (make_plan.py)

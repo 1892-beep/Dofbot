@@ -55,6 +55,34 @@ def main():
         shutil.rmtree(tmp2)
         check("같은 seed 는 같은 계획", same)
 
+        # 원목 2차 보충 설정: 변형 물체(item:), focus, always_prob, no_behind_tall
+        tmp3 = tempfile.mkdtemp(prefix="v2test_")
+        r5 = subprocess.run([sys.executable, os.path.join(HERE, "make_plan.py"), "--config", os.path.join(HERE, "plan_config_wood2.yaml"),
+                             "--root", tmp3], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        check("make_plan wood2 실행", r5.returncode == 0, r5.stdout.decode("utf-8", "replace")[-200:] if r5.returncode else "")
+        wcfg = load_config(os.path.join(HERE, "plan_config_wood2.yaml"))
+        wobj = wcfg["objects"]
+        rows_n, cols_n = list(wcfg["grid"]["rows"]), list(wcfg["grid"]["cols"])
+        wscenes = [(s, i) for s, i in scenes_of(Store(tmp3).load_plan()) if i["scene_type"] != "background"]
+        focus = set(wcfg["focus"])
+        check("wood2: 배경 아닌 장면마다 focus 물체", all(any(it["item"] in focus for it in i["items"]) for _s, i in wscenes), str(len(wscenes)))
+        check("wood2: 변형 물체의 class11 은 가리킨 실물 번호",
+              all(int(it["class11"]) == cl.items[wobj[it["item"]].get("item", it["item"])] for _s, i in wscenes for it in i["items"]))
+        singles = [i for _s, i in wscenes if i["scene_type"] == "single"]
+        check("wood2: 단독 장면은 물체 하나", all(len(i["items"]) == 1 for i in singles), str(len(singles)))
+        bad = []
+        for s, i in wscenes:
+            for it in i["items"]:
+                h = wobj[it["item"]]["dims"][it["pose"]][2]
+                if h < 60:
+                    continue
+                r, c = rows_n.index(it["cell"][0]), cols_n.index(it["cell"][1:])
+                cols = [c] + ([c - 1, c + 1] if h >= 100 else [])
+                shadow = set(rows_n[rr] + cols_n[cc] for rr in range(r + 1, len(rows_n)) for cc in cols if 0 <= cc < len(cols_n))
+                bad += [(s, o["item"]) for o in i["items"] if o is not it and o["cell"] in shadow]
+        check("wood2: 키 큰 물체 뒤 칸에 물체 없음(no_behind_tall)", not bad, str(bad[:3]))
+        shutil.rmtree(tmp3)
+
         geom = SceneGeom(cfg)
         inside = all(0 <= u < 640 and 0 <= v < 480 for cell in [r + c for r in cfg["grid"]["rows"] for c in cfg["grid"]["cols"]]
                      for u, v in [geom.project([(geom.cell_xy(cell)[0], geom.cell_xy(cell)[1], 0.0)])[0]])

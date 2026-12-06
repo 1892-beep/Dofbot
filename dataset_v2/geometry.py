@@ -25,7 +25,10 @@ class SceneGeom(object):
         self.cols = dict((str(k), float(v)) for k, v in cfg["grid"]["cols"].items())
         self.rows = dict((str(k), float(v)) for k, v in cfg["grid"]["rows"].items())
         self.cell_mm = float(cfg["grid"].get("cell_mm", 50))
-        self.objects = cfg["objects"]
+        # 치수 조회용. 보충 설정(plan_config_*.yaml)에만 있는 물체(원목큐브 변형 등)도 알도록 모든 설정의 objects 를 합친다
+        from v2_common import known_objects
+        self.objects = dict(known_objects())
+        self.objects.update(cfg["objects"])
         self.w, self.h = self.m.size
 
     def cell_xy(self, cell):
