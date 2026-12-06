@@ -494,15 +494,15 @@ def refresh_pose(frame, cfg, log=None, min_gap=0.0):
         _POSE["n"] = -1
         return False
     if n == 0:
-        if log and _POSE["n"] != 0:
-            log("[주의] 화면에 매트 마커가 2개 미만: 카메라 자세를 갱신하지 못해 %s" %
-                ("저장 보정을 씁니다" if _POSE["n"] is None else "앞서 푼 자세를 그대로 씁니다"))
+        if log and (_POSE["n"] != 0 or not min_gap):          # 옮기기 직전 촬영(min_gap 0)에서는 매번 알린다
+            log("[주의] 화면에 등록된 마커가 2개 미만(보임 %s): 카메라 자세를 갱신하지 못해 %s. 물체가 마커(12·13·18·19)를 가리면 생긴다" %
+                (LAST_REFRESH.get("known") or "없음", "저장 보정을 씁니다" if _POSE["n"] is None else "앞서 푼 자세를 그대로 씁니다"))
         _POSE["n"] = 0
         return False
     dx, dy = LAST_REFRESH["dx"], LAST_REFRESH["dy"]
     moved = math.hypot(dx - _POSE["dx"], dy - _POSE["dy"]) > 1.0
-    if log and (moved or _POSE["n"] != n):
-        log("마커 %d개로 카메라 자세 갱신: 저장 보정 대비 화면 가운데 지면 점 (X %+.1f, Y %+.1f) mm" % (n, dx, dy))
+    if log and (moved or _POSE["n"] != n or not min_gap):
+        log("마커 %d개(%s)로 카메라 자세 갱신: 저장 보정 대비 화면 가운데 지면 점 (X %+.1f, Y %+.1f) mm" % (n, LAST_REFRESH.get("known"), dx, dy))
     _POSE.update(n=n, dx=dx, dy=dy)
     return moved
 
@@ -1704,6 +1704,7 @@ class SortWorker(threading.Thread):
     def do_connect(self):
         P = load_pick(real_arm=self.mode == "execute")
         self._disconnect()
+        self.vision.cap_override = []
         factory = None
         if self.mode != "execute":
             factory = fake_arm_factory(self.start_pose or (list(P.arm.LOOK) + [P.GRIP_OPEN]))
@@ -1731,6 +1732,7 @@ class SortWorker(threading.Thread):
     def do_look(self):
         run = self._need_run()
         self.vision.live = False
+        self.vision.cap_override = []        # 사람이 물체를 바꿨을 수 있다
         start, plan = look_plan(run, self._check())
         if plan is None:
             self.log("이미 관측 자세입니다: %s" % start)
@@ -1814,8 +1816,7 @@ class SortWorker(threading.Thread):
             raise Stopped("관측 자세가 아닙니다 (%s). '관측 자세로'를 먼저 누르세요" % run.angles())
         if self.mode == "dry":
             limit = 1                          # 실제 물체는 그대로 있으므로 하나만 가상으로 돌려 본다
-        last, done = None, 0
-        self.vision.cap_override = []
+        last, done = None, 0                 # 확인 자세 판정(vision.cap_override)은 '한 개만'을 거듭 눌러도 남긴다. 연결·관측 자세로 때 비운다
         while True:
             self.stage = "검출"
             self.state()

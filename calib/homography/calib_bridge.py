@@ -82,7 +82,7 @@ def pix2base(H, u, v, h=0.0, cam=None):
     return float(x), float(y)
 
 
-LAST_REFRESH = {"n": 0, "dx": 0.0, "dy": 0.0}   # 마지막 refresh 결과 (사용한 마커 수, 저장 보정 대비 화면 가운데 지면 점의 이동 mm)
+LAST_REFRESH = {"n": 0, "dx": 0.0, "dy": 0.0, "seen": [], "known": []}   # 마지막 refresh 결과 (사용한 마커 수, 저장 보정 대비 화면 가운데 지면 점의 이동 mm, 화면에서 본 마커 id, 그중 등록된 것)
 
 
 def refresh(frame_bgr):
@@ -91,6 +91,16 @@ def refresh(frame_bgr):
     지면 좌표가 거리에 비례해 치우친다(2026-12-05: 1.8° 기울기 차이로 5~9 mm 멀게 읽힘). 촬영마다 이 함수를 부른다.
     마커가 2개 미만이거나 카메라 위치가 저장 보정에서 30 mm 넘게 튀면 갱신하지 않는다(오검출 보호)."""
     m = _m()
+    seen = []
+    try:                                                     # 어떤 마커가 보였는지 기록 (부족할 때 원인 확인용: 물체에 가려짐 등)
+        if m._det is None:
+            m._det = _ca.make_detector()
+        g = _ca.cv2.cvtColor(frame_bgr, _ca.cv2.COLOR_BGR2GRAY) if frame_bgr.ndim == 3 else frame_bgr
+        _, ids = m._det(g)
+        seen = sorted(int(i) for i in ids.ravel()) if ids is not None else []
+    except Exception:
+        pass
+    LAST_REFRESH.update(seen=seen, known=[i for i in seen if i in m.known])
     n = m.refresh(frame_bgr)
     if n:
         w, h = m.size

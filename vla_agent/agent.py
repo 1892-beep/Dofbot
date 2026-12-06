@@ -162,6 +162,7 @@ class Agent(object):
     def go_look(self):
         run = self._need_run()
         self.vision.live = False
+        self.vision.cap_override = []                   # 관측 자세로 다시 갈 때는 물체가 바뀌었을 수 있어 확인 자세 판정을 비운다
         start, plan = C.look_plan(run, C.check_traj)
         if plan is None:
             return
