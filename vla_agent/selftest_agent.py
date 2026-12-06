@@ -91,6 +91,19 @@ def test_rules():
     check("지목 집합: 전부 → 제한 없음", PL.mentioned_ids("전부 왼쪽에", SCENE) is None)
     m = PL.mentioned_ids("불량품은 왼쪽에", SCENE)
     check("지목 집합: 불량 → 뚜껑 없는 병, 찌그러진 공", m == {"vita500_1", "pingpong_ball_1"}, m)
+    # 칸 이름(P1~P6)으로 지목
+    cs = dict(SCENE, objects=[dict(o, cell=c) for o, c in zip(SCENE["objects"], ["P1", "P2", "P3", "P3", "P4", "P5", "P6"])])
+    cases = [("P3 에 있는 거 전부 오른쪽에", [("vita500_1", "right"), ("vita500_2", "right")]),
+             ("p1 건전지를 왼쪽에", [("battery_1", "left")]),
+             ("3번 칸의 정상 병을 왼쪽에", [("vita500_2", "left")]),
+             ("P6 왼쪽에 넣어", [("wood_cube_1", "left")]),
+             ("P3 물체를 오른쪽에", "clarify"),                 # 2개라 되묻기
+             ("P2 큐브를 왼쪽에", "refuse")]
+    bad = [(c, pairs(rp.plan(c, cs)), want) for c, want in cases if pairs(rp.plan(c, cs)) != want]
+    check("규칙 파서: 칸 이름 P1~P6 %d개" % len(cases), not bad, bad)
+    out = rp.plan("건전지 2개를 왼쪽 상자에 넣어", SCENE)
+    check("규칙 파서: understanding 문장", "건전지" in out.get("understanding", "") and "왼쪽" in out["understanding"], out.get("understanding"))
+    check("지목 집합: 칸 → 그 칸의 물체", PL.mentioned_ids("P3 전부 오른쪽에", cs) == {"vita500_1", "vita500_2"})
 
 
 def test_validator():
@@ -118,6 +131,8 @@ def test_validator():
     check("검증: 명령이 지목하지 않은 물체 거부", err is not None and "지목" in err, err)
     out, err = VL.validate({"status": "clarify", "question": "어디에?"}, SCENE)
     check("검증: clarify 통과", err is None and out["status"] == "clarify")
+    out, err = VL.validate({"status": "ok", "understanding": " 건전지 하나 ", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}]}, SCENE)
+    check("검증: understanding 유지", err is None and out["understanding"] == "건전지 하나")
 
 
 def test_scene(cfg):
@@ -241,7 +256,14 @@ def test_llm(cfg):
         out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, lcfg)
         check("LLM: 응답을 그대로 계획으로", info["source"] == "llm" and VL.pairs(out) == [("battery_1", "left")], (info, out))
         msgs = f.calls[-1]["messages"]
-        check("LLM: 시스템 프롬프트 + few-shot %d개 + 명령" % len(PL.FEWSHOT), len(msgs) == 2 + 2 * len(PL.FEWSHOT) and "battery_1" in msgs[-1]["content"])
+        n_shot = sum(2 + 2 * len(sh[0]) if len(sh) == 4 else 2 for sh in PL.FEWSHOT)
+        check("LLM: 시스템 프롬프트 + few-shot %d개 + 명령" % len(PL.FEWSHOT), len(msgs) == 2 + n_shot and "battery_1" in msgs[-1]["content"])
+        # 대화: 앞 turn(history)이 마지막 명령 앞에 user/assistant 로 들어가고 장면은 마지막에만
+        hist = [("지우개를 치워", {"status": "clarify", "steps": [], "question": "어디에?"})]
+        out, info = PL.plan("왼쪽", SCENE, lcfg, history=hist)
+        msgs = f.calls[-1]["messages"]
+        check("LLM 대화: history 가 명령 앞에 들어감", len(msgs) == 4 + n_shot and "지우개를 치워" in msgs[-3]["content"] and "scene" not in msgs[-3]["content"]
+              and msgs[-2]["role"] == "assistant" and "scene" in msgs[-1]["content"], len(msgs))
         f.answer = "```json\n" + f.answer + "\n```"
         out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, lcfg)
         check("LLM: ``` 울타리 벗김", info["source"] == "llm" and out["status"] == "ok")
@@ -255,7 +277,7 @@ def test_llm(cfg):
         out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, lcfg)
         check("LLM: JSON 아님 → 규칙 파서", info["source"] == "rules")
         out, info = PL.plan("건전지 하나만 왼쪽에", SCENE, dict(lcfg, llm=dict(lcfg["llm"], backend="rules")))
-        check("backend rules: LLM 을 부르지 않음", info["source"] == "rules" and len(f.calls) == 4, len(f.calls))
+        check("backend rules: LLM 을 부르지 않음", info["source"] == "rules" and len(f.calls) == 5, len(f.calls))
         # 검증 실패 → 이유를 붙여 재계획 (feedback 이 마지막 메시지에 들어감)
         f.answer = json.dumps({"status": "ok", "steps": [{"skill": "pick", "object_id": "paper_cup_1"}, {"skill": "place", "box": "left"}]})
         out, info = PL.plan("건전지를 왼쪽에", SCENE, lcfg)
@@ -288,6 +310,65 @@ def test_llm(cfg):
             os.environ.pop("DOFBOT_LLM_BACKEND", None)
     finally:
         f.close()
+
+
+def test_chat(ag, world):
+    """대화: 되묻기 → 답 → 구동, 확인 모드 네/아니오, 거부. (test_sim_agent 의 장면을 이어 쓴다: 이 시점에 작업대에는 아무것도 없다)"""
+    import chat as CH
+    with world.lock:                                         # 새 물체 둘을 작업대에 올린다 (건전지 → 되묻기 뒤 왼쪽, 종이컵 → 확인 모드)
+        n = len(world.objs)
+        world.objs.append(dict(id=n, cls="battery", X=-55.0, Y=215.0, state="table", slot=None, lie=None))
+        world.objs.append(dict(id=n + 1, cls="paper_cup", X=0.0, Y=270.0, state="table", slot=None, lie=None))
+        world.version += 1
+    said = []
+    cs = CH.ChatSession(ag, say=lambda r, t: said.append((r, t)))
+    rec = cs.handle("건전지를 치워", stereo=False)
+    check("대화: 상자 없음 → 되묻기, 답 기다림", rec is not None and rec["plan"]["status"] == "clarify" and cs.state == "clarify" and not rec["result"]
+          and any(r == "assistant" and "질문" in t for r, t in said), (cs.state, said[-1]))
+    n = len(said)
+    rec = cs.handle("왼쪽", stereo=False)
+    check("대화: 답을 앞 명령과 합쳐 계획·구동 (규칙 파서: '건전지를 치워 왼쪽')", rec is not None and rec["plan"]["status"] == "ok" and rec["command"] == "왼쪽"
+          and [(r["id"], r["result"]) for r in rec["result"]] == [("battery_1", "ok")] and cs.state == "idle"
+          and any("계획:" in t and "건전지" in t for _, t in said[n:]) and "옮겼습니다" in said[-1][1], (rec["plan"], said[n:]))
+    rec = cs.handle("지우개를 왼쪽에", stereo=False)
+    check("대화: 거부 → 이유 말하고 대화 닫음", rec["plan"]["status"] == "refuse" and "할 수 없습니다" in said[-1][1] and cs.state == "idle", said[-1])
+    n = len(said)
+    rec = cs.handle("아니", stereo=False)
+    check("대화: 대기 중 '아니/네' 는 관측·계획 없이 안내만", rec is None and cs.state == "idle" and "진행 중인 계획이 없" in said[-1][1] and len(said) == n + 2, said[-1])
+    cs.confirm = True
+    rec = cs.handle("종이컵을 오른쪽에", stereo=False)
+    check("대화(확인 모드): 계획 말하고 '실행할까요?' 로 기다림", rec is None and cs.state == "confirm" and "실행할까요" in said[-1][1], (cs.state, said[-1]))
+    rec = cs.handle("아니", stereo=False)
+    check("대화(확인 모드): '아니' → 취소, 팔 안 움직임", rec is not None and cs.state == "idle" and not rec["result"] and "취소" in rec["sentence"], rec["sentence"])
+    rec = cs.handle("종이컵을 오른쪽에", stereo=False)
+    rec = cs.handle("네", stereo=False)
+    check("대화(확인 모드): '네' → 구동", rec is not None and [(r["id"], r["result"]) for r in rec["result"]] == [("paper_cup_1", "ok")] and "옮겼습니다" in said[-1][1],
+          (rec["result"], said[-1]))
+    cs.confirm = False
+    check("대화: 네/아니오 판별", CH.is_yes("네, 실행해") and CH.is_yes("ok") and not CH.is_yes("아니 하지마") and CH.is_no("취소") and not CH.is_no("왼쪽"))
+    log_roles = [r for r, _ in said]
+    check("대화 기록: user/assistant 교대", log_roles[0] == "user" and "assistant" in log_roles and len(cs.log) == len(said))
+
+
+def test_voice():
+    import voice_input as VI
+    v = VI.VoiceInput({"stt": "none"}, lambda t: None)
+    ok, why = v.stt_ready()
+    check("음성: STT 미설정이면 이유를 말함", ok is False and "미설정" in why, why)
+    try:
+        v.transcribe("/nonexistent.wav")
+        check("음성: 미설정 transcribe 는 VoiceError", False)
+    except VI.VoiceError:
+        check("음성: 미설정 transcribe 는 VoiceError", True)
+    v = VI.VoiceInput({"stt": "cmd", "stt_cmd": "echo 건전지를 왼쪽에 {wav}"}, lambda t: None)
+    check("음성: cmd 백엔드 (표준 출력 → 글)", v.transcribe("x.wav") == "건전지를 왼쪽에 x.wav")
+    devs = VI.list_devices()
+    check("음성: arecord 장치 목록 파싱", isinstance(devs, list) and all("hw" in d for d in devs), devs[:2])
+    try:
+        v.stop()
+        check("음성: 녹음 중이 아닐 때 stop 은 VoiceError", False)
+    except VI.VoiceError:
+        check("음성: 녹음 중이 아닐 때 stop 은 VoiceError", True)
 
 
 def test_sim_agent(cfg, quick=False):
@@ -338,6 +419,7 @@ def test_sim_agent(cfg, quick=False):
             check("남은 큐브 → 왼쪽", [(r["id"], r["result"]) for r in rec["result"]] == [("wood_cube_1", "ok")] and world.in_box(4, "left"), rec["sentence"])
             rec = ag.run_command("전부 왼쪽에", stereo=False)
             check("남은 물체 없음 → 거부", rec["plan"]["status"] == "refuse" and "옮길 물체가 없" in rec["sentence"], rec["sentence"])
+        test_chat(ag, world)
         # 스테레오 계획 검사 (팔 안 움직임): 가짜 팔에서는 execute=False 라 None 이지만 경로 검사는 지난다
         hm = SB.scan(ag.run, world, dict(scfg, stereo=dict(scfg["stereo"], enabled=True)), log, execute=False)
         check("스테레오 스캔 계획 검사 통과 (가짜 팔, 이동 없음)", hm is None and any("계획 검사 통과" in l for l in logs))
@@ -356,6 +438,7 @@ def main():
     test_walls(cfg)
     test_heights(cfg)
     test_llm(cfg)
+    test_voice()
     test_sim_agent(cfg, quick)
     print("\n%d/%d 통과" % (N_OK, N_ALL))
     return 0 if N_OK == N_ALL else 1

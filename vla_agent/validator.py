@@ -21,14 +21,16 @@ def validate(plan, scene, command=None):
     status = plan.get("status")
     if status not in ("ok", "clarify", "refuse"):
         return None, "status 가 ok/clarify/refuse 가 아님: %r" % (status,)
+    und = plan.get("understanding")
+    und = und.strip() if _text(und) else ""                  # 이해한 내용 (대화 칸 표시용, 없어도 됨)
     if status == "clarify":
         if not _text(plan.get("question")):
             return None, "clarify 인데 question 이 없음"
-        return {"status": "clarify", "steps": [], "question": plan["question"].strip()}, None
+        return {"status": "clarify", "steps": [], "question": plan["question"].strip(), "understanding": und}, None
     if status == "refuse":
         if not _text(plan.get("reason")):
             return None, "refuse 인데 reason 이 없음"
-        return {"status": "refuse", "steps": [], "reason": plan["reason"].strip()}, None
+        return {"status": "refuse", "steps": [], "reason": plan["reason"].strip(), "understanding": und}, None
     steps = plan.get("steps")
     if not isinstance(steps, list) or not steps:
         return None, "ok 인데 steps 가 비어 있음"
@@ -70,7 +72,7 @@ def validate(plan, scene, command=None):
             if extra:
                 return None, "명령이 지목하지 않은 물체를 옮기려 함: %s" % ", ".join(extra)
     rep = plan.get("report")
-    return {"status": "ok", "steps": out, "report": rep.strip() if _text(rep) else ""}, None
+    return {"status": "ok", "steps": out, "report": rep.strip() if _text(rep) else "", "understanding": und}, None
 
 
 def pairs(plan):

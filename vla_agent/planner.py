@@ -7,6 +7,8 @@ LLM 은 좌표·관절각을 다루지 않고 물체 id 와 상자(left/right)�
   cfg["llm"] 의 url/model 이 있으면 그것이 우선. 응답이 timeout_s 를 넘거나 실패하면 규칙 기반 파서(RulePlanner)로 넘어간다.
 - RulePlanner: 안내문 L3 문형(별칭·개수·순서·조건)을 규칙으로 읽는 대체 경로. LLM 없이도 동작한다.
 - mentioned_ids(text, scene): 명령이 지목한 물체 집합 (validator 의 '엉뚱한 물체' 검사용).
+- 대화(2026-12-06): plan(..., history=[(사용자 글, 응답 dict), ...]) 로 앞선 되묻기·답을 LLM 에 그대로 넘기고, 규칙 파서는 rules_command(앞 명령 + 답을 이은 글)로 읽는다.
+  출력에 "understanding"(명령을 이해한 내용 한 문장)이 있어 화면의 대화 칸에 보인다. 칸 이름 P1~P6 (cfg["cells"]) 으로도 물체를 지목할 수 있다.
 Python 3.6.
 """
 from __future__ import print_function
@@ -59,6 +61,7 @@ ONLY_WORDS = ["하나만", "한 개만", "한개만", "1개만"]
 EXCLUDE_WORDS = ["빼고", "제외하고", "제외한", "말고", "빼놓고", "제외"]
 MOVE_WORDS = ["넣어", "넣고", "옮겨", "옮기", "놓아", "놓고", "놔", "치워", "정리", "버려", "버리", "모아", "분류", "담아", "담고", "보내", "이동", "넣", "옮"]
 HOME_WORDS = ["기본 자세", "원위치", "홈으로", "관측 자세", "집으로"]
+CELL_RE = re.compile(r"(?<![a-z])p\s*-?\s*([1-9])(?![0-9])|([1-9])\s*번\s*(?:칸|구역|자리)")   # "P3", "p 3", "3번 칸"
 
 
 def josa(word, with_batchim, without):
@@ -95,6 +98,7 @@ def scene_from_items(items, cfg=None, robot=None):
         c = cell_of(cells, it["mat"])
         if c:
             o["cell"] = c
+            it["cell"] = c                               # 화면 표시용 (agent_ui 미리보기 글씨)
         objs.append(o)
     return {"boxes": list(BOXES), "robot": robot or {"gripper": "open", "holding": None}, "objects": objs, "summary": summary(objs)}
 
@@ -133,9 +137,12 @@ SYSTEM = """너는 DOFBOT 로봇팔 분류 작업의 계획기다. 한국어 명
 개수: 1개·2개·하나만(1개)·전부/모두(해당 전부)·나머지(아직 계획에 없는 전부). 개수를 말하지 않으면 해당 물체 전부.
 순서: 먼저·그다음·마지막에 순서를 지키고, 그 외에는 명령에 적힌 순서대로 steps 를 만든다.
 조건: "~가 있으면" 은 장면에 있을 때만, "~만" 은 그것만, "~만 빼고" 는 그것을 제외한다.
+칸: 물체의 cell(P1~P6)은 작업대 칸 이름이다. "P3 의 물체"·"P1 에 있는 거" 처럼 칸을 말하면 그 칸의 물체를 고른다.
+대화: 앞선 응답이 clarify 였고 사용자가 답하면(예: "왼쪽") 원래 명령과 답을 합쳐 계획한다. 답이 여전히 모자라면 다시 clarify.
 
 출력 스키마:
 {"status": "ok"|"clarify"|"refuse",
+ "understanding": "<명령을 어떻게 이해했는지 한 문장 (항상)>",
  "steps": [{"skill":"pick","object_id":"<id>"},{"skill":"place","box":"left"|"right"}, ...],
  "question": "<clarify 일 때 되묻는 한 문장>", "reason": "<refuse 일 때 이유 한 문장>",
  "report": "<ok 일 때 무엇을 어디로 옮기는지 한 문장>"}
@@ -147,54 +154,78 @@ FEWSHOT = [
     ("건전지 2개를 왼쪽 상자에 넣어",
      {"objects": [{"id": "battery_1", "class": "battery", "status": "normal"}, {"id": "battery_2", "class": "battery", "status": "normal"},
                   {"id": "paper_cup_1", "class": "paper_cup", "status": "normal"}]},
-     {"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"},
+     {"status": "ok", "understanding": "건전지 2개를 왼쪽 상자에 넣는다", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"},
                                 {"skill": "pick", "object_id": "battery_2"}, {"skill": "place", "box": "left"}],
       "report": "건전지 2개를 왼쪽 상자에 옮깁니다"}),
     ("불량품은 전부 왼쪽에, 정상은 오른쪽에",
      {"objects": [{"id": "vita500_1", "class": "vita500", "status": "defect", "defect": "defect_cap"},
                   {"id": "wood_cube_1", "class": "wood_cube", "status": "normal"}]},
-     {"status": "ok", "steps": [{"skill": "pick", "object_id": "vita500_1"}, {"skill": "place", "box": "left"},
+     {"status": "ok", "understanding": "불량품(뚜껑 없는 비타500)은 왼쪽, 정상품(원목큐브)은 오른쪽 상자에 넣는다", "steps": [{"skill": "pick", "object_id": "vita500_1"}, {"skill": "place", "box": "left"},
                                 {"skill": "pick", "object_id": "wood_cube_1"}, {"skill": "place", "box": "right"}],
       "report": "뚜껑 없는 비타500을 왼쪽에, 원목큐브를 오른쪽에 옮깁니다"}),
     ("컵 먼저 오른쪽에 넣고 그다음 공을 왼쪽에",
      {"objects": [{"id": "pingpong_ball_1", "class": "pingpong_ball", "status": "normal"}, {"id": "paper_cup_1", "class": "paper_cup", "status": "normal"}]},
-     {"status": "ok", "steps": [{"skill": "pick", "object_id": "paper_cup_1"}, {"skill": "place", "box": "right"},
+     {"status": "ok", "understanding": "종이컵을 먼저 오른쪽 상자에, 그다음 탁구공을 왼쪽 상자에 넣는다", "steps": [{"skill": "pick", "object_id": "paper_cup_1"}, {"skill": "place", "box": "right"},
                                 {"skill": "pick", "object_id": "pingpong_ball_1"}, {"skill": "place", "box": "left"}],
       "report": "종이컵을 오른쪽에, 탁구공을 왼쪽에 옮깁니다"}),
     ("지우개를 치워",
      {"objects": [{"id": "eraser_1", "class": "eraser", "status": "normal"}]},
-     {"status": "clarify", "steps": [], "question": "지우개를 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?"}),
+     {"status": "clarify", "understanding": "지우개를 치우라는 요청이지만 상자가 정해지지 않았다", "steps": [], "question": "지우개를 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?"}),
     ("탁구공을 오른쪽에 넣어",
      {"objects": [{"id": "battery_1", "class": "battery", "status": "normal"}]},
-     {"status": "refuse", "steps": [], "reason": "작업대에 탁구공이 없습니다"}),
+     {"status": "refuse", "understanding": "탁구공을 오른쪽 상자에 넣는다", "steps": [], "reason": "작업대에 탁구공이 없습니다"}),
     ("큐브를 병 위에 쌓아",
      {"objects": [{"id": "wood_cube_1", "class": "wood_cube", "status": "normal"}, {"id": "vita500_1", "class": "vita500", "status": "normal"}]},
-     {"status": "refuse", "steps": [], "reason": "쌓기는 할 수 없는 동작입니다. 왼쪽·오른쪽 상자에 넣는 것만 할 수 있습니다"}),
+     {"status": "refuse", "understanding": "큐브를 병 위에 쌓는다", "steps": [], "reason": "쌓기는 할 수 없는 동작입니다. 왼쪽·오른쪽 상자에 넣는 것만 할 수 있습니다"}),
     ("건전지 하나만 오른쪽에 넣고 나머지는 왼쪽에",
      {"objects": [{"id": "battery_1", "class": "battery", "status": "normal"}, {"id": "battery_2", "class": "battery", "status": "normal"},
                   {"id": "eraser_1", "class": "eraser", "status": "normal"}]},
-     {"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "right"},
+     {"status": "ok", "understanding": "건전지 하나는 오른쪽, 나머지 물체(건전지 1개, 지우개)는 왼쪽 상자에 넣는다", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "right"},
                                 {"skill": "pick", "object_id": "battery_2"}, {"skill": "place", "box": "left"},
                                 {"skill": "pick", "object_id": "eraser_1"}, {"skill": "place", "box": "left"}],
       "report": "건전지 1개를 오른쪽에, 나머지 건전지 1개와 지우개를 왼쪽에 옮깁니다"}),
     ("병 3개를 왼쪽에",
      {"objects": [{"id": "vita500_1", "class": "vita500", "status": "normal"}, {"id": "vita500_2", "class": "vita500", "status": "defect", "defect": "defect_label"}]},
-     {"status": "refuse", "steps": [], "reason": "병은 2개뿐이라 3개를 옮길 수 없습니다"}),
+     {"status": "refuse", "understanding": "병 3개를 왼쪽 상자에 넣는다", "steps": [], "reason": "병은 2개뿐이라 3개를 옮길 수 없습니다"}),
     ("그거 저쪽에 둬",
      {"objects": [{"id": "wood_cube_1", "class": "wood_cube", "status": "normal"}]},
-     {"status": "clarify", "steps": [], "question": "어떤 물체를 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?"}),
+     {"status": "clarify", "understanding": "무엇을 어디에 둘지 정해지지 않았다", "steps": [], "question": "어떤 물체를 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?"}),
+    # 대화 예: 되묻기 뒤의 답 (history 로 앞 turn 이 들어간다)
+    ([("지우개를 치워", {"status": "clarify", "understanding": "지우개를 치우라는 요청이지만 상자가 정해지지 않았다", "steps": [], "question": "지우개를 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?"})], "왼쪽",
+     {"objects": [{"id": "eraser_1", "class": "eraser", "status": "normal", "cell": "P2"}]},
+     {"status": "ok", "understanding": "지우개를 왼쪽 상자에 넣는다 (앞 질문의 답: 왼쪽)", "steps": [{"skill": "pick", "object_id": "eraser_1"}, {"skill": "place", "box": "left"}],
+      "report": "지우개를 왼쪽 상자에 옮깁니다"}),
+    ("P3 에 있는 거 오른쪽에 넣어",
+     {"objects": [{"id": "battery_1", "class": "battery", "status": "normal", "cell": "P1"}, {"id": "wood_cube_1", "class": "wood_cube", "status": "normal", "cell": "P3"}]},
+     {"status": "ok", "understanding": "P3 칸의 물체(원목큐브)를 오른쪽 상자에 넣는다", "steps": [{"skill": "pick", "object_id": "wood_cube_1"}, {"skill": "place", "box": "right"}],
+      "report": "원목큐브를 오른쪽 상자에 옮깁니다"}),
 ]
 
 
-def messages(command, scene):
-    msgs = [{"role": "system", "content": SYSTEM}]
-    for text, sc, out in FEWSHOT:
-        msgs.append({"role": "user", "content": json.dumps({"command": text, "scene": sc}, ensure_ascii=False)})
-        msgs.append({"role": "assistant", "content": json.dumps(out, ensure_ascii=False)})
-    slim = {"boxes": scene["boxes"], "robot": scene.get("robot"), "summary": scene.get("summary"),
+def _slim(scene):
+    return {"boxes": scene["boxes"], "robot": scene.get("robot"), "summary": scene.get("summary"),
             "objects": [{k: v for k, v in o.items() if k in ("id", "class", "status", "defect", "defect_ko", "cell", "height", "reachable", "lying", "uncertain")}
                         for o in scene["objects"]]}
-    msgs.append({"role": "user", "content": json.dumps({"command": command, "scene": slim}, ensure_ascii=False)})
+
+
+def messages(command, scene, history=None):
+    """OpenAI 꼴 메시지 목록. history = [(사용자 글, 응답 dict), ...] 는 이번 대화에서 아직 끝나지 않은 앞 turn(되묻기와 답).
+    앞 turn 에는 장면을 다시 넣지 않고 마지막 명령에만 넣는다."""
+    msgs = [{"role": "system", "content": SYSTEM}]
+    for shot in FEWSHOT:
+        if len(shot) == 4:                                   # (앞 turn 목록, 명령, 장면, 응답)
+            hist, text, sc, out = shot
+            for u, a in hist:
+                msgs.append({"role": "user", "content": json.dumps({"command": u}, ensure_ascii=False)})
+                msgs.append({"role": "assistant", "content": json.dumps(a, ensure_ascii=False)})
+        else:
+            text, sc, out = shot
+        msgs.append({"role": "user", "content": json.dumps({"command": text, "scene": sc}, ensure_ascii=False)})
+        msgs.append({"role": "assistant", "content": json.dumps(out, ensure_ascii=False)})
+    for u, a in (history or []):
+        msgs.append({"role": "user", "content": json.dumps({"command": u}, ensure_ascii=False)})
+        msgs.append({"role": "assistant", "content": json.dumps(a, ensure_ascii=False)})
+    msgs.append({"role": "user", "content": json.dumps({"command": command, "scene": _slim(scene)}, ensure_ascii=False)})
     return msgs
 
 
@@ -397,12 +428,15 @@ def _split_clauses(text):
 
 
 class Target(object):
-    """절 하나가 가리키는 대상: 품목 집합, 상태, 불량 유형, 개수"""
-    def __init__(self, classes, status, defects, count, mode, exclude):
+    """절 하나가 가리키는 대상: 품목 집합, 상태, 불량 유형, 개수, 칸(P1~P6)"""
+    def __init__(self, classes, status, defects, count, mode, exclude, cells=None):
         self.classes, self.status, self.defects, self.count, self.mode, self.exclude = classes, status, defects, count, mode, exclude
+        self.cells = cells or set()
 
     def match(self, o):
         if self.exclude and _matches(o, self.exclude):
+            return False
+        if self.cells and (o.get("cell") or "").upper() not in self.cells:
             return False
         if self.defects:
             return o.get("defect") in self.defects
@@ -472,8 +506,11 @@ def parse_target(clause):
     rest = low
     for i, w, _ in sorted(_find_words(low, ALIAS_CLASS + ALIAS_DEFECT), key=lambda t: -t[0]):
         rest = rest[:i] + " " + rest[i + len(w):]
+    cells = set("P%s" % (m.group(1) or m.group(2)) for m in CELL_RE.finditer(low))
+    for m in sorted(CELL_RE.finditer(low), key=lambda m: -m.start()):      # 칸 이름의 숫자를 개수로 읽지 않게 지운다
+        rest = rest[:m.start()] + " " + rest[m.end():]
     count, mode = _count(rest)
-    return Target(classes, status, defects, count, mode, exclude)
+    return Target(classes, status, defects, count, mode, exclude, cells)
 
 
 def parse_box(clause):
@@ -482,10 +519,18 @@ def parse_box(clause):
 
 
 class RulePlanner(object):
-    """LLM 없이 L3 문형을 읽는 계획기. plan(command, scene) → 출력 스키마 dict."""
+    """LLM 없이 L3 문형을 읽는 계획기. plan(command, scene) → 출력 스키마 dict (understanding 포함)."""
     name = "rules"
 
     def plan(self, command, scene):
+        out = self._plan(command, scene)
+        if "understanding" not in out:
+            names = [self._name(parse_target(cl)) for cl in _split_clauses(command)]
+            names = [n for n in names if n]
+            out["understanding"] = ("대상: " + ", ".join(names)) if names else "대상을 알아듣지 못했습니다"
+        return out
+
+    def _plan(self, command, scene):
         objs = [o for o in scene["objects"]]
         text = command.strip()
         low = text.lower()
@@ -500,7 +545,7 @@ class RulePlanner(object):
         for cl in clauses:
             box = parse_box(cl)
             t = parse_target(cl)
-            has_target = bool(t.classes or t.status or t.defects or t.mode in ("all", "rest"))
+            has_target = bool(t.classes or t.status or t.defects or t.cells or t.mode in ("all", "rest"))
             if has_target:
                 pending.append((t, cl))
             if box is None:
@@ -516,7 +561,7 @@ class RulePlanner(object):
             last_box = box
         if pending:
             if last_box is None:
-                has = any(t.classes or t.status or t.defects for t, _ in pending)
+                has = any(t.classes or t.status or t.defects or t.cells for t, _ in pending)
                 what = self._what(pending[0][0]) if has else "어떤 물체를"
                 return {"status": "clarify", "steps": [], "question": "%s 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?" % what}
             for t2, cl2 in pending:
@@ -527,16 +572,20 @@ class RulePlanner(object):
             return {"status": "clarify", "steps": [], "question": "어떤 물체를 어느 상자(왼쪽/오른쪽)에 넣을까요?"}
         if len(steps) > MAX_STEPS:
             return {"status": "refuse", "steps": [], "reason": "한 번에 %d개까지만 옮길 수 있습니다 (요청 %d개)" % (MAX_STEPS // 2, len(steps) // 2)}
-        return {"status": "ok", "steps": steps, "report": ", ".join(r for r in report if r) + " 옮깁니다"}
+        said = ", ".join(r for r in report if r)
+        return {"status": "ok", "steps": steps, "report": said + " 옮깁니다", "understanding": said + " 넣는다"}
 
     def _name(self, t):
         """대상의 이름 (조사 없이). 없으면 None"""
+        cell = ("·".join(sorted(t.cells)) + " 칸의 ") if t.cells else ""
         if t.defects:
-            return "·".join(DEFECT_KO.get(d, d) for d in sorted(t.defects)) + " 물체"
+            return cell + "·".join(DEFECT_KO.get(d, d) for d in sorted(t.defects)) + " 물체"
         if t.classes:
-            return "·".join(KO_NAME.get(c, c) for c in sorted(t.classes)) + (("(%s)" % ("정상" if t.status == "normal" else "불량")) if t.status else "")
+            return cell + "·".join(KO_NAME.get(c, c) for c in sorted(t.classes)) + (("(%s)" % ("정상" if t.status == "normal" else "불량")) if t.status else "")
         if t.status:
-            return "정상품" if t.status == "normal" else "불량품"
+            return cell + ("정상품" if t.status == "normal" else "불량품")
+        if t.cells:
+            return cell + "물체"
         return None
 
     def _what(self, t):
@@ -546,16 +595,16 @@ class RulePlanner(object):
     def _apply(self, t, box, objs, used, steps, clause):
         cond = re.search(r"(있으면|있다면|보이면)", clause)
         cand = [o for o in objs if o["id"] not in used and t.match(o)]
-        if t.mode == "rest" and not (t.classes or t.status or t.defects):
+        if t.mode == "rest" and not (t.classes or t.status or t.defects or t.cells):
             cand = [o for o in objs if o["id"] not in used]
-        if not (t.classes or t.status or t.defects) and t.mode not in ("all", "rest"):
+        if not (t.classes or t.status or t.defects or t.cells) and t.mode not in ("all", "rest"):
             return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s 상자에 넣을까요?" % ("왼쪽" if box == "left" else "오른쪽")}
         if not cand:
             if cond:
                 return None
             if t.mode == "rest":
                 return None
-            if not (t.classes or t.status or t.defects):
+            if not (t.classes or t.status or t.defects or t.cells):
                 return {"status": "refuse", "steps": [], "reason": "작업대에 옮길 물체가 없습니다"}
             return {"status": "refuse", "steps": [], "reason": "작업대에 %s 없습니다" % josa(self._name(t), "이", "가")}
         if t.classes:
@@ -563,6 +612,10 @@ class RulePlanner(object):
         n = t.count if t.count is not None else len(cand)
         if n > len(cand):
             return {"status": "refuse", "steps": [], "reason": "%s %d개뿐이라 %d개를 옮길 수 없습니다" % (josa(self._name(t), "은", "는"), len(cand), n)}
+        if t.cells and not t.classes and not t.status and not t.defects and t.count is None and len(cand) > 1 and t.mode == "default":
+            return {"status": "clarify", "steps": [],
+                    "question": "%s 칸에 물체가 %d개(%s) 있습니다. 전부 옮길까요, 아니면 어느 것을 옮길까요?"
+                    % ("·".join(sorted(t.cells)), len(cand), ", ".join(KO_NAME.get(o["class"], o["class"]) for o in cand))}
         for o in cand[:n]:
             steps.append({"skill": "pick", "object_id": o["id"]})
             steps.append({"skill": "place", "box": box})
@@ -570,7 +623,7 @@ class RulePlanner(object):
         return None
 
     def _say(self, t, box, objs, used):
-        return "%s %s 상자에" % (self._name(t) or "물체", "왼쪽" if box == "left" else "오른쪽")
+        return "%s %s 상자에" % (josa(self._name(t) or "물체", "을", "를"), "왼쪽" if box == "left" else "오른쪽")
 
 
 def mentioned_ids(command, scene):
@@ -578,7 +631,7 @@ def mentioned_ids(command, scene):
     ids, specific = set(), False
     for cl in _split_clauses(command):
         t = parse_target(cl)
-        if t.classes or t.status or t.defects:
+        if t.classes or t.status or t.defects or t.cells:
             specific = True
             for o in scene["objects"]:
                 if t.match(o):
@@ -589,13 +642,14 @@ def mentioned_ids(command, scene):
 
 
 # ------------------------------------------------------------------ 계획 (LLM → 규칙)
-def plan(command, scene, cfg=None, log=None, feedback=None):
-    """계획 한 번. 반환 (출력 dict, 정보 dict: source, model, latency_s, error)."""
+def plan(command, scene, cfg=None, log=None, feedback=None, history=None, rules_command=None):
+    """계획 한 번. 반환 (출력 dict, 정보 dict: source, model, latency_s, error).
+    history: 이번 대화의 앞 turn [(사용자 글, 응답 dict)] (LLM 에 그대로). rules_command: 규칙 파서가 읽을 글(앞 명령 + 답을 이은 것, 없으면 command)."""
     info = {"source": None, "model": None, "latency_s": 0.0, "error": None}
     l = (cfg or {}).get("llm") or {}
     use_llm = (l.get("backend", "cloud") != "rules")
     if use_llm and backend(cfg) is not None:
-        msgs = messages(command, scene)
+        msgs = messages(command, scene, history)
         if feedback:
             msgs.append({"role": "user", "content": json.dumps({"validation_error": feedback, "instruction": "같은 명령을 오류를 고쳐 다시 계획하라. JSON 만 출력."}, ensure_ascii=False)})
         try:
@@ -611,6 +665,6 @@ def plan(command, scene, cfg=None, log=None, feedback=None):
     elif use_llm and log:
         log("LLM 미설정 → 규칙 파서")
     t0 = time.time()
-    out = RulePlanner().plan(command, scene)
+    out = RulePlanner().plan(rules_command or command, scene)
     info.update(source="rules", model="rules", latency_s=time.time() - t0)
     return out, info

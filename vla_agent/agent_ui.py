@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
-"""vla_agent 화면 (tkinter). l2_sort_v2/sort_ui.py 와 같은 구성: 왼쪽 카메라 + 기록, 오른쪽 명령·계획·결과.
-촬영 규정(명령·계획·결과가 영상에 보여야 함)에 맞춰 명령 칸·결과 문장을 크게 표시한다.
+"""vla_agent 화면 (tkinter). l2_sort_v2/sort_ui.py 와 같은 구성: 왼쪽 카메라 + 기록, 오른쪽 대화·계획·결과.
+촬영 규정(명령·계획·결과가 영상에 보여야 함)에 맞춰 대화 칸·결과 문장을 크게 표시한다.
+명령은 대화 칸(chat.ChatSession)으로 주고받는다: 보조자가 이해한 내용·계획을 말하고, 모자라면 되묻고(다음 글이 답), 못 하면 이유를 말한다.
+'계획 확인 후 실행' 을 켜면 "실행할까요?" 에 '네' 를 보내야 움직인다. 카메라 프레임에는 agent_config.json cells 의 칸(P1~P6)을 그린다.
+'마이크' 단추는 voice_input.py 로 녹음·인식해 입력 칸에 넣는다 (voice.enabled 와 STT 설정이 있어야 켜진다).
 
   python3 agent_ui.py --sim            # 가상 장면 + 가짜 팔
   python3 agent_ui.py                  # 실제 카메라 + 가짜 팔 (dry)
@@ -31,6 +34,8 @@ import sort_core as C          # noqa: E402
 import planner as PL           # noqa: E402
 import hangul_ime as HI        # noqa: E402
 import llm_setup as LS         # noqa: E402
+import chat as CH              # noqa: E402
+import voice_input as VI       # noqa: E402
 
 FONT = "Noto Sans CJK KR"
 BG, PANEL, TEXT, MUTED = "#121a26", "#1c293a", "#eef4ff", "#abbcd0"
@@ -39,7 +44,8 @@ MODE_KO = {"sim": "가상 장면 + 가짜 팔", "dry": "실제 카메라 + 가�
 BOX_BGR = {"right": (60, 170, 255), "left": (255, 200, 60)}
 EXAMPLES = ["건전지를 왼쪽 상자에 넣어", "비타500을 왼쪽으로 옮겨줘", "종이컵은 오른쪽, 큐브는 왼쪽에",
             "불량품은 전부 왼쪽에 넣고 정상은 오른쪽에", "탁구공 하나만 오른쪽에 넣어", "큐브 먼저 왼쪽에 넣고 그다음 컵을 오른쪽에",
-            "뚜껑 없는 병을 왼쪽에 버려", "지우개를 치워", "병 3개를 왼쪽에"]
+            "뚜껑 없는 병을 왼쪽에 버려", "지우개를 치워", "병 3개를 왼쪽에", "P3 에 있는 물체를 오른쪽에 넣어", "P1 과 P2 의 물체를 전부 왼쪽에"]
+CELL_BGR = (120, 230, 120)
 RESULT_KO = {"ok": "O", "fail": "X", "skip": "건너뜀", "dry": "-", None: "…"}
 
 
@@ -61,6 +67,8 @@ class Worker(threading.Thread):
         self.force_rules = False
         self.cmds = queue.Queue()
         self.busy = None
+        self.chat = CH.ChatSession(ag, confirm=bool((ag.cfg.get("chat") or {}).get("confirm")))
+        self.voice = VI.VoiceInput(VI.settings(ag.cfg), ag.log)
 
     def request(self, name, *args):
         self.cmds.put((name, args))
@@ -146,7 +154,19 @@ class Worker(threading.Thread):
 
     def do_command(self, text, stereo):
         self.ag.stop.clear()
-        self.ag.run_command(text, stereo)
+        self.chat.handle(text, stereo)
+
+    def do_chat_reset(self):
+        self.chat.reset()
+
+    def do_voice(self, wav):
+        """녹음 파일을 글로 바꿔 화면에 넘긴다."""
+        try:
+            text = self.voice.transcribe(wav)
+            self.events.put(("voice", dict(text=text, error=None)))
+        except VI.VoiceError as e:
+            self.ag.log("음성 인식 실패: %s" % e)
+            self.events.put(("voice", dict(text=None, error=str(e))))
 
 
 class AgentUI(object):
@@ -192,25 +212,46 @@ class AgentUI(object):
         self.cam_label.pack()
         self.cam_text = tk.StringVar(value="")
         tk.Label(left, textvariable=self.cam_text, bg=BG, fg=MUTED, font=f(9), anchor="w").pack(fill="x")
-        tk.Label(left, text="표시: 상자 색 = 계획한 상자 (L 왼쪽 / R 오른쪽), N 정상 · D 결함, id = 계획에 쓰는 이름, 빨강 OUT = 닿지 않음",
+        tk.Label(left, text="표시: 초록 칸 = 구역 P1~P6 (cells), 상자 색 = 계획한 상자 (L 왼쪽 / R 오른쪽), N 정상 · D 결함, id = 계획에 쓰는 이름, 빨강 OUT = 닿지 않음",
                  bg=BG, fg=MUTED, font=f(9), anchor="w").pack(fill="x")
-        self.log_text = tk.Text(left, height=10, width=78, bg=PANEL, fg=TEXT, font=f(10), state="disabled", wrap="word", relief="flat")
+        self.log_text = tk.Text(left, height=8, width=78, bg=PANEL, fg=TEXT, font=f(10), state="disabled", wrap="word", relief="flat")
         self.log_text.pack(fill="both", expand=True, pady=(6, 0))
 
-        # 오른쪽: 명령
+        # 오른쪽: 대화
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x")
-        tk.Label(row, text="명령", bg=BG, fg=TEXT, font=f(12, True), anchor="w").pack(side="left")
+        tk.Label(row, text="대화", bg=BG, fg=TEXT, font=f(12, True), anchor="w").pack(side="left")
+        self.btn_reset = tk.Button(row, text="새 대화", font=f(9), command=self.chat_reset)
+        self.btn_reset.pack(side="left", padx=(8, 0))
         self.ime_label = tk.Label(row, text="", bg=BG, fg=AMBER, font=f(10, True), width=3)
         self.ime_label.pack(side="right")
         tk.Label(row, text="한/영 전환: 한/영 키 · 오른쪽 Alt · Shift+Space", bg=BG, fg=MUTED, font=f(9)).pack(side="right", padx=(0, 4))
+        box = tk.Frame(right, bg=PANEL)
+        box.pack(fill="both", expand=True, pady=(2, 4))
+        self.chat_text = tk.Text(box, height=9, width=60, bg=PANEL, fg=TEXT, font=f(12), state="disabled", wrap="word", relief="flat",
+                                 padx=8, pady=6, spacing1=2, spacing3=6)
+        sb = tk.Scrollbar(box, command=self.chat_text.yview)
+        self.chat_text.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.chat_text.pack(side="left", fill="both", expand=True)
+        self.chat_text.tag_configure("user", foreground=AMBER, font=f(13, True), lmargin1=4, lmargin2=4)
+        self.chat_text.tag_configure("assistant", foreground=TEXT, font=f(12), lmargin1=14, lmargin2=14)
+        self.chat_text.tag_configure("system", foreground=MUTED, font=f(10), lmargin1=4, lmargin2=4)
+        self.chat_text.tag_configure("who", foreground=MUTED, font=f(9))
+        row = tk.Frame(right, bg=BG)
+        row.pack(fill="x")
         self.cmd_var = tk.StringVar(value="")
-        self.cmd_entry = tk.Entry(right, textvariable=self.cmd_var, font=f(16), bg="#ffffff", fg="#101010", insertbackground="#101010")
-        self.cmd_entry.pack(fill="x", pady=(2, 4), ipady=6)
+        self.cmd_entry = tk.Entry(row, textvariable=self.cmd_var, font=f(16), bg="#ffffff", fg="#101010", insertbackground="#101010")
+        self.cmd_entry.pack(side="left", fill="x", expand=True, pady=(2, 4), ipady=6)
         self.cmd_entry.bind("<Return>", lambda e: self.start())
         self.ime = HI.HangulEntry(self.cmd_entry, enabled=True,
                                   on_change=lambda ko: self.ime_label.configure(text="한" if ko else "A", fg=AMBER if ko else BLUE))
         self.cmd_entry.focus_set()
+        self.btn_send = tk.Button(row, text="보내기", font=f(10, True), width=7, command=self.start)
+        self.btn_send.pack(side="left", padx=(4, 0))
+        self.btn_mic = tk.Button(row, text="마이크", font=f(10), width=7, command=self.mic)
+        self.btn_mic.pack(side="left", padx=(4, 0))
+        self.mic_on = False
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x")
         tk.Label(row, text="예시", bg=BG, fg=MUTED, font=f(9)).pack(side="left")
@@ -222,6 +263,11 @@ class AgentUI(object):
         self.var_stereo = tk.BooleanVar(value=bool(self.args.stereo or (not self.args.no_stereo and self.ag.cfg["stereo"].get("enabled"))))
         kw = dict(bg=BG, fg=TEXT, selectcolor=PANEL, activebackground=BG, activeforeground=TEXT, font=f(9))
         tk.Checkbutton(row, text="스테레오 스캔(높이 맵, 약 30초 추가)", variable=self.var_stereo, **kw).pack(side="left")
+        ch = self.ag.cfg.get("chat") or {}
+        self.var_confirm = tk.BooleanVar(value=bool(self.args.confirm or ch.get("confirm")))
+        tk.Checkbutton(row, text="계획 확인 후 실행", variable=self.var_confirm, command=self.on_confirm, **kw).pack(side="left", padx=(8, 0))
+        self.var_cells = tk.BooleanVar(value=bool(ch.get("show_cells", True)))
+        tk.Checkbutton(row, text="구역(P1~P6) 표시", variable=self.var_cells, **kw).pack(side="left", padx=(8, 0))
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x", pady=(2, 0))
         tk.Label(row, text="LLM", bg=BG, fg=MUTED, font=f(9)).pack(side="left")
@@ -268,7 +314,7 @@ class AgentUI(object):
         cols = ("n", "id", "name", "box", "result", "note")
         heads = ("#", "id", "물체", "상자", "결과", "비고")
         widths = (30, 110, 110, 60, 60, 220)
-        self.tree = ttk.Treeview(right, columns=cols, show="headings", height=8)
+        self.tree = ttk.Treeview(right, columns=cols, show="headings", height=5)
         for c, h, w in zip(cols, heads, widths):
             self.tree.heading(c, text=h)
             self.tree.column(c, width=w, anchor="w" if c in ("id", "name", "note") else "center", stretch=(c == "note"))
@@ -277,7 +323,7 @@ class AgentUI(object):
         self.tree.tag_configure("run", foreground=AMBER)
         self.tree.pack(fill="both", expand=True, pady=(2, 4))
         self.result_text = tk.StringVar(value="")
-        tk.Label(right, textvariable=self.result_text, bg=PANEL, fg=TEXT, font=f(14, True), anchor="w", padx=8, pady=8, wraplength=520,
+        tk.Label(right, textvariable=self.result_text, bg=PANEL, fg=TEXT, font=f(13, True), anchor="w", padx=8, pady=6, wraplength=520,
                  justify="left").pack(fill="x")
 
     # ---------------------------------------------------------------- 조작
@@ -317,16 +363,95 @@ class AgentUI(object):
             self.ime.commit()
         text = self.cmd_var.get().strip()
         if not text:
-            self.log("명령을 입력하세요.")
+            self.log("메시지를 입력하세요.")
             return
         st = bool(self.var_stereo.get())
-        if self.confirm("시작", "명령: %s\n\n관측 → 계획 → 검증 → 구동 → 확인 순서로 진행합니다.%s\n팔 주변을 확인했습니까?"
-                        % (text, "\n스테레오 스캔 포함." if st else "")):
-            self.tree.delete(*self.tree.get_children())
-            self.result_text.set("")
-            self.plan_src.set("")
+        state = self.worker.chat.state
+        if state == "confirm" and CH.is_no(text):
+            ask = True                                       # 취소 답은 팔이 움직이지 않는다
+        elif state == "confirm":
+            ask = self.confirm("실행", "답: %s\n\n계획대로 팔이 움직입니다. 팔 주변을 확인했습니까?" % text)
+        else:
+            ask = self.confirm("보내기", "메시지: %s\n\n관측 → 계획 → 검증%s 순서로 진행합니다.%s\n관측 자세가 아니면 팔이 관측 자세로 갑니다. 팔 주변을 확인했습니까?"
+                               % (text, "" if self.var_confirm.get() else " → 구동 → 확인", "\n스테레오 스캔 포함." if st else ""))
+        if ask:
+            self.cmd_var.set("")
+            if state != "confirm":
+                self.tree.delete(*self.tree.get_children())
+                self.result_text.set("")
+                self.plan_src.set("")
             self.t_start = time.time()
             self.worker.request("command", text, st)
+
+    def chat_reset(self):
+        if self.busy():
+            return
+        self.worker.request("chat_reset")
+
+    def on_confirm(self):
+        self.worker.chat.confirm = bool(self.var_confirm.get())
+        self.log("계획 확인 후 실행: %s" % ("켬 (계획을 말한 뒤 '네' 를 보내야 움직임)" if self.worker.chat.confirm else "끔 (계획을 말하고 바로 움직임)"))
+
+    def show_chat(self, data):
+        role, text = data["role"], data["text"]
+        who = {"user": "나", "assistant": "로봇", "system": "알림"}.get(role, role)
+        self.chat_text.configure(state="normal")
+        self.chat_text.insert("end", "%s  %s\n" % (who, datetime.datetime.now().strftime("%H:%M:%S")), ("who",))
+        self.chat_text.insert("end", text + "\n", (role,))
+        self.chat_text.see("end")
+        self.chat_text.configure(state="disabled")
+        if role == "assistant":
+            self.result_text.set(CH.one_line(text.split("\n")[-1], 160))
+
+    # ---------------------------------------------------------------- 음성
+    def mic(self):
+        """누르면 녹음 시작, 다시 누르면 끝내고 인식 → 입력 칸에 넣는다 (voice.auto_send 면 바로 보냄)."""
+        v = self.worker.voice
+        if not self.mic_on:
+            if not v.s.get("enabled"):
+                self.log("음성 입력이 꺼져 있습니다. agent_config.json voice.enabled 를 true 로, voice.stt 를 설정하세요 (voice_input.py --list 로 장치 확인).")
+                return
+            ok, why = v.available()
+            if not ok:
+                self.log("녹음 불가: %s" % why)
+                return
+            ready, desc = v.stt_ready()
+            if not ready:
+                self.log("녹음은 되지만 음성 인식이 없습니다: %s" % desc)
+            try:
+                v.start()
+            except VI.VoiceError as e:
+                self.log("녹음 시작 실패: %s" % e)
+                return
+            self.mic_on = True
+            self.btn_mic.configure(text="녹음 중…", bg="#b03030", fg="#ffffff")
+            self.log("녹음 중 (최대 %.0f초). '녹음 중…' 을 다시 누르면 끝납니다." % float(v.s["max_s"]))
+            self.root.after(int(float(v.s["max_s"]) * 1000) + 300, self.mic_auto_stop)
+            return
+        self.mic_stop()
+
+    def mic_auto_stop(self):
+        if self.mic_on and not self.worker.voice.recording():
+            self.mic_stop()
+
+    def mic_stop(self):
+        self.mic_on = False
+        self.btn_mic.configure(text="마이크", bg=self.btn_send.cget("bg"), fg=self.btn_send.cget("fg"))
+        try:
+            wav = self.worker.voice.stop()
+        except VI.VoiceError as e:
+            self.log("녹음 실패: %s" % e)
+            return
+        self.worker.request("voice", wav)
+
+    def show_voice(self, data):
+        if data.get("text"):
+            self.cmd_var.set(data["text"])
+            self.log("음성 → 글: %s" % data["text"])
+            if self.worker.voice.s.get("auto_send"):
+                self.start()
+        elif data.get("error"):
+            self.result_text.set("음성 인식 실패: %s" % data["error"])
 
     def stop(self):
         self.ag.stop.set()
@@ -469,9 +594,47 @@ class AgentUI(object):
         self.tree.item(iid, values=vals, tags=(tag,))
 
     # ---------------------------------------------------------------- 카메라
+    _cell_px = None
+
+    def cell_polys(self):
+        """cells 의 칸 네 모서리를 지면(z=0)에서 영상으로 투영한 [(이름, 다각형 (4,2) int, 가운데 (u,v))]. 보정값(mapper)이 없으면 []."""
+        cells = {k: v for k, v in (self.ag.cfg.get("cells") or {}).items() if not k.startswith("_")}
+        if not cells:
+            return []
+        try:
+            import numpy as np
+            import cv2
+            P = C.load_pick()
+            m = P._mapper()
+            out = []
+            for name, (x0, y0, x1, y1) in sorted(cells.items()):
+                pts = np.array([[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0], [(x0 + x1) / 2.0, (y0 + y1) / 2.0, 0]], float).reshape(-1, 1, 3)
+                uv, _ = cv2.projectPoints(pts, m.rvec, m.tvec, m.K, m.dist)
+                uv = uv.reshape(-1, 2)
+                out.append((name, uv[:4].astype(int), (int(uv[4, 0]), int(uv[4, 1]))))
+            return out
+        except Exception as e:
+            if self._cell_px is None:
+                self.log("칸 표시 불가(보정값 없음?): %s" % e)
+            return []
+
+    def draw_cells(self, vis):
+        import cv2
+        if self.cam_count % 12 == 0 or self._cell_px is None:          # 마커 자세 갱신(marker_refresh)을 따라가도록 가끔 다시 투영
+            self._cell_px = self.cell_polys()
+        h, w = vis.shape[:2]
+        for name, poly, (cu, cv_) in self._cell_px:
+            cv2.polylines(vis, [poly.reshape(-1, 1, 2)], True, CELL_BGR, 1, cv2.LINE_AA)
+            if 0 <= cu < w and 0 <= cv_ < h:
+                cv2.putText(vis, name, (cu - 10, cv_ + 5), 0, 0.55, (0, 0, 0), 3, cv2.LINE_AA)
+                cv2.putText(vis, name, (cu - 10, cv_ + 5), 0, 0.55, CELL_BGR, 1, cv2.LINE_AA)
+        return vis
+
     def overlay(self, frame):
         import cv2
         vis = frame.copy()
+        if self.var_cells.get():
+            self.draw_cells(vis)
         if self.busy() and not self.ag.vision.live:
             cv2.putText(vis, "ARM MOVING - detection paused", (8, 470), 0, 0.5, (0, 200, 255), 1)
             return vis
@@ -489,13 +652,18 @@ class AgentUI(object):
                 if s.get("id") and C.same_object(s, it):
                     oid = s["id"]
                     break
+            cell = ""
+            if oid:
+                for s in self.ag.scene_items:
+                    if s.get("id") == oid and s.get("cell"):
+                        cell = " " + s["cell"]
             if oid and oid in planned:
                 c = BOX_BGR[planned[oid]]
-                text = "%s %s>%s" % (oid, st, "L" if planned[oid] == "left" else "R")
+                text = "%s%s %s>%s" % (oid, cell, st, "L" if planned[oid] == "left" else "R")
             elif it.get("gp") is None and (it.get("note") or "").startswith("닿지"):
                 c, text = (0, 0, 255), "%s %s OUT" % (it["cls"], st)
             else:
-                c, text = (200, 200, 200), "%s %s" % (oid or it["cls"], st)
+                c, text = (200, 200, 200), "%s%s %s" % (oid or it["cls"], cell, st)
             cv2.rectangle(vis, (x0, y0), (x1, y1), c, 2)
             if it.get("lying"):
                 e0, e1, g = [(int(q[0]), int(q[1])) for q in it["lying"]["ends_px"]]
@@ -543,8 +711,13 @@ class AgentUI(object):
                     self.show_llm(data)
                 elif kind == "ime":
                     self.show_ime(data)
+                elif kind == "chat":
+                    self.show_chat(data)
+                elif kind == "voice":
+                    self.show_voice(data)
                 elif kind == "done":
-                    self.result_text.set(data["sentence"] or "")
+                    if data.get("sentence"):
+                        self.result_text.set(data["sentence"])
                     self.t_start = None
                     self.last_rec = data
         except queue.Empty:
@@ -573,13 +746,21 @@ class AgentUI(object):
             left = max(0, A.TIME_BUDGET_S - (time.time() - self.t_start)) if self.t_start else 0
             text = "실행 중 %s   남은 시간 %d초" % (self.stage, left)
         else:
-            text = "동작 중: %s %s" % ({"connect": "팔 연결", "look": "관측 자세로", "observe": "관측", "llm": "LLM 연결", "ime": "입력기 전환"}.get(b, b), self.stage)
+            text = "동작 중: %s %s" % ({"connect": "팔 연결", "look": "관측 자세로", "observe": "관측", "llm": "LLM 연결", "ime": "입력기 전환",
+                                     "voice": "음성 인식", "chat_reset": "새 대화"}.get(b, b), self.stage)
         c = self.ag.counts
         self.state_text.set("%s   |   상자 왼쪽 %d · 오른쪽 %d" % (text, c.get("left", 0), c.get("right", 0)))
         idle = b is None
         self.btn_connect.configure(state="normal" if idle else "disabled")
-        for btn in (self.btn_look, self.btn_observe, self.btn_start):
+        for btn in (self.btn_look, self.btn_observe, self.btn_start, self.btn_send):
             btn.configure(state="normal" if idle and connected else "disabled")
+        if idle:
+            st = self.worker.chat.state
+            if st == "clarify":
+                text += "   |   답을 기다리는 중"
+            elif st == "confirm":
+                text += "   |   실행 여부(네/아니오)를 기다리는 중"
+            self.state_text.set("%s   |   상자 왼쪽 %d · 오른쪽 %d" % (text, c.get("left", 0), c.get("right", 0)))
 
     def _open_log(self):
         try:
@@ -665,6 +846,7 @@ def main():
     p.add_argument("--model", default=None)
     p.add_argument("--camera", default="/dev/video0")
     p.add_argument("--no-ime", action="store_true", help="내장 한글 조합기를 끈다 (ibus-hangul 등 시스템 입력기를 쓸 때)")
+    p.add_argument("--confirm", action="store_true", help="계획을 말한 뒤 대화로 '네' 를 받아야 움직인다 (agent_config.json chat.confirm 과 같음)")
     p.add_argument("--config", default=A.CONFIG_PATH)
     p.add_argument("--scene", default=None, help="--sim 장면: 이름 또는 이름:X:Y 를 쉼표로")
     p.add_argument("--sim-fast", type=float, default=4.0)

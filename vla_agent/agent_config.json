@@ -3,12 +3,21 @@
   "stereo": {
     "_설명": "enabled false 면 높이는 sort_core.DIM 상수. centers: 1번 회전 중심(도), yaw: 쌍마다 ±각도. bounds: 작업 영역 매트 [X0, X1, Y0, Y1]. min_valid: 작업 영역 관측 셀 비율 하한. verify: 옮긴 뒤 자리 확인에도 재스캔(명령당 시간이 늘어남)",
     "enabled": false,
-    "centers": [-18, 0, 18],
+    "centers": [
+      -18,
+      0,
+      18
+    ],
     "yaw": 8,
     "approach_back": 6,
     "settle_s": 0.5,
     "axis_fit": true,
-    "bounds": [-150, 150, 150, 300],
+    "bounds": [
+      -150,
+      150,
+      150,
+      300
+    ],
     "cell_mm": 5,
     "obstacle_mm": 10,
     "min_valid": 0.3,
@@ -17,7 +26,10 @@
   },
   "box_geom": {
     "_설명": "상자 안쪽 [x 방향, y 방향] mm, 벽 높이, 벽 두께, 자리가 벽에서 떨어져야 하는 여유, 물체 바닥이 상자 바닥 위로 남겨야 하는 여유. 벽은 clearance 에 '키 큰 물체' 로 들어간다",
-    "inner": [120, 80],
+    "inner": [
+      120,
+      80
+    ],
     "wall_h": 60,
     "wall_t": 5,
     "margin": 15,
@@ -35,6 +47,61 @@
     "max_tokens": 400
   },
   "cells": {
-    "_설명": "선택: 매트 칸 이름 → [X0, Y0, X1, Y1] (매트 mm). 있으면 장면 JSON 의 cell 로 쓴다"
+    "_설명": "매트 칸 이름 → [X0, Y0, X1, Y1] (매트 mm, X 오른쪽·Y 정면). 장면 JSON 의 cell 이 되고 화면 카메라 프레임에 구역으로 그려진다. 최종 시연 배치(P1~P6: 가까운 줄 P1·P2·P3 왼쪽부터, 먼 줄 P4·P5·P6). 작업 영역 X ±150·Y 150~300 을 3×2 로 나눈 추정값(2026-12-06)이며 실제 매트의 칸에 맞춰 고친다",
+    "P1": [
+      -150,
+      150,
+      -50,
+      225
+    ],
+    "P2": [
+      -50,
+      150,
+      50,
+      225
+    ],
+    "P3": [
+      50,
+      150,
+      150,
+      225
+    ],
+    "P4": [
+      -150,
+      225,
+      -50,
+      300
+    ],
+    "P5": [
+      -50,
+      225,
+      50,
+      300
+    ],
+    "P6": [
+      50,
+      225,
+      150,
+      300
+    ]
+  },
+  "chat": {
+    "_설명": "대화형 명령. confirm: true 면 계획을 말한 뒤 '네' 를 받아야 구동한다(false 면 계획을 말하고 바로 구동). show_cells: 카메라 프레임에 칸(cells) 표시",
+    "confirm": false,
+    "show_cells": true
+  },
+  "voice": {
+    "_설명": "음성 명령 준비(voice_input.py). enabled: 화면의 '마이크' 단추 사용. device: arecord 장치(default 또는 plughw:1,0). stt: none(미설정) / http(OpenAI 호환 /v1/audio/transcriptions, stt_url·stt_model, 키는 환경 변수 DOFBOT_STT_KEY) / cmd(stt_cmd 의 {wav}) / vosk(stt_model = 모델 폴더). auto_send: 인식한 글을 바로 보낼지(false 면 입력 칸에 넣고 Enter 를 기다림)",
+    "enabled": false,
+    "device": "default",
+    "rate": 16000,
+    "max_s": 8.0,
+    "stt": "none",
+    "stt_url": "",
+    "stt_model": "whisper-1",
+    "stt_cmd": "",
+    "language": "ko",
+    "auto_send": false,
+    "timeout_s": 20.0
   }
 }

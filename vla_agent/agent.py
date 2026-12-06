@@ -9,7 +9,7 @@
 
 사용:
   python3 agent.py --sim --command "건전지 2개를 왼쪽에 넣어"       # 가상 장면으로 전체 흐름
-  python3 agent.py --execute                                          # 실제 팔. 명령을 입력하면 한 번에 한 명령
+  python3 agent.py --execute                                          # 실제 팔. 대화형: 메시지를 입력하면 이해한 내용·계획을 말하고 움직이거나 되묻는다
   python3 agent.py --execute --stereo                                 # 명령 앞에 스테레오 스캔(높이 맵)도 한다
 환경 변수 DOFBOT_LLM_URL / DOFBOT_LLM_MODEL / DOFBOT_LLM_KEY 가 없으면 규칙 파서만 쓴다.
 Python 3.6.
@@ -232,8 +232,8 @@ class Agent(object):
         return self.scene
 
     # ------------------------------------------------------------ ② PLAN  ③ VALIDATE
-    def plan(self, command, feedback=None):
-        out, info = PL.plan(command, self.scene, self.cfg, self.log, feedback)
+    def plan(self, command, feedback=None, history=None, rules_command=None):
+        out, info = PL.plan(command, self.scene, self.cfg, self.log, feedback, history, rules_command)
         return out, info
 
     def validate(self, raw, command):
@@ -498,14 +498,21 @@ class Agent(object):
             s += " 실패: " + ", ".join(failed) + "."
         return s
 
-    def run_command(self, command, stereo=None, reobserve=True):
-        """명령 하나의 6단계. 결과 기록(dict)을 돌려주고 JSONL 에 남긴다."""
+    def run_command(self, command, stereo=None, reobserve=True, history=None, rules_command=None):
+        """명령 하나의 6단계. 결과 기록(dict)을 돌려주고 JSONL 에 남긴다. (= prepare 뒤 finish)"""
+        rec, plan, phys = self.prepare(command, stereo, reobserve, history, rules_command)
+        return self.finish(rec, plan, phys)
+
+    def prepare(self, command, stereo=None, reobserve=True, history=None, rules_command=None):
+        """①~③: 관측 → 계획 → 검증까지. 반환 (기록 dict, 계획, 물리 계획). 구동은 finish 가 한다(대화 화면은 그 사이에 사용자 확인을 받을 수 있다).
+        history / rules_command 는 planner.plan 과 같다(대화의 앞 turn)."""
         t_all = time.time()
-        deadline = t_all + TIME_BUDGET_S
         rec = dict(t=time.strftime("%Y-%m-%d %H:%M:%S"), mode=self.mode, command=command, objects=None, plan=None, errors=[], latency_s={},
                    stereo=None, result=None, sentence=None)
+        rec["_t0"] = t_all                                   # 밑줄 항목은 저장하지 않는다
         self.stop.clear()
         banner("명령: %s" % command)
+        plan, phys = None, {}
         try:
             t0 = time.time()
             if reobserve or self.scene is None:
@@ -515,46 +522,77 @@ class Agent(object):
             rec["latency_s"]["observe"] = round(time.time() - t0, 1)
 
             t0 = time.time()
-            raw, info = self.plan(command)
+            raw, info = self.plan(command, history=history, rules_command=rules_command)
             plan, err, phys = self.validate(raw, command)
             rec["plan_source"] = info["source"]
             if err:
                 rec["errors"].append(err)
                 self.log("검증 실패: %s → 이유를 붙여 재계획 1회" % err)
-                raw, info2 = self.plan(command, feedback=err)
+                raw, info2 = self.plan(command, feedback=err, history=history, rules_command=rules_command)
                 plan, err, phys = self.validate(raw, command)
                 if err:
                     rec["errors"].append(err)
-                    plan = {"status": "refuse", "steps": [], "reason": "계획을 검증하지 못했습니다: %s" % err}
+                    plan = {"status": "refuse", "steps": [], "reason": "계획을 검증하지 못했습니다: %s" % err,
+                            "understanding": (raw or {}).get("understanding", "") if isinstance(raw, dict) else ""}
             rec["plan"] = plan
+            rec["raw_plan"] = raw if isinstance(raw, dict) else None
             rec["latency_s"]["plan"] = round(time.time() - t0, 1)
             self.emit("plan", dict(plan, source=info["source"], scene=self.scene))
             self.log("계획(%s, %.1f초): %s" % (info["source"], rec["latency_s"]["plan"], json.dumps(plan, ensure_ascii=False)))
-
-            results = []
-            if plan["status"] == "ok":
-                t0 = time.time()
-                results = self.execute(plan, phys, deadline)
-                rec["latency_s"]["execute"] = round(time.time() - t0, 1)
-            rec["result"] = results
-            rec["sentence"] = self.sentence(plan, results)
+            if plan["status"] != "ok":
+                rec["sentence"] = self.sentence(plan, [])
         except C.Stopped as e:
             rec["errors"].append("정지: %s" % e)
             rec["sentence"] = "정지: %s. 팔은 지금 위치에 있습니다." % e
             self.log("[정지] %s" % e)
+            plan = None
         except RuntimeError as e:
             rec["errors"].append(str(e))
             rec["sentence"] = "중단: %s" % e
             self.log("[정지] %s. 팔은 지금 위치에 있습니다. 확인한 뒤 다시 연결하세요." % e)
             self.disconnect()
+            plan = None
         finally:
             self.vision.live = True
-        rec["latency_s"]["total"] = round(time.time() - t_all, 1)
+        return rec, plan, phys
+
+    def finish(self, rec, plan, phys):
+        """④~⑥: prepare 의 계획이 ok 면 구동·확인하고 보고 문장·기록을 만든다. 시간 예산은 관측·계획에 쓴 시간을 뺀 나머지(확인을 기다린 시간은 빼지 않는다)."""
+        spent = sum(v for k, v in rec["latency_s"].items() if k in ("observe", "plan"))
+        deadline = time.time() + TIME_BUDGET_S - spent
+        results = []
+        if plan is not None and plan["status"] == "ok" and rec["sentence"] is None:
+            self.stop.clear()
+            try:
+                t0 = time.time()
+                results = self.execute(plan, phys, deadline)
+                rec["latency_s"]["execute"] = round(time.time() - t0, 1)
+                rec["sentence"] = self.sentence(plan, results)
+            except C.Stopped as e:
+                rec["errors"].append("정지: %s" % e)
+                rec["sentence"] = "정지: %s. 팔은 지금 위치에 있습니다." % e
+                self.log("[정지] %s" % e)
+            except RuntimeError as e:
+                rec["errors"].append(str(e))
+                rec["sentence"] = "중단: %s" % e
+                self.log("[정지] %s. 팔은 지금 위치에 있습니다. 확인한 뒤 다시 연결하세요." % e)
+                self.disconnect()
+            finally:
+                self.vision.live = True
+        rec["result"] = results
+        rec["latency_s"]["total"] = round(time.time() - rec.pop("_t0", time.time()), 1)
+        rec = dict((k, v) for k, v in rec.items() if not k.startswith("_"))
         self.emit("done", rec)
         banner(rec["sentence"])
         self._save(rec)
         self.records.append(rec)
         return rec
+
+    def cancel(self, rec, plan, why="사용자가 취소"):
+        """prepare 뒤 구동하지 않기로 했을 때: 기록만 남긴다."""
+        rec["errors"].append(why)
+        rec["sentence"] = "취소: %s" % why
+        return self.finish(rec, None, {})
 
     def _save(self, rec):
         try:
@@ -585,6 +623,7 @@ def main(argv=None):
     p.add_argument("--config", default=CONFIG_PATH)
     p.add_argument("--scene", default=None, help="--sim 장면: 이름 또는 이름:X:Y 를 쉼표로")
     p.add_argument("--sim-fast", type=float, default=4.0)
+    p.add_argument("--confirm", action="store_true", help="대화에서 계획을 말한 뒤 '네' 를 받아야 움직인다 (agent_config.json chat.confirm)")
     a = p.parse_args(argv)
 
     cfg = load_config(a.config)
@@ -630,14 +669,17 @@ def main(argv=None):
         if a.command:
             rec = ag.run_command(a.command, stereo)
             return 0 if not rec["errors"] else 2
+        import chat as CH                                    # 대화형: 되묻기 → 답, 확인 모드(--confirm)
+        cs = CH.ChatSession(ag, say=lambda role, text: print("[%s] %s" % ({"user": "나", "assistant": "로봇", "system": "알림"}.get(role, role), text), flush=True),
+                            confirm=bool(a.confirm or (cfg.get("chat") or {}).get("confirm")))
         while True:
             try:
-                cmd = input("\n명령 (빈 줄이면 종료): ").strip()
+                cmd = input("\n메시지 (빈 줄이면 종료): ").strip()
             except EOFError:
                 break
             if not cmd:
                 break
-            ag.run_command(cmd, stereo)
+            cs.handle(cmd, stereo)
         return 0
     finally:
         ag.close()

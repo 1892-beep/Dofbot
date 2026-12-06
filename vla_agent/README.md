@@ -20,11 +20,13 @@ LLM 은 "무엇을 어디로 어떤 순서로" 만 정하고(물체 id + left/ri
 | `agent.py` | `Agent` (6단계, 타이머 3분, 재시도, JSONL 기록, 보고 문장) + CLI |
 | `llm_setup.py` | agent_ui 의 LLM 자동 연결·설정 저장(`probe`/`choose`/`apply`, `~/.config/dofbot/llm.json`) |
 | `hangul_ime.py` | tkinter Entry 용 두벌식 한글 조합기(`Composer`, `HangulEntry`). `python3 hangul_ime.py` 로 자체 시험 |
-| `agent_ui.py` | tkinter 화면: 카메라 미리보기(계획한 상자 색·id), 명령 입력(큰 글씨, 내장 한글 조합기)·예시, 스테레오/LLM 체크, 팔 연결·관측 자세로·관측만·시작·정지, 남은 시간, 계획·결과 표, 결과 문장(큰 글씨). `sort_ui.py` 와 같은 구성 |
-| `planner.py` | 장면 JSON(`scene_from_items`), 시스템 프롬프트·few-shot, OpenAI 호환 LLM 호출, 규칙 파서(`RulePlanner`), 명령 지목 집합(`mentioned_ids`) |
-| `validator.py` | 형식·의미 검사 (enum, pick→place 짝, 중복, 8단계 상한, 명령 지목 집합 ⊆) |
+| `agent_ui.py` | tkinter 화면: 카메라 미리보기(구역 P1~P6, 계획한 상자 색·id·칸), **대화 칸**(나/로봇 말풍선, 큰 글씨, 내장 한글 조합기)·보내기·마이크·예시, 스테레오/계획 확인/구역 표시 체크, LLM 목록, 팔 연결·관측 자세로·관측만·시작·정지, 남은 시간, 계획·결과 표, 결과 문장(큰 글씨). `sort_ui.py` 와 같은 구성 |
+| `chat.py` | 대화 세션(`ChatSession`): 글 하나마다 `Agent.prepare`(관측·계획·검증) → 이해한 내용·계획을 말하고 구동(`Agent.finish`), 되묻기면 다음 글을 답으로 이어 계획, 확인 모드면 '네' 를 기다림. 화면·CLI 공용 |
+| `voice_input.py` | 음성 입력 준비: `arecord` 녹음 + STT 백엔드 자리(http: OpenAI 호환 `/v1/audio/transcriptions`, cmd: 외부 명령, vosk). `python3 voice_input.py --list` 로 장치·STT 상태 |
+| `planner.py` | 장면 JSON(`scene_from_items`, 칸 이름 `cell`), 시스템 프롬프트·few-shot(대화·칸 예 포함), OpenAI 호환/Claude LLM 호출(앞 turn `history`), 규칙 파서(`RulePlanner`, P1~P6 칸 지목), 명령 지목 집합(`mentioned_ids`). 출력에 `understanding`(이해한 내용) |
+| `validator.py` | 형식·의미 검사 (enum, pick→place 짝, 중복, 8단계 상한, 명령 지목 집합 ⊆). `understanding` 은 그대로 넘김 |
 | `stereo_bridge.py` | 스테레오 스캔(`scan`: 1번 회전 세 쌍 → `stereo_capture.merge_scan`), `apply_heights`, `cell_empty`, 상자 벽 `wall_items`, 자리 여유 `slot_clearance`, `drop_check` |
-| `agent_config.json` | `stereo`, `box_geom`, `llm`, `cells` (sort_config.json 위에 덮어씀) |
+| `agent_config.json` | `stereo`, `box_geom`, `llm`, `cells`(P1~P6 칸, 매트 mm), `chat`(confirm, show_cells), `voice`(녹음·STT) (sort_config.json 위에 덮어씀) |
 | `selftest_agent.py` | 팔·카메라 없이 가짜 팔·가상 장면·가짜 LLM 서버로 전체 흐름 시험 |
 | `runs/` | 기록(JSONL, 스테레오 결과). git 에 올라가지 않음 |
 
@@ -46,6 +48,30 @@ python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 a
 #   --no-llm 이면 규칙 파서로 못 박는다. 선택한 LLM 이 예열에 실패하면 규칙 파서로 두고 기록에 알린다.
 ```
 - 실제 팔은 `--execute` 가 있어야 움직이고, 처음에 확인을 받는다. 관측 자세가 아니면 첫 명령 때 관측 자세로 먼저 간다(팔 주변을 비운다).
+
+### 대화형 명령 (2026-12-06)
+
+화면의 '대화' 칸과 CLI 의 메시지 입력은 모두 `chat.ChatSession` 을 거친다. 글 하나마다 관측 → 계획 → 검증을 하고 로봇이 답한다.
+
+| 계획 상태 | 로봇의 말 | 그다음 |
+|---|---|---|
+| ok | `이해한 내용: …` + `계획: 1. 건전지 [battery_1 · P2] → 왼쪽 상자 …` (+ 건너뛰는 단계와 이유) | 바로 구동. '계획 확인 후 실행'(`--confirm`, `chat.confirm`)이 켜져 있으면 `실행할까요? (네 / 아니오)` 뒤에 '네/응/실행'이면 구동, '아니/취소'면 취소 |
+| clarify | `이해한 내용: …` + `질문: …` | 다음 글을 그 질문의 답으로 본다. LLM 에는 앞 turn 이 `history` 로, 규칙 파서에는 앞 명령 + 답을 이은 글("지우개를 치워 왼쪽")로 간다. 4번 이어도 계획이 안 나오면 닫는다. '아니'면 취소 |
+| refuse | `할 수 없습니다: …` | 대화를 닫는다 |
+
+- 실제 팔(`--execute`)에서는 메시지를 보낼 때마다 확인 창이 뜬다(관측 자세로 가는 것도 팔 이동이므로). 취소 답('아니')만 창 없이 보낸다.
+- 칸 이름으로 지목할 수 있다: "P3 에 있는 거 오른쪽에", "3번 칸 물체 전부 왼쪽에", "P1 건전지를 왼쪽에". 칸은 `agent_config.json` `cells`(매트 mm 사각형)이고 장면 JSON 의 `cell` 로 LLM 에 간다.
+  **현재 값은 작업 영역(X ±150, Y 150~300)을 3×2 로 나눈 추정값이다. 실제 매트의 P1~P6 자리를 재서 고친다.** 가상 장면에서 오른쪽 열(P3·P6, X 50~150)은 관측 자세 화면의 오른쪽 가장자리에 걸린다.
+- 화면 카메라 프레임에는 켜져 있으면(`구역(P1~P6) 표시`) 칸을 초록 사각형과 이름으로 그린다(보정값으로 지면 z=0 을 투영. 마커 자세 갱신을 따라 약 1초마다 다시 투영). 검출 글씨에도 칸 이름이 붙는다.
+- 기록(JSONL)은 글마다 한 줄이다(`command` 는 그 글, 되묻기 답도 한 줄). 화면 기록 파일에는 대화 전문이 남는다.
+
+### 음성 입력 준비 (2026-12-06, 미시험)
+
+- `voice_input.py`: `arecord`(ALSA) 로 16 kHz 모노 WAV 를 녹음하고, `voice.stt` 로 고른 백엔드가 글로 바꾼다. Jetson 에는 STT 라이브러리가 없어 기본은 `none`(녹음만, "STT 미설정" 알림).
+  - `http`: OpenAI 호환 `/v1/audio/transcriptions`(multipart `file`·`model`·`language`). Windows PC 의 faster-whisper 서버 등을 Ollama 처럼 SSH 터널로 묶어 쓸 수 있다. 키는 환경 변수 `DOFBOT_STT_KEY`.
+  - `cmd`: `stt_cmd` 의 `{wav}` 를 바꿔 실행하고 표준 출력을 쓴다(whisper.cpp 등). `vosk`: 설치돼 있으면 로컬 모델 폴더.
+- 화면의 '마이크' 단추: 누르면 녹음(최대 `max_s` 초), 다시 누르면 끝내고 인식한 글을 입력 칸에 넣는다(`auto_send` 면 바로 보냄). `voice.enabled` 가 false 면 안내만 한다.
+- 장치 확인: `python3 voice_input.py --list` (2026-12-06: USB 카메라의 마이크 `plughw:2,0` 이 보임. `device` 를 그 값으로 두면 된다), `python3 voice_input.py --record 3` 으로 녹음·인식 시험.
 - Ctrl+C 는 정지 요청: 읽은 위치에 멈춘다.
 - LLM 백엔드 둘 중 하나. 없거나 `llm.timeout_s`(6초)를 넘기거나 JSON 이 아니면 규칙 파서로 넘어가고 기록에 `plan_source` 로 남는다. `--no-llm` 이면 처음부터 규칙 파서.
   - **Claude (Messages API 직접 호출)**: `export ANTHROPIC_API_KEY="sk-ant-..."` 만 있으면 된다. 모델 기본 `claude-opus-5-5`(`DOFBOT_LLM_MODEL` 로 바꿈), 생각 깊이 `llm.effort`(기본 low: 빨리 답해야 함).

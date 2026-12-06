@@ -1,0 +1,242 @@
+# -*- coding: utf-8 -*-
+"""음성 명령 입력 준비 (2026-12-06). 마이크 녹음(arecord) + 음성 인식(STT) 백엔드 자리.
+
+현재 Jetson 에는 STT 라이브러리(vosk, whisper, speech_recognition)도 pyaudio 도 없다. 녹음은 ALSA `arecord` 로 하고,
+인식은 설정(agent_config.json "voice")으로 고른다:
+  stt "none"  : 미설정. 녹음만 하고 "STT 미설정" 을 알린다 (기본).
+  stt "http"  : OpenAI 호환 /v1/audio/transcriptions (multipart, 필드 file·model·language). 로컬 whisper 서버(faster-whisper-server 등)나
+                Windows PC 의 서버를 Ollama 처럼 SSH 터널로 묶어 쓸 수 있다. 주소 stt_url, 키 환경 변수 DOFBOT_STT_KEY(선택), 모델 stt_model.
+  stt "cmd"   : 외부 명령. stt_cmd 의 {wav} 를 파일 경로로 바꿔 실행하고 표준 출력을 글로 쓴다 (whisper.cpp 등).
+  stt "vosk"  : vosk 가 설치돼 있으면 로컬 모델(stt_model = 모델 폴더)로 인식한다. 지금은 설치돼 있지 않다.
+
+    v = VoiceInput(cfg["voice"], log)
+    v.devices()                 # arecord -l 의 녹음 장치 목록
+    v.start()                   # 녹음 시작 (arecord 프로세스). max_s 뒤 자동 종료
+    wav = v.stop()              # 녹음 끝 → WAV 경로
+    text = v.transcribe(wav)    # 글. 실패하면 VoiceError
+
+    python3 voice_input.py --list            # 장치
+    python3 voice_input.py --record 3        # 3초 녹음 후 인식 시도
+Python 3.6.
+"""
+from __future__ import print_function
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT_DIR = os.path.join(HERE, "runs", "voice")
+DEFAULTS = {"enabled": False, "device": "default", "rate": 16000, "max_s": 8.0, "stt": "none", "stt_url": "", "stt_model": "whisper-1",
+            "stt_cmd": "", "language": "ko", "auto_send": False, "timeout_s": 20.0}
+
+
+class VoiceError(RuntimeError):
+    pass
+
+
+def settings(cfg):
+    s = dict(DEFAULTS)
+    s.update((k, v) for k, v in ((cfg or {}).get("voice") or {}).items() if not k.startswith("_"))
+    return s
+
+
+def list_devices():
+    """arecord -l 의 녹음 장치: [{"card": 1, "device": 0, "name": "...", "hw": "plughw:1,0"}]"""
+    if not shutil.which("arecord"):
+        return []
+    try:
+        out = subprocess.check_output(["arecord", "-l"], stderr=subprocess.STDOUT, timeout=5).decode("utf-8", "replace")
+    except Exception:
+        return []
+    devs = []
+    for m in re.finditer(r"card (\d+): ([^\[]+)\[([^\]]*)\], device (\d+): ([^\[]+)\[([^\]]*)\]", out):
+        c, d = int(m.group(1)), int(m.group(4))
+        devs.append({"card": c, "device": d, "name": "%s / %s" % (m.group(3).strip() or m.group(2).strip(), m.group(5).strip()),
+                     "hw": "plughw:%d,%d" % (c, d)})
+    return devs
+
+
+def has_usb_mic():
+    """USB 마이크처럼 보이는 장치가 있나 (Jetson 내장 tegra 코덱은 보통 마이크가 연결돼 있지 않다)."""
+    return any("tegra" not in d["name"].lower() for d in list_devices())
+
+
+class VoiceInput(object):
+    def __init__(self, vcfg=None, log=None):
+        self.s = dict(DEFAULTS)
+        self.s.update((k, v) for k, v in (vcfg or {}).items() if not k.startswith("_"))
+        self.log = log or (lambda t: print(t, flush=True))
+        self.proc, self.path, self.t0 = None, None, None
+
+    # ------------------------------------------------------------ 녹음
+    def available(self):
+        """(녹음 가능 여부, 이유)"""
+        if not shutil.which("arecord"):
+            return False, "arecord(alsa-utils) 없음"
+        if not list_devices():
+            return False, "녹음 장치 없음 (arecord -l)"
+        return True, ""
+
+    def recording(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self):
+        ok, why = self.available()
+        if not ok:
+            raise VoiceError(why)
+        if self.recording():
+            return self.path
+        if not os.path.isdir(OUT_DIR):
+            os.makedirs(OUT_DIR)
+        self.path = os.path.join(OUT_DIR, time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6] + ".wav")
+        cmd = ["arecord", "-q", "-D", str(self.s["device"]), "-f", "S16_LE", "-c", "1", "-r", str(int(self.s["rate"])),
+               "-d", str(int(round(float(self.s["max_s"])))), self.path]
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.t0 = time.time()
+        time.sleep(0.2)
+        if self.proc.poll() is not None:
+            err = self.proc.stderr.read().decode("utf-8", "replace").strip()
+            self.proc = None
+            raise VoiceError("arecord 실패: %s" % (err or self.proc))
+        return self.path
+
+    def stop(self):
+        """녹음을 끝내고 WAV 경로를 돌려준다 (파일이 비어 있으면 VoiceError)."""
+        if self.proc is None:
+            raise VoiceError("녹음 중이 아님")
+        p, self.proc = self.proc, None
+        if p.poll() is None:
+            try:
+                p.terminate()                           # SIGTERM: arecord 가 WAV 헤더를 닫는다
+                p.wait(3)
+            except Exception:
+                p.kill()
+        dur = time.time() - (self.t0 or time.time())
+        if not self.path or not os.path.exists(self.path) or os.path.getsize(self.path) < 1000:
+            raise VoiceError("녹음 파일이 비어 있음 (%.1f초)" % dur)
+        self.log("녹음 %.1f초: %s" % (dur, self.path))
+        return self.path
+
+    # ------------------------------------------------------------ 인식
+    def stt_ready(self):
+        """(쓸 수 있나, 설명)"""
+        k = self.s["stt"]
+        if k == "none":
+            return False, "STT 미설정 (agent_config.json voice.stt: http / cmd / vosk)"
+        if k == "http":
+            return (bool(self.s["stt_url"]), "http %s" % (self.s["stt_url"] or "(stt_url 없음)"))
+        if k == "cmd":
+            return (bool(self.s["stt_cmd"]), "cmd %s" % (self.s["stt_cmd"] or "(stt_cmd 없음)"))
+        if k == "vosk":
+            try:
+                import vosk  # noqa: F401
+                return os.path.isdir(self.s["stt_model"]), "vosk %s" % self.s["stt_model"]
+            except ImportError:
+                return False, "vosk 미설치"
+        return False, "모르는 stt 종류 %r" % k
+
+    def transcribe(self, wav):
+        ok, desc = self.stt_ready()
+        if not ok:
+            raise VoiceError(desc)
+        k = self.s["stt"]
+        t0 = time.time()
+        if k == "http":
+            text = self._http(wav)
+        elif k == "cmd":
+            text = self._cmd(wav)
+        else:
+            text = self._vosk(wav)
+        text = re.sub(r"\s+", " ", text or "").strip()
+        self.log("음성 인식 %.1f초: %s" % (time.time() - t0, text or "(빈 결과)"))
+        if not text:
+            raise VoiceError("인식 결과가 비어 있음")
+        return text
+
+    def _http(self, wav):
+        import urllib.request as rq
+        boundary = "----dofbot" + uuid.uuid4().hex
+        with open(wav, "rb") as f:
+            data = f.read()
+        fields = [("model", self.s["stt_model"]), ("language", self.s["language"]), ("response_format", "json")]
+        body = b""
+        for k, v in fields:
+            body += ("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n" % (boundary, k, v)).encode("utf-8")
+        body += ("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n" % boundary).encode("utf-8")
+        body += data + ("\r\n--%s--\r\n" % boundary).encode("utf-8")
+        headers = {"Content-Type": "multipart/form-data; boundary=%s" % boundary}
+        key = os.getenv("DOFBOT_STT_KEY")
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        req = rq.Request(self.s["stt_url"], data=body, headers=headers)
+        try:
+            with rq.urlopen(req, timeout=float(self.s["timeout_s"])) as r:
+                raw = r.read(1048576).decode("utf-8", "replace")
+        except Exception as e:
+            raise VoiceError("STT 요청 실패: %s" % e)
+        try:
+            return json.loads(raw).get("text", "")
+        except ValueError:
+            return raw
+
+    def _cmd(self, wav):
+        cmd = self.s["stt_cmd"].replace("{wav}", wav)
+        try:
+            out = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL, timeout=float(self.s["timeout_s"]))
+        except subprocess.CalledProcessError as e:
+            raise VoiceError("STT 명령 실패 (%d)" % e.returncode)
+        except subprocess.TimeoutExpired:
+            raise VoiceError("STT 명령 시간 초과")
+        return out.decode("utf-8", "replace")
+
+    def _vosk(self, wav):
+        import vosk
+        import wave
+        model = vosk.Model(self.s["stt_model"])
+        wf = wave.open(wav, "rb")
+        rec = vosk.KaldiRecognizer(model, wf.getframerate())
+        while True:
+            chunk = wf.readframes(4000)
+            if not chunk:
+                break
+            rec.AcceptWaveform(chunk)
+        return json.loads(rec.FinalResult()).get("text", "")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--list", action="store_true")
+    p.add_argument("--record", type=float, default=None, help="초 단위로 녹음한 뒤 인식")
+    p.add_argument("--config", default=os.path.join(HERE, "agent_config.json"))
+    a = p.parse_args()
+    cfg = {}
+    if os.path.exists(a.config):
+        with open(a.config, encoding="utf-8") as f:
+            cfg = json.load(f)
+    v = VoiceInput(settings(cfg))
+    if a.list or a.record is None:
+        for d in list_devices():
+            print("%-14s %s" % (d["hw"], d["name"]))
+        ok, why = v.available()
+        print("녹음:", "가능" if ok else why, "| USB 마이크:", "있음" if has_usb_mic() else "없음", "| STT:", v.stt_ready())
+        return 0
+    v.s["max_s"] = a.record
+    v.start()
+    print("녹음 중 %.0f초…" % a.record)
+    time.sleep(a.record + 0.3)
+    wav = v.stop()
+    try:
+        print("인식:", v.transcribe(wav))
+    except VoiceError as e:
+        print("인식 못 함:", e)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
