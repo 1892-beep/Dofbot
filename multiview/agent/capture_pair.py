@@ -41,7 +41,7 @@ def main(argv=None):
     p.add_argument("ip", help="태블릿 IP")
     p.add_argument("--camera", default="/dev/video0")
     p.add_argument("--frames", type=int, default=3)
-    p.add_argument("--min-markers", type=int, default=4, help="팔 카메라에 보여야 하는 마커 수 (관측 자세 확인)")
+    p.add_argument("--min-markers", type=int, default=2, help="팔 카메라에 보여야 하는 마커 수 (관측 자세 확인. vla_agent 의 marker_refresh 와 같은 2개: 물체가 마커를 가리면 줄어든다)")
     p.add_argument("--force", action="store_true", help="마커가 모자라도 검출 목록을 저장 (좌표를 믿을 수 없음)")
     p.add_argument("--out", default=None)
     a = p.parse_args(argv)

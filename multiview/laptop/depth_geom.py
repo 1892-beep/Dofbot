@@ -87,7 +87,7 @@ def reconstruct(size, K, dist, R, t, pred, ww, floor):
 DIMS = {"battery": (7, 2.5, 49), "eraser": (10, 10, 11), "wood_cube": (15, 15, 30), "pingpong_ball": (19.5, 19.5, 39),
         "vita500": (21.5, 14, 140), "paper_cup": (25.5, 36, 71)}
 REGION_R = {"eraser": 32.0}            # 원기둥으로 보기 어려운 긴 물체가 놓임새와 무관하게 들어가는 반지름 (지우개 60 x 19.5 의 대각선 절반)
-ALT_H = {"eraser": (11.0, 19.5)}       # 놓임새에 따라 달라지는 높이 (눕힘 / 옆으로 세움)
+ALT_H = {"eraser": (11.0, 19.5, 60.0)}  # 놓임새에 따라 달라지는 높이 (눕힘 / 옆으로 세움 / 끝으로 세움)
 
 
 def project(rec, pts):
