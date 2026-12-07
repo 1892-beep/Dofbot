@@ -36,7 +36,7 @@ from servo_worker import DEFAULT_SPEED, MAX_SPEED, ServoWorker
 
 JOINT_NAMES = {1: "베이스 회전", 2: "어깨", 3: "팔꿈치", 4: "손목 상하", 5: "손목 회전", 6: "그리퍼"}
 # 홈 자세(2026-11-19 사용자 지정). 6번(그리퍼)은 움직이지 않는다. demo/home_pose.json과는 별개다.
-HOME_POSE = {1: 87, 2: 94, 3: 19, 4: 0, 5: 89}
+HOME_POSE = {1: 90, 2: 130, 3: 38, 4: -39, 5: 90}
 HOME_ORDER = (1, 2, 3, 4, 5)   # 1·2 → 3·4 → 5 순서, 한 관절씩(작업 스레드가 요청 순서대로 하나씩 실행)
 HOME_SKIP = 1                  # 이미 이만큼 이내인 관절은 움직이지 않는다(도)
 FONT = "Noto Sans CJK KR"

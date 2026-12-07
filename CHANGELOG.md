@@ -1,6 +1,8 @@
 # Changelog
 
 ## 2026-12-07
+- 변경: `servo_ui/servo_ui.py` HOME_POSE 를 관측 자세 `[90, 130, 38, -39, 90]` 로 맞춤(이전 `[87, 94, 19, 0, 89]`, `dofbot_arm.LOOK`·`calib/home_pose.json` 과 같은 값). 실물 미시험.
+- 추가: `tune_accel.py` 가속도 탐색 도구(2026-11-26 작성, 미커밋 상태였음). 2번 서보 유격 떨림이 안 보이는 가속도를 눈 또는 손목 카메라 흔들림(`--measure`·`--auto`)으로 찾아 `sort_config.json` motion.ramp 로 옮기기 위한 것. 기록은 l2_sort_v2/runs 에 남긴다.
 - 변경: `pick_yolo.py` 원목큐브 실측 반영(가까운 줄): 15 mm 더 뻗고 20 mm 더 아래(`dr_by_r` +15, `z_by_r` -2). 모델 높이로는 바닥 아래가 되므로 새 `floor_mm`(-15)과 `floor_push/floor_pop` 으로 그 물체를 계획하는 동안만 바닥 검사 하한(Z_FLOOR·작업 영역 z)을 낮춘다. `vla_agent/agent.py` plan_pick·다시 잡기, `grasp_tune.py` 팔 작업이 이를 감싼다. 실제 팔일 때만. 병·컵·큐브가 모두 "모델보다 높음" 이라 본래는 `dofbot_arm.CORR_Z` 재보정(터치 시험)이 맞으며 그때 공통 보정으로 옮길 것.
 - 변경: `pick_yolo.py` 비타500 먼 줄도 10 mm 더 뒤에서 집도록 `dr_by_r=[[195,-10],[265,-5]]` (5차 실측).
 - 변경: `pick_yolo.py` 4차 실측 반영. 비타500 가까운 줄 10 mm 더 뒤 → 반경 보정을 거리 보간 `dr_by_r=[[195,-10],[265,5]]` 로(먼 줄 +5 유지). 종이컵 먼 줄 15 mm 더 뻗고 10 mm 아래(`dr_by_r=[[195,0],[265,15]]`, `z_by_r=[[195,60],[265,50]]`). 종이컵 `approach_vertical`: 내려가기 구간은 경유점마다 가장 수직에 가까운 기울기를 골라(`PREFER_VERTICAL`) 돌려 잡을 때 아래쪽 손가락이 컵을 밀지 않게 함. `interp_by_r` 공통 보간. selftest 추가. 실물 미시험.
