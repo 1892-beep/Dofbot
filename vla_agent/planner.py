@@ -732,11 +732,11 @@ class RulePlanner(object):
                 box_ahead = box
                 continue
             for t2, cl2 in pending:
-                n_miss = len(self._cond_missing) + len(self._missing)
+                n_miss, n_steps = len(self._cond_missing) + len(self._missing), len(steps)
                 r = self._apply(t2, box, objs, used, steps, cl2)
                 if r is not None:
                     return r
-                if len(self._cond_missing) + len(self._missing) == n_miss:   # 조건이 안 맞거나 없는 대상은 보고 문장에서 뺀다
+                if len(self._cond_missing) + len(self._missing) == n_miss or len(steps) > n_steps:   # 조건이 안 맞거나 없는 대상은 보고 문장에서 뺀다
                     report.append(self._say(t2, box, objs, used))
             pending, box_ahead = [], None
             last_box = box
@@ -752,11 +752,11 @@ class RulePlanner(object):
                 what = self._what(pending[0][0]) if has else ("전부" if any(t.mode == "all" for t, _ in pending) else "나머지를" if any(t.mode == "rest" for t, _ in pending) else "어떤 물체를")
                 return {"status": "clarify", "steps": [], "question": "%s 어느 상자(왼쪽/오른쪽)나 칸(P1~P6)에 넣을까요?" % what}
             for t2, cl2 in pending:
-                n_miss = len(self._cond_missing) + len(self._missing)
+                n_miss, n_steps = len(self._cond_missing) + len(self._missing), len(steps)
                 r = self._apply(t2, last_box, objs, used, steps, cl2)
                 if r is not None:
                     return r
-                if len(self._cond_missing) + len(self._missing) == n_miss:
+                if len(self._cond_missing) + len(self._missing) == n_miss or len(steps) > n_steps:
                     report.append(self._say(t2, last_box, objs, used))
         if not steps:
             if self._missing:
@@ -810,6 +810,12 @@ class RulePlanner(object):
             # 옮길 것이 하나도 없으면 끝에서 거부한다
             self._missing.append(self._name(t))
             return None
+        if t.classes and not t.defects and len(t.classes) > 1:   # "건전지와 큐브" 중 일부만 있으면 있는 것만 옮기고 없는 것은 보고에 적는다 (2026-12-08 실물: 건전지가 이미 상자에 있어 빠졌는데 보고는 둘 다 옮긴다고 했다)
+            have = [c for c in t.classes if any(o["class"] == c for o in cand)]
+            gone = [c for c in t.classes if c not in have]
+            if gone:
+                self._missing.append("·".join(KO_NAME.get(c, c) for c in gone))
+                t.classes = type(t.classes)(have)
         # 가까운 줄(매트 Y 작은 것, P1~P3)부터 집는다 (2026-12-07). 품목을 여럿 말했으면 말한 순서가 먼저
         cand.sort(key=lambda o: ((list(t.classes).index(o["class"]) if o["class"] in t.classes else 99) if t.classes else 0,
                                  (o.get("mat") or [0, 0])[1]))
