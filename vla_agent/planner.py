@@ -70,7 +70,7 @@ MOVE_WORDS = ["넣어", "넣고", "옮겨", "옮기", "놓아", "놓고", "놔",
               "집어", "주워", "가져", "가져다", "두고", "둬", "두어", "처리", "꺼내", "빼서", "빼내", "넣", "옮", "놓", "집"]
 CONJ_WORDS = ["와", "과", "랑", "이랑", "하고", "및", "또", "그리고", "도"]
 # 규칙 파서가 '안다' 고 보는 그 밖의 낱말 (뜻을 바꾸지 않는 조사·높임·채움말). sure() 가 남은 글을 셀 때 지운다
-FILLER_WORDS = ["아니라", "아니고", "아닌", "아니면", "작업대", "매트", "테이블", "책상", "위에 있는", "위에", "있는", "있으면", "있다면", "보이면", "거를", "거는", "것을", "것은", "것들", "것", "거", "걸", "건",
+FILLER_WORDS = ["아니라", "아니고", "아닌", "아니면", "작업대", "매트", "테이블", "책상", "위에 있는", "위에", "있는", "있으면", "있다면", "보이면", "없으면", "없다면", "안 보이면", "안보이면", "거를", "거는", "것을", "것은", "것들", "것", "거", "걸", "건",
                 "물체", "물건", "제품", "애들", "녀석", "놈", "개", "병", "잔", "장", "마리",
                 "해 주세요", "해주세요", "해 줘", "해줘", "해 줄래", "해줄래", "해 볼래", "해볼래", "해라", "하자", "할래", "하세요", "하라", "해", "주세요", "줘", "줄래", "주라",
                 "좀", "제발", "빨리", "천천히", "조심해서", "조심히", "살짝", "그냥", "일단", "우선", "지금", "이번엔", "이번에는", "이제", "다시", "또",
@@ -81,6 +81,7 @@ FILLER_WORDS = ["아니라", "아니고", "아닌", "아니면", "작업대", "�
 UNSURE_RE = re.compile(r"(뒤|앞|옆|아래|밑|사이|근처|가장|제일|큰\s|작은|가까|멀리|먼\s|높은|낮은|긴\s|짧은|비슷|같은 것|똑같)")
 JOSA_RE = re.compile(r"(?<=[가-힣0-9a-z])(이랑|으로|에다가|에다|에서|에는|에게|까지|부터|처럼|들|을|를|은|는|이|가|의|만|도|에|로|와|과|랑|야|요)(?=\s|$|[,.!?])")
 HOME_WORDS = ["기본 자세", "원위치", "홈으로", "관측 자세", "집으로"]
+ABSENT_RE = re.compile(r"^\s*(.+?)(?:이|가|은|는)?\s*(?:없으면|없다면|안\s*보이면)\s*,?\s*")   # "큐브가 없으면 공을 오른쪽에" (조건 절은 앞에 온다)
 CELL_RE = re.compile(r"(?<![a-z])p\s*-?\s*([1-9])(?![0-9])|([1-9])\s*번\s*(?:칸|구역|자리)")   # "P3", "p 3", "3번 칸"
 # 목적지로 쓰인 칸 (2026-12-07 '칸으로 옮기기'): "P4 로", "P4 에 놓아", "3번 칸에". "P3 에 있는 거"(에 + 있/놓/둔), "P2 에서"(출발) 는 목적지가 아니다
 DEST_CELL_RE = re.compile(r"((?<![a-z])p\s*-?\s*([1-9])(?![0-9])|([1-9])\s*번\s*(?:칸|구역|자리))\s*(?:칸|자리|구역)?\s*(?:으로|로|에다가|에다|에는|에)(?!서|\s*(?:있|놓여|놓인|둔|뭐|무엇|몇|보이|어떤))")
@@ -662,8 +663,23 @@ class RulePlanner(object):
             return {"status": "info", "steps": [], "report": "작업대: " + summary(objs), "understanding": "작업대에 무엇이 있는지 묻는 말"}
         if re.search(r"쌓|위에 올|던지|밖에|바닥에|뒤집|세워", low):
             return {"status": "refuse", "steps": [], "reason": "할 수 없는 동작입니다. 왼쪽·오른쪽 상자에 넣는 것만 할 수 있습니다"}
+        # "X 가 없으면 <나머지>" (안내문 '조건'): X 가 작업대에 있으면 아무것도 하지 않고(info), 없으면 나머지를 한다 (2026-12-08)
+        m = ABSENT_RE.search(text)
+        if m:
+            cond_ts = [t for t in parse_targets(m.group(1)) if t.classes or t.status or t.defects or t.cells]
+            if cond_ts:
+                present = [t for t in cond_ts if any(t.match(o) for o in objs)]
+                if present:
+                    nm = self._name(present[0])
+                    return {"status": "info", "steps": [], "report": "작업대에 %s 있어 아무것도 옮기지 않습니다" % josa(nm, "이", "가"),
+                            "understanding": "%s 없을 때만 하는 명령" % josa(nm, "이", "가")}
+                text = (text[:m.start()] + " " + text[m.end():]).strip()
+                low = text.lower()
+                if not text:
+                    return {"status": "clarify", "steps": [], "question": "%s 없으면 무엇을 할까요?" % josa(self._name(cond_ts[0]), "이", "가")}
         clauses = _split_clauses(text)
         steps, used, report = [], set(), []
+        self._cond_missing = []
         last_box = None
         pending = []            # 상자 낱말이 없는 절은 뒤 절의 상자를 따른다 ("A 와 B 를 왼쪽에")
         box_ahead = None        # 상자가 대상보다 먼저 나온 절 ("왼쪽에 건전지 넣어"): 다음 대상에 붙인다
@@ -688,10 +704,12 @@ class RulePlanner(object):
                 box_ahead = box
                 continue
             for t2, cl2 in pending:
+                n_miss = len(self._cond_missing)
                 r = self._apply(t2, box, objs, used, steps, cl2)
                 if r is not None:
                     return r
-                report.append(self._say(t2, box, objs, used))
+                if len(self._cond_missing) == n_miss:           # "있으면" 조건이 안 맞은 대상은 보고 문장에서 뺀다
+                    report.append(self._say(t2, box, objs, used))
             pending, box_ahead = [], None
             last_box = box
         if box_ahead is not None and not steps and not pending:
@@ -706,11 +724,17 @@ class RulePlanner(object):
                 what = self._what(pending[0][0]) if has else "어떤 물체를"
                 return {"status": "clarify", "steps": [], "question": "%s 어느 상자(왼쪽/오른쪽)나 칸(P1~P6)에 넣을까요?" % what}
             for t2, cl2 in pending:
+                n_miss = len(self._cond_missing)
                 r = self._apply(t2, last_box, objs, used, steps, cl2)
                 if r is not None:
                     return r
-                report.append(self._say(t2, last_box, objs, used))
+                if len(self._cond_missing) == n_miss:
+                    report.append(self._say(t2, last_box, objs, used))
         if not steps:
+            if self._cond_missing:                           # "X 가 있으면 ..." 인데 X 가 없음: 조건이 안 맞아 아무것도 하지 않는다
+                nm = self._cond_missing[0]
+                return {"status": "info", "steps": [], "report": "작업대에 %s 없어 아무것도 옮기지 않습니다" % josa(nm, "이", "가"),
+                        "understanding": "%s 있을 때만 하는 명령" % josa(nm, "이", "가")}
             if has_pronoun(low):
                 return {"status": "clarify", "steps": [], "question": "'그거' 가 어느 물체인지 모릅니다. 물체 이름이나 칸(P1~P6)으로 말해 주세요."}
             return {"status": "clarify", "steps": [], "question": "어떤 물체를 어느 상자(왼쪽/오른쪽)나 칸(P1~P6)에 넣을까요?"}
@@ -745,6 +769,7 @@ class RulePlanner(object):
             return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s에 넣을까요?" % dest_ko(box)}
         if not cand:
             if cond:
+                self._cond_missing.append(self._name(t) or "그 물체")
                 return None
             if t.mode == "rest":
                 return None
