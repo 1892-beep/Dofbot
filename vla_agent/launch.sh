@@ -138,10 +138,10 @@ fi
 say ""
 if [ "$MODE" = "sim" ]; then
     say "agent_ui --sim 시작 (가짜 팔)"
-    python3 agent_ui.py --sim
+    python3 agent_ui.py --sim --speed "${DOFBOT_SPEED:-45}"
 else
-    say "agent_ui --execute 시작. 모델·LLM 예열이 끝나면 '팔 연결'을 눌러 주세요. 팔 아래를 비우고 떨어져 있으세요."
-    python3 agent_ui.py --execute
+    say "agent_ui --execute 시작 (속도 ${DOFBOT_SPEED:-45} deg/s). 모델·LLM 예열이 끝나면 '팔 연결'을 눌러 주세요. 팔 아래를 비우고 떨어져 있으세요."
+    python3 agent_ui.py --execute --speed "${DOFBOT_SPEED:-45}"      # 관절 속도: sort_config motion.max_speed(45)까지. 환경 변수 DOFBOT_SPEED 로 바꿈
 fi
 rc=$?
 if [ $rc -ne 0 ]; then

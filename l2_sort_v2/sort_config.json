@@ -137,7 +137,7 @@
     "tick": 0.1,
     "ahead": 0.2,
     "tol": 15,
-    "carry_speed": 20,
+    "carry_speed": 30,
     "drop_deg": 4,
     "grip_settle": 0.4,
     "ramp": 0.6,
