@@ -44,6 +44,31 @@ def known_objects():
     return merged
 
 
+def known_grid(cfg=None):
+    """모든 plan_config*.yaml 의 grid(cols·rows)를 합친다 (plan_config.yaml 이 먼저). 보충 설정이 다른 이름의 칸
+    (P3 보강의 n3a 등)을 쓰면 촬영·라벨 도구가 그 칸의 좌표도 알게 한다. 같은 이름에 다른 좌표가 있으면 오류."""
+    import glob
+    cols, rows = {}, {}
+    paths = sorted(glob.glob(os.path.join(HERE, "plan_config*.yaml")), key=lambda q: (q != CONFIG, q))
+    grids = []
+    if cfg is not None:
+        grids.append(cfg.get("grid") or {})
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                grids.append((yaml.safe_load(f) or {}).get("grid") or {})
+        except Exception:
+            continue
+    for g in grids:
+        for dst, key in ((cols, "cols"), (rows, "rows")):
+            for k, v in (g.get(key) or {}).items():
+                k = str(k)
+                if k in dst and abs(dst[k] - float(v)) > 1e-6:
+                    raise ValueError("격자 이름 {} 의 좌표가 설정마다 다름: {} vs {}".format(k, dst[k], v))
+                dst.setdefault(k, float(v))
+    return cols, rows
+
+
 class Store(object):
     """데이터 폴더 구조.
       root/plan.csv                 촬영 계획 (make_plan.py)

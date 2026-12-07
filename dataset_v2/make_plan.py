@@ -65,6 +65,13 @@ class Planner(object):
         # 100 mm 이상(세운 비타500)이면 양옆 열의 먼 행도 비운다. 화각이 좁고 카메라가 가까워 뒤가 거의 다 가려지기 때문.
         self.no_behind_tall = bool(cfg.get("no_behind_tall", False))
         self.cells = [r + c for r in cfg["grid"]["rows"] for c in cfg["grid"]["cols"]]
+        # zone: {cells: [...], items: [...]} 지정 물체는 지정 칸에만 두고 다른 물체는 그 칸을 쓰지 않는다 (P3 보강처럼 한 자리를 집중 촬영)
+        zone = cfg.get("zone") or {}
+        self.zone_cells = set(str(c) for c in zone.get("cells", []))
+        self.zone_items = set(str(i) for i in zone.get("items", []))
+        bad = [c for c in self.zone_cells if c not in self.cells] + [i for i in self.zone_items if i not in self.objects]
+        if bad:
+            sys.exit("zone 의 칸·물체가 grid·objects 에 없음: {}".format(bad))
         self.angles = list(cfg["angles"])
         # focus: 배경이 아닌 모든 장면에 이 목록의 물체를 하나 이상 넣는다 (보충 촬영에서 특정 품목을 매 장면에 넣을 때)
         self.focus = [f for f in cfg.get("focus", []) or []]
@@ -150,7 +157,8 @@ class Planner(object):
         """칸·자세·각도를 뽑는다. 바닥 외형이 겹치는 배치(누운 비타500이 옆 칸을 덮는 등)는 다시 뽑는다.
         키 큰 물체(60 mm 이상)는 가까운 A 행에서 뒤를 크게 가리므로 B·C 행을 더 자주 쓴다."""
         rng = self.rng
-        rows_far = [c for c in self.cells if c[0] != "A"]
+        near_row = list(self.cfg["grid"]["rows"])[0]           # 첫 행 = 로봇 쪽(가까운) 행
+        rows_far = [c for c in self.cells if c[0] != near_row]
         row_names = list(self.cfg["grid"]["rows"])            # 가까운 행 → 먼 행
         col_names = list(self.cfg["grid"]["cols"])
         for attempt in range(600):
@@ -166,6 +174,9 @@ class Planner(object):
                 tall = spec["dims"][pose][2] >= 60
                 far_prob = float(self.cfg.get("tall_far_prob", 0.75))      # 키 큰 물체를 B·C 행에 둘 확률 (1.0 이면 항상)
                 pool = [c for c in (rows_far if tall and rng.random() < far_prob else self.cells) if c not in taken and c not in shadow]
+                if self.zone_cells:
+                    # zone: 지정 물체는 지정 칸에만, 나머지 물체는 그 밖에만 (한 자리의 인식 보강)
+                    pool = [c for c in pool if (c in self.zone_cells) == (it in self.zone_items)]
                 if not pool:
                     ok = False
                     break

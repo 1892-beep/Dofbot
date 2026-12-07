@@ -22,8 +22,9 @@ class SceneGeom(object):
             import calib_bridge
             mapper = calib_bridge._m()
         self.m = mapper
-        self.cols = dict((str(k), float(v)) for k, v in cfg["grid"]["cols"].items())
-        self.rows = dict((str(k), float(v)) for k, v in cfg["grid"]["rows"].items())
+        # 칸 이름 → 좌표. 보충 설정(plan_config_*.yaml)만의 칸(P3 보강의 n3a 등)도 알도록 모든 설정의 grid 를 합친다
+        from v2_common import known_grid
+        self.cols, self.rows = known_grid(cfg)
         self.cell_mm = float(cfg["grid"].get("cell_mm", 50))
         # 치수 조회용. 보충 설정(plan_config_*.yaml)에만 있는 물체(원목큐브 변형 등)도 알도록 모든 설정의 objects 를 합친다
         from v2_common import known_objects

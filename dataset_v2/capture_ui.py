@@ -359,6 +359,15 @@ class CaptureUI(object):
         from dataset_common import pad
         rows = list(self.cfg["grid"]["rows"])
         cols = list(self.cfg["grid"]["cols"])
+        cells = [it["cell"] for it in items if it.get("cell")]
+        if cells and not all(c[0] in rows and c[1:] in cols for c in cells):
+            # 보충 설정의 다른 격자(P3 보강 등): 그 칸 이름이 있는 설정의 격자로 그린다
+            from v2_common import known_grid
+            gc, gr = known_grid(self.cfg)
+            cols = sorted((k for k in gc if any(c[1:] == k for c in cells) or k in self.cfg["grid"]["cols"]), key=lambda k: gc[k])
+            rows = sorted((k for k in gr if any(c[0] == k for c in cells) or k in self.cfg["grid"]["rows"]), key=lambda k: gr[k])
+            cols = [k for k in cols if any(c[1:] == k for c in cells)] or cols
+            rows = [k for k in rows if any(c[0] == k for c in cells)] or rows
         at = {}
         for it in items:
             at[it["cell"]] = ("*" if int(it["class11"]) in self.cl.defect_of else "") + it["item"][:6]
