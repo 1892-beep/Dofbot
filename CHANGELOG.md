@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-07
+- 추가: `vla_agent/agent.py` 놓침 판정("떨어뜨림 의심" Stopped) 뒤 재시도. `recover_after_drop` 이 집게를 열고 관측 자세로 돌아가 재관측한 뒤 같은 물체를 다시 집는다(재시도 한도 안에서). 복귀 실패·정지 요청은 전처럼 중단. 결과에 `dropped` 횟수. 가상 장면에서 첫 집기에 놓침을 일부러 내 복귀·재시도 성공을 확인. 실물 미시험.
 - 추가: 앞줄의 키 큰 물체 잠시 치우기 (미시험, 가상 장면만). `vla_agent/agent.py` `add_relocations`·`blockers_for`·`parking_cell`: 대상 앞(가까운 쪽 120 mm 안, 통로 폭 75 mm)에 높이 60 mm 이상 물체가 있으면 빈 칸으로 옮기는 temp 단계를 앞에, 원래 자리(`place at:[X,Y]`)로 되돌리는 단계를 끝에 붙인다. 치울 물체가 뒷 대상이면 순서 변경. `_item` 이 치운 물체를 치운 자리에서 찾음(`self.moved`). `validator.py` temp 단계(상한·중복·지목 제외)와 `at` 목적지, `pairs` 가 "at:X,Y". `planner.dest_ko`·`parse_at`. 대화·표·보고 문장 표시. 설정 `relocate`.
 - 추가: 들고 가는 길 우회 (미시험). `vla_agent/grip_plan.py` `plan_carry`: 곧장 가는 길의 장애물을 들고 가는 물체·장애물 반지름으로 부풀려 보고, 필요한 높이가 240 mm 를 넘거나 닿지 않으면 반지름(165~290)으로 먼저 옮겨 돌아가는 우회로(경유점)를 고른다. `calib/homography/pick_yolo.py` `plan_path` 가 `spec["via"]` 경유점을 "상자 위로 (우회 n)" 구간으로 넣음. 설정 `carry`. 실물에서 비타500 이 옆 물체를 친 것이 계기(부풀리기 전에는 중심 거리 50 mm 만 봤다).
 - 시험: `selftest_agent.py` 95/95(잠시 치우기 가상 2, 들고 가는 길 2 추가). 화면판 autotest(병 앞·건전지 뒤 장면) 통과: 병 → P6 → 건전지 → 병 원래 자리.

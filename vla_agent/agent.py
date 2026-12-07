@@ -614,6 +614,24 @@ class Agent(object):
         rec["why"] = why
         return ok
 
+    def recover_after_drop(self, oid, why):
+        """놓침 판정(떨어뜨림 의심 Stopped) 뒤: 그 자리에서 집게를 열고 관측 자세로 돌아간다 (2026-12-07). 못 돌아가면 RuntimeError."""
+        run = self._need_run()
+        P = C.load_pick()
+        now = run.angles()
+        if not run.usable() or any(v is None for v in now):
+            raise RuntimeError("놓친 뒤 위치를 모르는 관절이 있어 움직이지 않습니다")
+        start = [int(v) for v in now]
+        self.log("[%s] 놓침 판정 (%s) → 집게를 열고 관측 자세로 돌아가 다시 봅니다" % (oid, why))
+        self.emit("stage", "%s: 놓침 → 관측 자세로" % oid)
+        run.set_speed(self.speed)
+        if hasattr(run, "grip_ref"):
+            run.grip_ref = None                              # 들고 있지 않으니 떨어뜨림 감시를 끈다
+        plan = P.with_orders([("그리퍼 열기", [start[:5] + [P.GRIP_OPEN]])], start)
+        C.run_plan(plan, start, run)
+        run.drain()
+        self.go_look()
+
     def _find_again(self, it, used_ids):
         """재관측한 items 에서 같은 물체를 찾는다: 같은 자리(30 mm) 우선, 없으면 같은 품목 중 아직 안 옮긴 가장 가까운 것."""
         same = [j for j in self.items if C.same_object(it, j)]
@@ -673,15 +691,37 @@ class Agent(object):
                         spec, p = spec2, p2
                         self.log("[%s] 상자 자리 다시 정함: %d번째 자리, 놓기 %.0f" % (oid, spec["slot"] + 1, spec["drop"]))
                 rec["slot"], rec["drop"] = spec.get("slot"), spec["drop"]
+                dropped = False
                 try:
                     self.pick_place(it, spec, p, rec)
-                except (C.Stopped, RuntimeError):
+                except C.Stopped as e:
+                    # 놓침 판정(집게가 쥔 직후 더 닫힘)은 정지가 아니라 재시도 사유로 본다: 관측 자세로 돌아가 다시 보고 같은 물체를 다시 집는다 (2026-12-07)
+                    if "떨어뜨림" not in str(e) or self.stop.is_set() or rec["tries"] > MAX_RETRIES:
+                        rec.update(result="fail", why="중단됨")
+                        self.emit("row", rec)
+                        raise
+                    try:
+                        self.recover_after_drop(oid, e)
+                    except (C.Stopped, RuntimeError) as e2:
+                        rec.update(result="fail", why="놓친 뒤 복귀 실패: %s" % e2)
+                        self.emit("row", rec)
+                        raise
+                    rec.update(result="fail", why="놓침 판정: %s" % e)
+                    rec["dropped"] = rec.get("dropped", 0) + 1
+                    self.emit("stage", "%s: 놓침 → 재관측" % rec["name"])
+                    self.items = self._carry_ids(self.detect())
+                    self.emit("row", rec)
+                    dropped = True
+                except RuntimeError:
                     rec.update(result="fail", why="중단됨")
                     self.emit("row", rec)
                     raise
-                self.emit("stage", "%s: 확인(재검출)" % rec["name"])
-                ok = self.verify(it, box, rec)
-                self.emit("row", rec)
+                if not dropped:
+                    self.emit("stage", "%s: 확인(재검출)" % rec["name"])
+                    ok = self.verify(it, box, rec)
+                    self.emit("row", rec)
+                else:
+                    ok = False
                 if ok:
                     if box in self.counts:
                         self.counts[box] += 1
