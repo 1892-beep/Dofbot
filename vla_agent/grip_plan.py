@@ -59,6 +59,29 @@ def object_width(it, spec):
     return 2.0 * float(spec.get("r") or SB.object_radius(it))
 
 
+def width_check(it, spec, cfg=None):
+    """집은 직후 서보6 각도로 '계획한 높이를 잡았나' 를 보는 기준 (2026-12-07, 비타500 어깨를 잡고 미끄러지던 문제).
+    반환 {"expect": 기대 각도, "tol": 허용, "up_mm": 다시 잡을 때 올릴 높이, "max": 최대 횟수, "width": 폭} 또는 None(검사 안 함)."""
+    P = C.load_pick()
+    g = settings(cfg, "grip", GRIP)
+    wc = g.get("width_check") or {}
+    cls = it.get("base") or it.get("cls")
+    if cls not in (wc.get("classes") or []):
+        return None
+    w = object_width(it, spec)
+    return {"expect": 122.0 - (w - 40.0) * P.DEG_PER_MM, "tol": float(wc.get("tol_deg", 10)), "up_mm": float(wc.get("up_mm", 12)),
+            "max": int(wc.get("max", 2)), "width": w}
+
+
+def drop_min(it, spec, cfg=None):
+    """물체별 놓침 판정 하한 각도(이보다 덜 닫힌 상태에서는 '더 닫힘' 을 놓침으로 보지 않음). 비타500: 목보다 얇은 폭(약 152°)에 가야 놓침. 없으면 None."""
+    g = settings(cfg, "grip", GRIP)
+    d = g.get("drop_min_deg") or {}
+    cls = it.get("base") or it.get("cls")
+    v = d.get(cls)
+    return float(v) if v is not None else None
+
+
 def symmetric(spec):
     """손목을 90° 돌려 집어도 되는 물체: 원기둥·공·정육면체. 누운 병·지우개·컵 테두리 집기는 아니다."""
     if spec.get("rim_r") or spec.get("lying"):

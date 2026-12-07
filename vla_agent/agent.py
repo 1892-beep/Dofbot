@@ -69,6 +69,21 @@ def load_config(path=None):
     return cfg
 
 
+class Regrasp(Exception):
+    """집은 폭이 기대와 달라(낮게 잡음) 열고 올려 다시 잡아야 함. args[0] = 읽은 서보6 각도"""
+
+
+class SafeTrajRunner(C.TrajRunner):
+    """TrajRunner + 물체별 놓침 판정 하한(drop_min): 비타500 처럼 쥔 자리에서 더 얇은 쪽으로 미끄러져도 뚜껑 턱에 걸리는 물체는
+    읽은 각도가 drop_min 보다 작으면(아직 목보다 두꺼운 폭) '더 닫힘' 을 놓침으로 보지 않는다 (2026-12-07). sort_core 는 바꾸지 않는다."""
+    drop_min = None
+
+    def _dropped(self, g, cmd6):
+        if self.drop_min is not None and g is not None and float(g) < float(self.drop_min):
+            return False
+        return C.TrajRunner._dropped(self, g, cmd6)
+
+
 class Agent(object):
     """mode: "execute" 실제 팔 / "dry" 실제 카메라 + 가짜 팔 / "sim" 가상 장면 + 가짜 팔"""
 
@@ -112,7 +127,7 @@ class Agent(object):
         factory = None
         if self.mode != "execute":
             factory = C.fake_arm_factory(self.start_pose or (list(P.arm.LOOK) + [P.GRIP_OPEN]))
-        self.run = C.TrajRunner(self.speed, self.log, self.stop, factory, self.tscale, self.cfg.get("motion"))
+        self.run = SafeTrajRunner(self.speed, self.log, self.stop, factory, self.tscale, self.cfg.get("motion"))
         ang = self.run.angles()
         self.log("팔 연결됨 (%s, 단계마다 이어서 traj). 1~6번 각도 %s. 이동 명령은 보내지 않았습니다." % ("실제 팔" if self.mode == "execute" else "가짜 팔", ang))
         if not self.run.usable():
@@ -554,6 +569,10 @@ class Agent(object):
                  % (it["id"], C.KO.get(it["cls"], it["cls"]), "정상" if it["status"] == "normal" else "결함", it["mat"][0], it["mat"][1], PL.dest_ko(dest),
                     (" %d번째 자리" % (spec["slot"] + 1)) if spec.get("box") else "", where, spec["z"], 90 + spec["roll"], spec["close"], spec["safe"], spec["drop"]))
 
+        wc = GP.width_check(it, spec, self.cfg)                  # 집은 폭 검사 (비타500: 어깨를 잡았으면 올려 다시 잡기)
+        run.drop_min = GP.drop_min(it, spec, self.cfg)           # 물체별 놓침 판정 하한
+        tries = {"regrasp": 0}
+
         def on_label(label, when):
             if when == "before":
                 self.log("  - %s" % label.split(" (")[0])
@@ -563,6 +582,9 @@ class Agent(object):
                 g = run.angles()[5]
                 rec["grip_deg"] = g
                 self.log("  집게 닫음: 서보6 목표 %d°, 읽은 값 %s°" % (spec["close"], g))
+                if wc and g is not None and tries["regrasp"] < wc["max"] and float(g) < wc["expect"] - wc["tol"]:
+                    tries["regrasp"] += 1
+                    raise Regrasp(g)
                 if feel and g is not None and int(g) >= int(feel[1]) - 1:
                     rec["grip_doubt"] = "끝(%d°)까지 막히지 않음" % feel[1]
                 if self.world is not None:
@@ -571,7 +593,33 @@ class Agent(object):
                 self.world.release(rec["sim_id"], spec.get("box") or spec.get("cell"), spec.get("target_mat"))
 
         t0 = time.time()
-        C.run_plan(plan, now, run, on_label, feel)
+        cur, start = plan, now
+        while True:
+            try:
+                C.run_plan(cur, start, run, on_label, feel)
+                break
+            except Regrasp as e:
+                # 읽은 각도가 기대(목 폭)보다 많이 작다 = 더 두꺼운 아래쪽(어깨)을 잡았다. 열고 up_mm 올려 다시 잡고, 남은 단계는 그 높이로 다시 계획한다
+                g = e.args[0]
+                z_old, z_new = float(spec["z"]), float(spec["z"]) + wc["up_mm"]
+                self.log("  집은 폭 검사: 읽은 %d° 가 기대 %.0f°(폭 %.0f mm)보다 %.0f° 넘게 작음 → 낮게 잡음. 열고 %.0f mm 올려 다시 잡기 (%d/%d)"
+                         % (g, wc["expect"], wc["width"], wc["tol"], wc["up_mm"], tries["regrasp"], wc["max"]))
+                rec["regrasp"] = tries["regrasp"]
+                if hasattr(run, "grip_ref"):
+                    run.grip_ref = None
+                spec["z"] = z_new
+                now2 = [int(v) for v in run.angles()]
+                gx2, gy2 = it["gp"][0], it["gp"][1]
+                full = P.plan_path(it["xy"][0], it["xy"][1], spec, spec.get("slot", 0) or 0)
+                k = [i for i, (lab, _) in enumerate(full) if lab.startswith("집기")][0]
+                opened = int(spec.get("open", P.GRIP_OPEN))
+                sol, _ = P.segment((gx2, gy2, z_old), (gx2, gy2, z_new), roll=spec["roll"])
+                steps = [("그리퍼 열기 (다시 잡기)", [now2[:5] + [opened]]), ("다시 잡을 높이 %.0f mm" % z_new, [s + [opened] for s in sol])] + full[k:]
+                cur, start = P.with_orders(steps, now2), now2
+                bad = C.check_traj(cur, now2)
+                if bad:
+                    raise RuntimeError("다시 잡는 길이 위험함: %s" % bad[0])
+        run.drop_min = None
         run.drain()
         rec["move_s"] = round(time.time() - t0, 1)
         if not C.at_look(run.angles()):

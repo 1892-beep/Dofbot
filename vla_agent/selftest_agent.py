@@ -563,6 +563,39 @@ def test_voice():
         check("음성: 녹음 중이 아닐 때 stop 은 VoiceError", True)
 
 
+def test_grip_check(cfg):
+    """집은 폭 검사 → 다시 잡기 (가상: 허용을 음수로 두어 첫 집기에서 반드시 다시 잡게 함) + 병 전용 놓침 판정 하한"""
+    import sim_world
+    import grip_plan as GP
+    gcfg = dict(cfg["grip"], width_check={"classes": ["vita500"], "tol_deg": -30, "up_mm": 12, "max": 1})
+    scene = [["vita500", -60, 230]]
+    scfg = dict(cfg, grip=gcfg, sim=dict(cfg["sim"], scene=scene, jitter_px=0.0), llm=dict(cfg["llm"], backend="rules"), retries=1)
+    world = sim_world.SimWorld(scfg)
+    logs = []
+    ag = A.Agent(scfg, "sim", world, lambda: sim_world.SimDetector(world), logs.append, speed=30.0, tscale=8.0, world=world)
+    ag.start(warm=False)
+    try:
+        rec = ag.run_command("병을 오른쪽에", stereo=False)
+        r = rec["result"][0] if rec["result"] else {}
+        check("집은 폭 검사(가상): 낮게 잡음 → 열고 12 mm 올려 다시 잡고 완료", r.get("result") == "ok" and r.get("regrasp") == 1
+              and any("다시 잡기" in t for t in logs) and any("다시 잡을 높이 124" in t for t in logs), (r, [t for t in logs if "잡" in t]))
+        run = ag.run
+        run.grip_ref, run.soft = 131, False
+        run.drop_min = 152.0
+        a = run._dropped(146, 156)
+        b = run._dropped(153, 156)
+        run.drop_min = None
+        c = run._dropped(146, 156)
+        check("놓침 판정 하한: 152° 미만은 더 닫혀도 놓침 아님, 넘으면 놓침, 하한 없으면 전처럼", a is False and b is True and c is True, (a, b, c))
+        it = dict(cls="vita500", base="vita500", spec=dict(C.load_pick().OBJ["vita500"]))
+        wc = GP.width_check(it, it["spec"], cfg)
+        cube = dict(cls="wood_cube", base="wood_cube")
+        check("폭 검사 기준: 비타500 목 25.5 mm → 약 148°, 다른 품목은 검사 안 함",
+              wc and abs(wc["expect"] - 148.1) < 1 and GP.width_check(cube, C.load_pick().OBJ["wood_cube"], cfg) is None and GP.drop_min(it, it["spec"], cfg) == 152.0, wc)
+    finally:
+        ag.close()
+
+
 def test_sim_agent(cfg, quick=False):
     import sim_world
     # 자리는 sim_world.SLOTS 와 같은 곳 (가상 검출 오차가 작고 check_traj 를 지난다). 건전지는 낮아서 일부 자리에서 '내려가기' 끝 높이가
@@ -636,6 +669,7 @@ def main():
     test_cell_move(cfg)
     test_relocate(cfg)
     test_drop_retry(cfg)
+    test_grip_check(cfg)
     test_voice()
     test_sim_agent(cfg, quick)
     print("\n%d/%d 통과" % (N_OK, N_ALL))
