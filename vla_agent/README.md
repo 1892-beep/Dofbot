@@ -29,6 +29,7 @@ LLM 은 "무엇을 어디로 어떤 순서로" 만 정하고(물체 id + left/ri
 | `validator.py` | 형식·의미 검사 (enum, pick→place 짝, 중복, 12단계 상한, 명령 지목 집합 ⊆). `understanding` 은 그대로 넘김 |
 | `stereo_bridge.py` | 스테레오 스캔(`scan`: 1번 회전 세 쌍 → `stereo_capture.merge_scan`), `apply_heights`, `cell_empty`, 상자 벽 `wall_items`, 자리 여유 `slot_clearance`, `drop_check` |
 | `agent_config.json` | `stereo`, `box_geom`, `llm`, `cells`(P1~P6 칸, 매트 mm), `chat`(confirm, show_cells), `voice`(녹음·STT) (sort_config.json 위에 덮어씀) |
+| `cell_test.py` | 칸 P1~P6 집기 정확도 시험: 칸마다 "Pn 물체를 왼쪽/오른쪽에" 를 차례로 실행해 검출 좌표·칸 중심 오차·집기 결과를 표·CSV(`runs/cell_test_*.csv`)로 남긴다. `--execute` 로 실물, `--sim --scene` 으로 가상 |
 | `selftest_agent.py` | 팔·카메라 없이 가짜 팔·가상 장면·가짜 LLM 서버로 전체 흐름 시험 |
 | `runs/` | 기록(JSONL, 스테레오 결과). git 에 올라가지 않음 |
 
