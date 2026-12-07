@@ -663,8 +663,17 @@ class RulePlanner(object):
             return {"status": "ok", "steps": [{"skill": "go_home"}], "report": "기본 자세로 돌아갑니다", "understanding": "기본 자세로 돌아간다"}
         if is_question(low):
             return {"status": "info", "steps": [], "report": "작업대: " + summary(objs), "understanding": "작업대에 무엇이 있는지 묻는 말"}
-        if re.search(r"쌓|위에 올|던지|밖에|바닥에|뒤집|세워", low):
-            return {"status": "refuse", "steps": [], "reason": "할 수 없는 동작입니다. 왼쪽·오른쪽 상자에 넣는 것만 할 수 있습니다"}
+        if re.search(r"쌓|위에 올|던지|던져|내던|밖에|바닥에|뒤집|세워|부숴|부수|깨뜨|깨서|밟|흔들|굴려|굴리|떨어뜨|찢|자르|잘라", low):
+            return {"status": "refuse", "steps": [], "reason": "할 수 없는 동작입니다. 왼쪽·오른쪽 상자나 칸(P1~P6)에 옮기는 것만 할 수 있습니다"}
+        # 모르는 물체 이름 ("드라이버를 왼쪽에"): 대상 낱말이 하나도 없는데 조사 을/를 이 붙은 낱말이 있으면 되묻지 않고 거부한다 (2026-12-08, 안내문 R6-3)
+        if not _find_words(low, ALIAS_CLASS + ALIAS_DEFECT + [(k, v) for k, v in STATUS_WORDS]) and not has_pronoun(low) and not CELL_RE.search(low) \
+                and not any(w in low for w in ALL_WORDS + REST_WORDS):
+            ok_, rest = sure(text)
+            # sure() 가 남긴 낱말이 원문에서 을/를/이/가/은/는 을 달고 있으면 물체 이름으로 쓴 것 ("빨간 거", "저기 있는 거" 는 조사가 없어 되묻기로)
+            m = None if ok_ or not rest else re.search(r"(%s)(?:을|를|이|가|은|는)(?=\s|$)" % re.escape(rest.split()[0]), low)
+            if m:
+                return {"status": "refuse", "steps": [], "reason": "'%s' 은(는) 작업대에서 다루는 물체가 아닙니다 (건전지·원목큐브·지우개·비타500·탁구공·종이컵)" % m.group(1),
+                        "understanding": "모르는 물체 %s" % m.group(1)}
         # "X 가 없으면 <나머지>" (안내문 '조건'): X 가 작업대에 있으면 아무것도 하지 않고(info), 없으면 나머지를 한다 (2026-12-08)
         m = ABSENT_RE.search(text)
         if m:
@@ -694,7 +703,7 @@ class RulePlanner(object):
                     return {"status": "clarify", "steps": [], "question": "%s 없으면 무엇을 할까요?" % josa(self._name(cond_ts[0]), "이", "가")}
         clauses = _split_clauses(text)
         steps, used, report = [], set(), []
-        self._cond_missing = []
+        self._cond_missing, self._missing = [], []
         last_box = None
         pending = []            # 상자 낱말이 없는 절은 뒤 절의 상자를 따른다 ("A 와 B 를 왼쪽에")
         box_ahead = None        # 상자가 대상보다 먼저 나온 절 ("왼쪽에 건전지 넣어"): 다음 대상에 붙인다
@@ -723,11 +732,11 @@ class RulePlanner(object):
                 box_ahead = box
                 continue
             for t2, cl2 in pending:
-                n_miss = len(self._cond_missing)
+                n_miss = len(self._cond_missing) + len(self._missing)
                 r = self._apply(t2, box, objs, used, steps, cl2)
                 if r is not None:
                     return r
-                if len(self._cond_missing) == n_miss:           # "있으면" 조건이 안 맞은 대상은 보고 문장에서 뺀다
+                if len(self._cond_missing) + len(self._missing) == n_miss:   # 조건이 안 맞거나 없는 대상은 보고 문장에서 뺀다
                     report.append(self._say(t2, box, objs, used))
             pending, box_ahead = [], None
             last_box = box
@@ -743,13 +752,15 @@ class RulePlanner(object):
                 what = self._what(pending[0][0]) if has else "어떤 물체를"
                 return {"status": "clarify", "steps": [], "question": "%s 어느 상자(왼쪽/오른쪽)나 칸(P1~P6)에 넣을까요?" % what}
             for t2, cl2 in pending:
-                n_miss = len(self._cond_missing)
+                n_miss = len(self._cond_missing) + len(self._missing)
                 r = self._apply(t2, last_box, objs, used, steps, cl2)
                 if r is not None:
                     return r
-                if len(self._cond_missing) == n_miss:
+                if len(self._cond_missing) + len(self._missing) == n_miss:
                     report.append(self._say(t2, last_box, objs, used))
         if not steps:
+            if self._missing:
+                return {"status": "refuse", "steps": [], "reason": "작업대에 %s 없습니다" % josa("·".join(self._missing), "이", "가")}
             if self._cond_missing:                           # "X 가 있으면 ..." 인데 X 가 없음: 조건이 안 맞아 아무것도 하지 않는다
                 nm = self._cond_missing[0]
                 return {"status": "info", "steps": [], "report": "작업대에 %s 없어 아무것도 옮기지 않습니다" % josa(nm, "이", "가"),
@@ -760,7 +771,8 @@ class RulePlanner(object):
         if len(steps) > MAX_STEPS:
             return {"status": "refuse", "steps": [], "reason": "한 번에 %d개까지만 옮길 수 있습니다 (요청 %d개)" % (MAX_STEPS // 2, len(steps) // 2)}
         said = ", ".join(r for r in report if r)
-        return {"status": "ok", "steps": steps, "report": said + " 옮깁니다", "understanding": said + " 넣는다"}
+        note = (" (%s 없어 건너뜀)" % josa("·".join(self._missing), "은", "는")) if self._missing else ""
+        return {"status": "ok", "steps": steps, "report": said + " 옮깁니다" + note, "understanding": said + " 넣는다" + note}
 
     def _name(self, t):
         """대상의 이름 (조사 없이). 없으면 None"""
@@ -794,7 +806,10 @@ class RulePlanner(object):
                 return None
             if not (t.classes or t.status or t.defects or t.cells):
                 return {"status": "refuse", "steps": [], "reason": "작업대에 옮길 물체가 없습니다"}
-            return {"status": "refuse", "steps": [], "reason": "작업대에 %s 없습니다" % josa(self._name(t), "이", "가")}
+            # 없는 대상은 기록만 하고 다른 절은 계속한다 ("정상 비타500만 오른쪽에 넣고 불량은 왼쪽에" 에서 정상 병이 없어도 불량은 옮김, 2026-12-08).
+            # 옮길 것이 하나도 없으면 끝에서 거부한다
+            self._missing.append(self._name(t))
+            return None
         # 가까운 줄(매트 Y 작은 것, P1~P3)부터 집는다 (2026-12-07). 품목을 여럿 말했으면 말한 순서가 먼저
         cand.sort(key=lambda o: ((list(t.classes).index(o["class"]) if o["class"] in t.classes else 99) if t.classes else 0,
                                  (o.get("mat") or [0, 0])[1]))

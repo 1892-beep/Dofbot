@@ -267,14 +267,50 @@ class Agent(object):
         if plan["status"] != "ok":
             return plan, None, {}
         phys, infeasible = {}, []
+        earlier = []                                          # 앞 단계에서 상자로 갈 물체: 뒤 물체 계획에서는 없는 셈 친다 (2026-12-08. 앞 물체가 실패하면 실행 때 다시 계획)
         for oid, box in VL.pairs(plan):
             if oid is None:
                 continue
             it = self._item(oid)
             if it is None:
                 return None, "장면에서 %s 를 찾지 못함" % oid, {}
-            why, spec, p = self.plan_pick(it, box)
+            why, spec, p = self.plan_pick(it, box, ignore=earlier)
+            if spec is not None and earlier:
+                spec["assumed_gone"] = list(earlier)
             phys[oid] = (spec, None, why) if why else (spec, p, None)
+            if box in ("left", "right"):
+                earlier.append(oid)
+        # 옆 물체 때문에 막힌 대상이 그 물체(계획의 뒷 대상)가 상자로 간 뒤에는 되면, 그 대상을 맨 뒤로 미룬다 (2026-12-08. 실행 때 앞 물체가 남아 있으면 다시 계획)
+        targets = [o for o, b in VL.pairs(plan) if o and b in ("left", "right")]
+        deferred = []
+        for oid, (spec, p, why) in list(phys.items()):
+            if p is not None or oid.endswith("#back") or "#" in oid:
+                continue
+            others_ = [o for o in targets if o != oid]
+            it = self._item(oid)
+            if it is None or not others_:
+                continue
+            box = dict(VL.pairs(plan)).get(oid)
+            why2, spec2, p2 = self.plan_pick(it, box, log=False, ignore=others_)
+            if why2 is None:
+                spec2["assumed_gone"] = others_
+                phys[oid] = (spec2, p2, None)
+                deferred.append(oid)
+                self.log("[%s] 옆 물체(%s)가 옮겨진 뒤에 집을 수 있어 뒤로 미룸 (전: %s)" % (oid, ", ".join(others_), why))
+        if deferred:
+            keep, tail = [], []
+            st = plan["steps"]
+            i = 0
+            while i < len(st):
+                if st[i]["skill"] == "go_home":
+                    keep.append(st[i]); i += 1; continue
+                pair = st[i:i + 2]
+                (tail if st[i].get("object_id") in deferred and not st[i].get("temp") else keep).extend(pair)
+                i += 2
+            plan = dict(plan, steps=keep + tail)
+            for oid, (spec, p, why) in phys.items():          # 미룬 대상은 다른 대상보다 뒤에 가므로 '없는 셈 친 앞 물체' 목록에서 뺀다
+                if spec is not None and spec.get("assumed_gone") and oid not in deferred:
+                    spec["assumed_gone"] = [o for o in spec["assumed_gone"] if o not in deferred]
         plan, phys = self.add_relocations(plan, phys)
         infeasible = ["%s: %s" % (k, why) for k, (_, p, why) in phys.items() if p is None]
         if infeasible and not any(p for _, p, _ in phys.values()):
@@ -362,14 +398,14 @@ class Agent(object):
             return plan, phys
         order = [(oid, dest) for oid, dest in VL.pairs(plan)]
         steps, new_phys, restore, parked, hops = [], {}, [], set(), 0
-        parked_cells = set()
+        parked_cells, done = set(), set()                    # done: 이미 앞에 넣은 대상 (상자로 가므로 뒤 대상을 막지 않는다. 2026-12-08: 컵이 대상이자 막는 물체로 두 번 잡힘)
         while order:
             oid, dest = order.pop(0)
             if oid is None:
                 steps.append({"skill": "go_home"})
                 continue
             it = self._item(oid)
-            bl = [b for b in self.blockers_for(it, exclude=parked)] if it is not None else []
+            bl = [b for b in self.blockers_for(it, exclude=parked | done)] if it is not None else []
             later = [b for b in bl if any(b["id"] == o for o, _ in order)]
             if later and hops < 8:                           # 막는 물체가 뒤에 올 대상이면 그것부터
                 hops += 1
@@ -404,6 +440,7 @@ class Agent(object):
                 new_phys[oid] = phys.get(oid, (None, None, "계획 없음"))
             steps.append({"skill": "pick", "object_id": oid})
             steps.append(PL.place_step(dest) if not PL.parse_at(dest) else {"skill": "place", "at": list(PL.parse_at(dest))})
+            done.add(oid)
         if not restore and steps == plan["steps"]:
             return plan, phys
         for bid, mat in reversed(restore):                # 나중에 치운 것부터 되돌린다: 먼저 치운 물체의 원래 자리 옆(주차 칸)에 나중 물체가 있을 수 있음 (2026-12-08 가상 장면)
@@ -745,16 +782,18 @@ class Agent(object):
         same = [j for j in self.items if C.same_object(it, j)]
         if same:
             return same[0]
-        cand = [j for j in self.items if j["base"] == it["base"] and j["cls"] == it["cls"] and j.get("ok") and j.get("id") not in used_ids]
+        # 같은 품목(base)을 찾되 같은 분류(cls)를 우선한다. 재검출에서는 뚜껑 확인(cap_look)을 하지 않아 뚜껑 없는 병이 "비타500" 으로 보일 수 있다 (2026-12-08)
+        cand = [j for j in self.items if j["base"] == it["base"] and j.get("ok") and j.get("id") not in used_ids]
         if not cand:
             return None
-        return min(cand, key=lambda j: math.hypot(j["xy"][0] - it["xy"][0], j["xy"][1] - it["xy"][1]))
+        return min(cand, key=lambda j: (j["cls"] != it["cls"], math.hypot(j["xy"][0] - it["xy"][0], j["xy"][1] - it["xy"][1])))
 
     def execute(self, plan, phys, deadline):
         """계획의 step 순서대로 pick+place. 하나 끝날 때마다 재관측(verify). 실패하면 재관측 → 재시도 (최대 MAX_RETRIES)."""
         results = []
         used = set(o for o, _ in VL.pairs(plan) if o)       # 계획에 든 물체는 다른 물체의 재시도 후보가 되지 않는다
         temp_ids = set(s.get("object_id") for s in plan["steps"] if s.get("temp") and s.get("object_id"))
+        fresh = False                                        # 이번 실행에서 다시 검출했는가 (첫 물체 집기 전 한 번)
         queue_ = list(VL.pairs(plan))
         deferred = set()
         while queue_:
@@ -800,6 +839,17 @@ class Agent(object):
                     raise C.Stopped("정지 요청")
                 rec["tries"] += 1
                 self.emit("row", rec)
+                if rec["tries"] == 1 and spec is not None and spec.get("assumed_gone"):
+                    gone_ok = set(r["id"] for r in results if r.get("result") == "ok" and r.get("box") in ("left", "right"))
+                    if not set(spec["assumed_gone"]) <= gone_ok:
+                        why2, spec2, p2 = self.plan_pick(it, box, log=False)
+                        if why2 is not None:
+                            rec.update(result="skip", why="앞 물체가 남아 있어 계획 실패: %s" % why2)
+                            self.log("[%s] 건너뜀: %s" % (oid, rec["why"]))
+                            self.emit("row", rec)
+                            break
+                        spec, p = spec2, p2
+                        self.log("[%s] 앞 물체가 남아 있어 계획을 다시 세움" % oid)
                 if rec["tries"] == 1 and any(self.slot_uses.get(box, [])):
                     # 앞 물체가 이 상자에 들어간 뒤라 자리·쌓인 높이가 바뀌었다: 놓기 높이(grip_plan.place_height)와 자리를 다시 정한다 (2026-12-07)
                     why2, spec2, p2 = self.plan_pick(it, box, log=False)
@@ -808,6 +858,32 @@ class Agent(object):
                     if why2 is None:
                         spec, p = spec2, p2
                         self.log("[%s] 상자 자리 다시 정함: %d번째 자리, 놓기 %.0f" % (oid, spec["slot"] + 1, spec["drop"]))
+                if rec["tries"] == 1 and self.mode != "dry" and p != "lazy":
+                    # 집기 전 확인 (2026-12-08, 안내문 R6-1 복구 시험): 관측 뒤 물체가 다른 칸으로 옮겨졌을 수 있다. 첫 물체 앞에서는 다시 검출하고,
+                    # 그 뒤 물체는 앞 물체 확인(verify) 때 검출한 items 를 쓴다. 원래 자리에 없으면 같은 품목을 다시 찾아 그 자리로 계획을 다시 세운다.
+                    # (전에는 빈 자리를 집고 "원래 자리 비었음" 으로 성공 처리될 수 있었다)
+                    if not fresh:
+                        self.emit("stage", "%s: 집기 전 확인" % rec["name"])
+                        self.items = self._carry_ids(self.detect())
+                        fresh = True
+                    if not any(C.same_object(it, j) for j in self.items):
+                        again = self._find_again(it, used)
+                        if again is None:
+                            rec.update(result="skip", why="집기 전 확인: 작업대에 보이지 않음")
+                            self.log("[%s] 집기 전 확인: (X %.0f, Y %.0f) 에 없고 같은 품목도 보이지 않아 건너뜀" % (oid, it["mat"][0], it["mat"][1]))
+                            self.emit("row", rec)
+                            break
+                        self.log("[%s] 집기 전 확인: (X %.0f, Y %.0f) 에 없음 → 같은 품목이 (X %.0f, Y %.0f) 에 보여 그 자리로 다시 계획"
+                                 % (oid, it["mat"][0], it["mat"][1], again["mat"][0], again["mat"][1]))
+                        it = dict(again, id=oid)
+                        why2, spec2, p2 = self.plan_pick(it, box)
+                        if why2:
+                            rec.update(result="skip", why="집기 전 확인 뒤 계획 실패: %s" % why2)
+                            self.log("[%s] 건너뜀: %s" % (oid, rec["why"]))
+                            self.emit("row", rec)
+                            break
+                        spec, p = spec2, p2
+                        rec["mat"] = [round(v) for v in it["mat"]]
                 rec["slot"], rec["drop"] = spec.get("slot"), spec["drop"]
                 dropped = False
                 try:
