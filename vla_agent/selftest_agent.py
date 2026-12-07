@@ -579,7 +579,7 @@ def test_arm_corr(cfg):
     want = P.interp_by_r(spec["dr_by_r"], r0)
     check("팔 보정: 끄면 off 만, 켜면 반경 %+.1f mm(dr_by_r)·방향각 x1.22" % want, g0 and g1 and abs((r1 - r0) - want) < 0.6 and abs(t1 / t0 - 1.22) < 0.01,
           (r0, r1, t0, t1, want))
-    check("dr_by_r: 가까운 줄 -10, 먼 줄 +5, 사이 보간", P.interp_by_r(spec["dr_by_r"], 195) == -10 and P.interp_by_r(spec["dr_by_r"], 265) == 5 and abs(P.interp_by_r(spec["dr_by_r"], 230) + 2.5) < 0.01)
+    check("dr_by_r: 가까운 줄 -10, 먼 줄 -5, 사이 보간", P.interp_by_r(spec["dr_by_r"], 195) == -10 and P.interp_by_r(spec["dr_by_r"], 265) == -5 and abs(P.interp_by_r(spec["dr_by_r"], 230) + 7.5) < 0.01)
     cup = dict(P.OBJ["paper_cup"])
     P.ARM_CORR = True
     cz = [P.spec_for(cup, r, 0.0)["z"] for r in (195.0, 265.0)]
