@@ -300,7 +300,7 @@ def test_grip(cfg):
     """집게 열림·놓기 높이 계획 (grip_plan)"""
     import grip_plan as GP
     P = C.load_pick()
-    spec = dict(P.OBJ["wood_cube"], box="left")
+    spec = dict(P.OBJ["wood_cube"], box="left", roll=0)                                   # 시험 기하는 손목 0° 기준 (실제 큐브는 90°)
     it = dict(cls="wood_cube", base="wood_cube", xy=(190.0, -73.0), h=30.0, gp=(190.0, -73.0, "중심"), spec=spec)
     far = dict(cls="pingpong_ball", base="pingpong_ball", xy=(190.0, 40.0), h=39.0)       # 집게 축(접선) 방향 110 mm 밖
     side = dict(cls="pingpong_ball", base="pingpong_ball", xy=(168.0, -112.0), h=39.0)    # 접선 방향 약 45 mm: 끝까지 열면 닿음
@@ -311,7 +311,7 @@ def test_grip(cfg):
     check("집게: 이웃이 멀면 끝까지 열기", o1[0] == P.GRIP_OPEN and o1[2] is None, o1)
     check("집게: 옆에 공이 있으면 덜 열거나 손목 돌림", o2[2] is None and (o2[0] > P.GRIP_OPEN or o2[1] != spec["roll"]), o2)
     check("집게: 낮은 이웃은 무시", o3[0] == P.GRIP_OPEN, o3)
-    er = dict(P.OBJ["eraser"], box="left")
+    er = dict(P.OBJ["eraser"], box="left", roll=0)
     ite = dict(it, cls="eraser", base="eraser", h=11.0, spec=er)
     touching = dict(side, xy=(181.0, -97.0))                                              # 접선 방향 26 mm: 폭이 안 나옴
     o4 = GP.choose_open(ite, [touching], er, cfg)
@@ -323,13 +323,18 @@ def test_grip(cfg):
     check("놓기: 바닥 위 floor_clear 에 바닥이 오게 (drop = z + %.0f)" % g["floor_clear"], abs(d0[0] - (spec["z"] + g["floor_clear"])) < 0.1, d0)
     check("놓기: 쌓인 높이만큼 올림", abs(d1[0] - d0[0] - 30.0) < 0.1, d1)
     check("놓기: 벽에 닿는 자리는 벽 위", d3[0] >= g["wall_h"] + P.GRASP_BACK and "벽" in d3[2], d3)
-    check("놓기: 놓을 때 열림은 물체 폭 + 여유 (끝까지 아님)", P.GRIP_OPEN < d0[1] < spec["close"], d0)
+    check("놓기: 손목 0° 로 벽 안 1번째 자리는 끝까지 열 수 있어 놓을 때 바로 끝까지 염", d0[1] == P.GRIP_OPEN, d0)
+    d90 = GP.place_height(it, dict(spec, roll=90), "left", 0, 0.0, cfg)
+    check("놓기: 손목 90° 면 벽(80 mm 쪽)이 좁아 물체 폭+여유만 열고 관측 자세에서 끝까지 염", P.GRIP_OPEN < d90[1] < spec["close"], d90)
+    check("놓기: 벽 위에서 놓는 자리도 끝까지 염", d3[1] == P.GRIP_OPEN, d3)
+    check("작은 물체 손목 180°: 큐브·건전지·지우개·탁구공 roll 90, 병 0, 컵 90", all(P.OBJ[n]["roll"] == 90 for n in ("wood_cube", "battery", "eraser", "pingpong_ball", "defect_dent", "defect_stain"))
+          and P.OBJ["vita500"]["roll"] == 0 and P.OBJ["paper_cup"]["roll"] == 90, [P.OBJ[n]["roll"] for n in ("wood_cube", "battery", "eraser", "pingpong_ball")])
     sp = dict(spec, open=100, release=110, drop=d0[0])
     steps = P.plan_path(190.0, -73.0, sp, 0)
     labels = [l.split(" (")[0] for l, _ in steps]
     g6 = {l.split(" (")[0]: rows[-1][5] for l, rows in steps}
-    check("plan_path: 집을 때 open, 놓을 때 release, 벽 위에서 끝까지 열기", g6["내려가기"] == 100 and g6["놓기"] == 110 and labels.count("그리퍼 열기") == 2
-          and steps[-1][1][-1][5] == P.GRIP_OPEN, (labels, g6))
+    check("plan_path: 집을 때 open, 놓을 때 release, 관측 자세까지 그 열림으로 잇고 끝에서 끝까지 열기", g6["내려가기"] == 100 and g6["놓기"] == 110
+          and labels.count("그리퍼 열기") == 2 and labels[-1] == "그리퍼 열기" and g6["관측 자세"] == 110 and steps[-1][1][-1][5] == P.GRIP_OPEN, (labels, g6))
     me = dict(it, spec=spec)
     why, safe = GP.clearance(me, [me, side], cfg)
     check("clearance: 옆의 키 큰 물체로 미루지 않음", why is None, why)
@@ -599,12 +604,12 @@ def test_arm_corr(cfg):
     finally:
         P.floor_pop(tok)
     P.ARM_CORR = None
-    near = dict(P.OBJ["pingpong_ball"], box="left")
+    near = dict(P.OBJ["pingpong_ball"], box="left", roll=0)
     P.ARM_CORR = False
     g = P.grasp_point(155.0, 2.0, near)
     P.ARM_CORR = None
     check("가까운 한계(r 155): roll 0 안 되면 손목 90° 로 집는 점을 찾고 spec roll 을 바꿈", g is not None and near["roll"] == 90 and "손목" in g[2], (g, near["roll"]))
-    er = dict(P.OBJ["eraser"], box="left")
+    er = dict(P.OBJ["eraser"], box="left", roll=0)
     check("지우개(비대칭)는 손목을 돌리지 않음", P.grasp_point(155.0, 2.0, er) is None and er["roll"] == 0)
     check("건전지·지우개 보정: 20 mm 아래, 건전지 반경 0/+10 (실측), 지우개 -5", P.OBJ["battery"]["z_by_r"][0][1] == 4.0 and P.OBJ["eraser"]["z_by_r"][0][1] == -5.0 and P.interp_by_r(P.OBJ["eraser"]["dr_by_r"], 230) == -5
           and P.OBJ["battery"]["floor_mm"] == -15.0 and P.interp_by_r(P.OBJ["battery"]["dr_by_r"], 195) == 0 and P.interp_by_r(P.OBJ["battery"]["dr_by_r"], 265) == 10)

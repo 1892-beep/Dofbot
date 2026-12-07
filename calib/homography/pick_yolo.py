@@ -793,9 +793,10 @@ def plan_path(x, y, spec, slot=0):
     steps.append(("놓기", [last[:5] + gr]))
     move("상자 위로", (bx, by, zd), (bx, by, zs), gr[0])
     last = steps[-1][1][-1]
+    # 덜 열고 놓았으면(벽 안) 올라오기와 관측 자세 복귀를 그 열림 그대로 한 궤적으로 잇고, 관측 자세에 멈춘 뒤 끝까지 연다 (중간 정지 없음, 2026-12-07)
+    steps.append(("관측 자세 (관절 보간)", [v + gr for v in joint_path(last[:5], arm.LOOK)]))
     if gr[0] != GRIP_OPEN:
-        steps.append(("그리퍼 열기", [last[:5] + [GRIP_OPEN]]))
-    steps.append(("관측 자세 (관절 보간)", [v + [GRIP_OPEN] for v in joint_path(last[:5], arm.LOOK)]))
+        steps.append(("그리퍼 열기", [list(arm.LOOK) + [GRIP_OPEN]]))
     return steps
 
 

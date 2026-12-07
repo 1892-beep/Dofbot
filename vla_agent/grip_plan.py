@@ -230,7 +230,7 @@ def place_height(it, spec, box, slot, pile_h, cfg=None):
     geom = SB.box_geom(cfg or {})
     release = release_deg(it, spec, cfg)
     if not p["low"]:
-        return float(spec["drop"]), release, "설정(place.low=false): 물체 값 놓기 높이"
+        return float(spec["drop"]), P.GRIP_OPEN, "설정(place.low=false): 물체 값 놓기 높이"
     z = float(spec["z"])
     drop = float(p["floor_z"]) + float(pile_h) + float(geom["floor_clear"]) + z
     note = "바닥%s 위 %.0f mm 에 바닥이 오게" % ((" 더미 %.0f" % pile_h) if pile_h else "", geom["floor_clear"])
@@ -240,16 +240,23 @@ def place_height(it, spec, box, slot, pile_h, cfg=None):
         bx, by = P.BOX[box]
         dx, dy = P.BOX_SLOTS[slot % len(P.BOX_SLOTS)]
         axis, perp = jaw_axes(bx + dx, by + dy, spec["roll"])
-        half_w = width_of(release, cfg) / 2.0 + float(g["pad_mm"])
         half_t = float(g["finger_w_mm"]) / 2.0
-        ok = True
-        for sx, sy in ((half_w, half_t), (half_w, -half_t), (-half_w, half_t), (-half_w, -half_t)):
-            px = dx + sx * axis[0] + sy * perp[0]
-            py = dy + sx * axis[1] + sy * perp[1]
-            if abs(px) > geom["inner"][0] / 2.0 - 2 or abs(py) > geom["inner"][1] / 2.0 - 2:
-                ok = False
-        if not ok:
+
+        def fits(deg):
+            half_w = width_of(deg, cfg) / 2.0 + float(g["pad_mm"])
+            for sx, sy in ((half_w, half_t), (half_w, -half_t), (-half_w, half_t), (-half_w, -half_t)):
+                px = dx + sx * axis[0] + sy * perp[0]
+                py = dy + sx * axis[1] + sy * perp[1]
+                if abs(px) > geom["inner"][0] / 2.0 - 2 or abs(py) > geom["inner"][1] / 2.0 - 2:
+                    return False
+            return True
+        if fits(P.GRIP_OPEN):
+            release = P.GRIP_OPEN                       # 벽 안에서도 끝까지 열 수 있으면 놓을 때 바로 끝까지 연다 → 올라오기·복귀가 한 궤적 (중간 정지 없음, 2026-12-07)
+        elif not fits(release):
             drop = max(drop, float(geom["wall_h"]) + P.GRASP_BACK + 5.0)
+            release = P.GRIP_OPEN
             note = "손가락이 벽에 닿아 벽 위(%.0f)에서 놓음" % drop
+    else:
+        release = P.GRIP_OPEN                           # 벽 위면 끝까지 열어도 걸릴 것이 없다
     drop = min(drop, float(spec["drop"]))                      # 물체 값의 놓기 높이보다 높이 놓지는 않는다
     return round(drop, 1), release, note

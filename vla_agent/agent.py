@@ -466,7 +466,8 @@ class Agent(object):
         g = SB.box_geom(self.cfg)
         p = GP.settings(self.cfg, "place", GP.PLACE)
         spec["drop"] = round(float(p["floor_z"]) + float(g["floor_clear"]) + float(spec["z"]), 1)      # 물체 바닥이 매트 위 floor_clear 에
-        spec["release"] = GP.release_deg(it, spec, self.cfg)
+        near = [o for o in others if o.get("mat") is not None and o.get("cls") != "box_wall" and math.hypot(o["mat"][0] - X, o["mat"][1] - Y) < 80]
+        spec["release"] = GP.release_deg(it, spec, self.cfg) if near else P.GRIP_OPEN     # 옆에 물체가 없으면 놓을 때 바로 끝까지 열어 복귀를 한 궤적으로
         if not P.reachable(tx, ty, spec["drop"], spec["safe"], spec["roll"]):
             return "%s(X %.0f, Y %.0f)은 팔이 닿지 않음" % (label, X, Y), spec, None
         look = list(P.arm.LOOK) + [P.GRIP_OPEN]
