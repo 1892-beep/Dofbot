@@ -86,6 +86,7 @@ def reconstruct(size, K, dist, R, t, pred, ww, floor):
 # 품목별 겉모양 (바닥 반지름, 윗 반지름, 높이 mm). l2_sort_v2/sort_core.DIM 과 같은 값(실측 2026-12-04). 노트북은 sort_core 를 import 하지 못해 여기 둔다.
 DIMS = {"battery": (7, 2.5, 49), "eraser": (10, 10, 11), "wood_cube": (15, 15, 30), "pingpong_ball": (19.5, 19.5, 39),
         "vita500": (21.5, 14, 140), "paper_cup": (25.5, 36, 71)}
+ROUND = ("pingpong_ball",)             # 둥근 품목: 서 있는 면이 없어 세움 보정을 하지 않는다
 REGION_R = {"eraser": 32.0}            # 원기둥으로 보기 어려운 긴 물체가 놓임새와 무관하게 들어가는 반지름 (지우개 60 x 19.5 의 대각선 절반)
 ALT_W = {"eraser": (11.0, 19.5, 60.0)}  # 놓임새·보는 방향에 따라 달라지는 폭
 ALT_H = {"eraser": (11.0, 19.5, 60.0)}  # 놓임새에 따라 달라지는 높이 (눕힘 / 옆으로 세움 / 끝으로 세움)
@@ -112,8 +113,8 @@ def expected_region(rec, xy, dim, margin=6.0, radius=None):
     return m.reshape(-1) > 0
 
 
-def _measure_pixels(rec, idx, core_ok, h_thr, min_px):
-    """화소 묶음 하나(물체)의 밑점·폭·높이. 잴 수 없으면 None."""
+def _measure_pixels(rec, idx, core_ok, h_thr, min_px, base=None):
+    """화소 묶음 하나(물체)의 밑점·폭·높이. 잴 수 없으면 None. base = (X, Y) 를 주면 윤곽에서 밑점을 찾지 않고 그 자리를 밑점으로 쓴다(밑동이 가려진 물체)."""
     ww, C, dm, pm = rec["ww"], rec["C"], rec["dm"], rec["pm"]
     f, H = rec["px_mm_per_mm"], rec["pm"][:, 2]
     rows, cols = idx // ww, idx % ww
@@ -129,6 +130,8 @@ def _measure_pixels(rec, idx, core_ok, h_thr, min_px):
     hd = np.hypot(bp[:, 0] - C[0], bp[:, 1] - C[1])
     near = bp[hd <= np.percentile(hd, 25)]                           # 태블릿에 가까운 쪽 = 앞쪽 밑점
     B = np.array([np.median(near[:, 0]), np.median(near[:, 1]), 0.0])
+    if base is not None:
+        B = np.array([float(base[0]), float(base[1]), 0.0])
     view = B[:2] - C[:2]
     dist_h = float(np.linalg.norm(view))
     view /= dist_h
@@ -172,7 +175,27 @@ def _measure_pixels(rec, idx, core_ok, h_thr, min_px):
             "bbox_px": [int(cols.min()), int(rows.min()), int(cols.max()), int(rows.max())]}
 
 
-def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, min_h=12.0, detections=None, dims=None, tol=(8.0, 0.2), depth_slack=45.0, hide_skip=0.5, pos_tol=12.0):
+def foot_hidden(idx, k, owner, mask, ww, hh, gap=(2, 7)):
+    """물체 k 의 밑동이 다른 솟은 물체에 가려졌는지. (가려진 열의 비율, 가린 쪽의 owner 번호 목록).
+    열마다 가장 아래 화소의 바로 밑(gap 줄)이 바닥이 아니라 다른 물체의 솟은 화소이면 그 열은 밑동이 가려진 것으로 본다."""
+    rows, cols = idx // ww, idx % ww
+    low = np.full(ww, -1, int)
+    np.maximum.at(low, cols, rows)
+    cc = np.nonzero(low >= 0)[0]
+    if len(cc) < 5:
+        return 0.0, []
+    hit, who = np.zeros(len(cc), bool), []
+    for g in range(gap[0], gap[1]):
+        r = low[cc] + g
+        ok = r < hh
+        j = np.where(ok, r, 0) * ww + cc
+        m = ok & mask[j] & (owner[j] != k)
+        hit |= m
+        who.extend(owner[j[m]].tolist())
+    return float(hit.mean()), [int(v) for v in sorted(set(who), key=who.count, reverse=True)]
+
+
+def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, min_h=12.0, detections=None, dims=None, tol=(8.0, 0.2), depth_slack=45.0, hide_skip=0.5, pos_tol=12.0, foot_skip=0.5):
     """물체 목록, 화소 → 물체 번호 그림(-1 = 없음), 바닥 위로 솟은 화소 mask. 좌표는 매트 mm.
 
     detections 가 없으면: 솟은 화소의 이어진 덩어리 하나가 물체 하나 (화면에서 붙어 있으면 한 덩어리가 된다).
@@ -226,11 +249,21 @@ def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, 
                             "flags": ["다른 물체에 가려 태블릿에서 재지 못함 (%s)" % ", ".join(str(b) for b in by)]})
                 owner[idx] = -2
                 continue
-            o = _measure_pixels(rec, idx, core_ok, h_thr, 30) if len(idx) >= 30 else None
+            # 밑동이 가려졌으면(검출에 없는 물체 포함) 윤곽의 가장 아래는 바닥에 닿는 자리가 아니다 → 팔 카메라 검출 자리 + 반지름을 밑점으로 쓴다
+            foot, who = foot_hidden(idx, k, owner0, mask, ww, hh) if len(idx) >= 30 else (0.0, [])
+            base = None
+            if foot >= foot_skip and dim is not None:
+                nv = rec["C"][:2] - np.asarray(det["mat"], float)
+                base = np.asarray(det["mat"], float) + nv / np.linalg.norm(nv) * dim[0]   # 공도 같다: 윤곽 아래 접선이 바닥과 만나는 자리가 중심보다 태블릿 쪽으로 약 반지름만큼 앞이다(08:31 탁구공 16 mm)
+            o = _measure_pixels(rec, idx, core_ok, h_thr, 30, base=base) if len(idx) >= 30 else None
             if o is None:
                 o = {"pixels": int(len(idx)), "flags": ["태블릿에서 보이지 않음"]}
             else:
                 o["flags"] = []
+                if base is not None:
+                    names = [str(detections[j].get("id", j)) if j >= 0 else "검출에 없는 물체" for j in who[:2]]
+                    o["base_from"], o["foot_hidden"], o["foot_hidden_by"] = "arm", round(foot, 2), names
+                    o["flags"].append("밑동이 가려 팔 카메라 검출 자리를 밑점으로 씀 (%s)" % ", ".join(names))
                 o["visible_ratio"] = round(1.0 - hidden, 2)
                 if by:
                     o["occluded_by"] = by
@@ -275,11 +308,12 @@ def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, 
         if o is None or (o["height_depth_mm"] or 0.0) < min_h:
             continue
         o.update(cls=None, flags=["검출에 없음 (팔이거나 팔 카메라가 못 본 물체)"] if detections else [])
-        owner[idx] = len(detections or []) + len(extra)
-        extra.append(o)
-    extra.sort(key=lambda o: o["base_xy"][0])
-    for k, o in enumerate(extra):
+        extra.append((o, idx))
+    extra.sort(key=lambda q: q[0]["base_xy"][0])
+    for k, (o, idx) in enumerate(extra):
         o["id"] = ("unassigned_%d" % k) if detections else k
+        owner[idx] = len(detections or []) + k                        # 목록(out + extra)에서의 순서와 같게
+    extra = [q[0] for q in extra]
     return out + extra, owner.reshape(hh, ww), mask.reshape(hh, ww)
 
 
@@ -300,15 +334,18 @@ def wall_lean(rec, o, idx, core_ok, dims=None):
     w = (o.get("width_mm") or {}).get("low") or 20.0
     dim = (dims or DIMS).get(o.get("cls"))
     hi = 0.55 if dim and dim[1] < dim[0] else 0.8                     # 위가 좁아지는 품목(병 목)은 몸통만 쓴다
+    if o.get("base_from") == "arm":                                    # 밑동이 가려진 물체: 아래쪽에는 가린 물체의 화소가 섞이므로 위쪽 띠의 자리만 본다(기울기는 맞추지 않음)
+        m_t = (dim[1] - dim[0]) / float(dim[2]) if dim and dim[1] > dim[0] else 0.0
+        band = np.isfinite(q) & (z > 0.45 * h) & (z < 0.7 * h) & (np.abs(u - np.median(u[z > 0.45 * h]) if (z > 0.45 * h).any() else u) < max(4.0, 0.3 * w))
+        if band.sum() < 30:
+            return None
+        return float(np.median(q[band] - m_t * z[band])), m_t, m_t, float(h), n
     band = np.isfinite(q) & (z > 0.15 * h) & (z < hi * h) & (np.abs(u - np.median(u)) < max(4.0, 0.3 * w))
     if band.sum() < 30:
         return None
     m, q0, _ = robust_affine(z[band], q[band])
     m_t = (dim[1] - dim[0]) / float(dim[2]) if dim and dim[1] > dim[0] else 0.0
     return float(q0), float(m), float(m_t), float(h), n
-
-
-ROUND = ("pingpong_ball",)               # 둥근 품목: 서 있는 면이 없어 세움 보정을 하지 않는다
 
 
 def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.0, max_shift=35.0, max_tilt=25.0):
@@ -339,6 +376,12 @@ def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.
             continue
         q0, m, m_t, h, n = fit
         tilt = float(np.degrees(np.arctan(m - m_t)))
+        anchor = -q0 if o.get("base_from") == "arm" else 0.0          # 밑동이 가려진 물체: 면 전체를 팔 카메라 기준 밑점으로 옮긴다
+        if abs(anchor) > 3 * max_shift:
+            info.append({"id": o.get("id"), "mode": "none", "note": "팔 카메라 자리와 깊이 차이 %.0f mm 가 너무 커서 옮기지 않음" % anchor})
+            continue
+        if abs(tilt) > max_tilt and anchor != 0.0:
+            m, tilt = m_t, 0.0                                        # 기울기는 믿지 못하니 자리만 옮긴다
         if abs(tilt) > max_tilt:                                      # 단안 깊이의 밀림은 실측 15° 안. 이보다 크면 다른 물체가 섞였거나(앞을 가린 미검출 물체) 실제로 누운 것
             info.append({"id": o.get("id"), "mode": "none", "tilt_before_deg": round(tilt, 1),
                          "note": "면의 기울기 %.0f° 가 커서 세우지 않음 (앞을 가린 물체가 섞였거나 누운 물체)" % tilt})
@@ -354,14 +397,14 @@ def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.
             top, note = float(np.sign(top) * max_shift), "옮김량이 커서 %d mm 로 제한" % max_shift
         den = dm[idx, :2].dot(n)
         tfrac = np.clip(pm[idx, 2] / h, 0.0, 1.15)
-        dz = np.where(np.abs(den) > 1e-6, top * tfrac / np.where(np.abs(den) > 1e-6, den, 1.0), 0.0)
+        dz = np.where(np.abs(den) > 1e-6, (anchor + top * tfrac) / np.where(np.abs(den) > 1e-6, den, 1.0), 0.0)
         good = np.isfinite(dz) & np.isfinite(pm[idx, 2])
         out[idx[good]] = pm[idx[good]] + dm[idx[good]] * dz[good, None]
         rec2 = dict(rec, pm=out)
         after = wall_lean(rec2, o, idx, core_ok, dims)
         ci = idx[core_ok[idx]]
         r1 = lambda x: round(float(x), 1)
-        info.append({"id": o.get("id"), "mode": used, "lean_before_mm": r1((m - m_t) * h), "tilt_before_deg": r1(np.degrees(np.arctan(m - m_t))),
+        info.append({"id": o.get("id"), "mode": used if anchor == 0.0 else "anchor", "anchor_shift_mm": r1(anchor), "lean_before_mm": r1((m - m_t) * h), "tilt_before_deg": r1(np.degrees(np.arctan(m - m_t))),
                      "shift_top_mm": r1(top), "lean_after_mm": None if after is None else r1((after[1] - after[2]) * h),
                      "height_before_mm": o.get("height_depth_mm"), "height_after_mm": r1(np.percentile(out[ci, 2], 99)) if len(ci) >= 20 else None, "note": note})
     return out, info

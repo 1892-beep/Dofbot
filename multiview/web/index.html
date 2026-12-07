@@ -240,7 +240,7 @@ function fillPanel(entry){
     .map(([k, v]) => "<dt>" + k + "</dt><dd>" + v + "</dd>").join("");
   const UP = {}; ((S.upright || {}).objects || []).forEach(u => UP[u.id] = u);
   const rows = S.objects.map(o => { const e = o.expected || {}, name = NAMES[o.cls] || "검출에 없는 덩어리";
-    const fl = (o.flags || []).map(x => '<span class="flag">' + x + "</span>").concat(UP[o.id] ? ['<span class="up">' + (UP[o.id].mode === "none" ? UP[o.id].note : "면 꼭대기 밀림 " + UP[o.id].lean_before_mm + " → " + UP[o.id].lean_after_mm + " mm, 깊이 점 높이 " + f(UP[o.id].height_before_mm) + " → " + f(UP[o.id].height_after_mm)) + "</span>"] : []).join(" "), flags = fl ? '<tr class="fr"><td colspan=4>' + fl + "</td></tr>" : "";
+    const fl = (o.flags || []).map(x => '<span class="flag">' + x + "</span>").concat(UP[o.id] ? ['<span class="up">' + (UP[o.id].mode === "none" ? UP[o.id].note : UP[o.id].mode === "anchor" ? "밑동이 가려 점군을 팔 카메라 자리로 " + UP[o.id].anchor_shift_mm + " mm 옮김, 깊이 점 높이 " + f(UP[o.id].height_before_mm) + " → " + f(UP[o.id].height_after_mm) : "면 꼭대기 밀림 " + UP[o.id].lean_before_mm + " → " + UP[o.id].lean_after_mm + " mm, 깊이 점 높이 " + f(UP[o.id].height_before_mm) + " → " + f(UP[o.id].height_after_mm)) + "</span>"] : []).join(" "), flags = fl ? '<tr class="fr"><td colspan=4>' + fl + "</td></tr>" : "";
     if (!o.base_xy) return '<tr' + (fl ? ' class="hf"' : '') + '><td>' + name + "<br><small>" + (o.id || "") + "</small></td><td class=num colspan=3>-</td></tr>" + flags;
     const w = o.width_mm || {};
     return '<tr' + (fl ? ' class="hf"' : '') + '><td>' + name + "<br><small>" + (o.id || "") + '</small></td><td class=num>' + f(o.base_xy[0]) + ", " + f(o.base_xy[1]) + "</td><td class=num>" + f(o.height_depth_mm) + " / " + f(o.height_outline_mm) +
