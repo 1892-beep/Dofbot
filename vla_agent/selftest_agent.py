@@ -587,6 +587,19 @@ def test_arm_corr(cfg):
     check("종이컵 보정: 먼 줄 z 50·+15 mm, 가까운 줄 그대로, 내려가기 수직 우선 표시", cz == [60.0, 50.0] and P.interp_by_r(cup["dr_by_r"], 265) == 15 and cup.get("approach_vertical") is True, cz)
     steps = P.plan_path(240.0, 30.0, dict(cup, box="right"), 0)
     check("종이컵 plan_path: 내려가기 뒤 PREFER_VERTICAL 이 다시 꺼짐", P.PREFER_VERTICAL is False and any(l.startswith("내려가기") for l, _ in steps))
+    cube_s = dict(P.OBJ["wood_cube"], box="left")
+    P.ARM_CORR = True
+    cs = P.spec_for(cube_s, 195.0, 0.0)
+    tok = P.floor_push(cs)
+    try:
+        plan = P.with_orders(P.plan_path(195.0, 0.0, cs, 0), list(P.arm.LOOK) + [P.GRIP_OPEN])
+        bad = C.check_traj(plan, list(P.arm.LOOK) + [P.GRIP_OPEN])
+        low = P.Z_FLOOR
+    finally:
+        P.floor_pop(tok)
+    P.ARM_CORR = None
+    check("큐브 보정: z -2·+15 mm, floor_mm 로 계획 중에만 바닥 하한 -15, 뒤에 복구", cs["z"] == -2.0 and low == -15.0 and P.Z_FLOOR == 5.0 and P.arm.WORKSPACE["z"][0] == 5
+          and not bad and P.interp_by_r(cube_s["dr_by_r"], 230) == 15, (cs["z"], low, bad))
     P.ARM_CORR = True
     zs = [P.spec_for(spec, r, 0.0)["z"] for r in (190.0, 195.0, 230.0, 265.0, 300.0)]
     P.ARM_CORR = None

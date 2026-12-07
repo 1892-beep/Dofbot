@@ -206,6 +206,10 @@ class ArmWorker(threading.Thread):
             if name == "quit":
                 break
             self.busy = name
+            if name == "hover" and len(args) >= 3:
+                self.spec = args[2]                           # 이 물체의 바닥 검사 하한(floor_mm, 큐브)을 내려가기·올리기에도 적용
+            P = C.load_pick()
+            tok = P.floor_push(getattr(self, "spec", None) or {})
             try:
                 getattr(self, "do_" + name)(*args)
             except C.Stopped as e:
@@ -218,6 +222,8 @@ class ArmWorker(threading.Thread):
                 import traceback
                 self.log("[오류] %s\n%s" % (e, traceback.format_exc()))
                 self.disconnect()
+            finally:
+                P.floor_pop(tok)
             self.busy = None
             self.vision.live = True
 

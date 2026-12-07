@@ -60,7 +60,11 @@ OBJ = {
     # 실측 치수 (2026-12-04 사용자 제공): 원목 큐브 30 (정육면체로 봄), 지우개 60 x 19.5 x 11, 탁구공 Ø39, 건전지 몸체 Ø14 x 48 + 극 1,
     #   비타500 높이 140 바닥 Ø53 몸통 높이 78 병목 높이 47 병목 최소 둘레 80(Ø25.5) 뚜껑 Ø28, 종이컵 바닥 Ø51 윗면 Ø72 높이 71.
     #   ref="box": 방향이 있는 상자 모델(L x W x h, 박스 네 변으로 가운데와 yaw 를 맞춤). ref="fit" + profile: 회전 대칭 실측 단면.
-    "wood_cube":     dict(h=30, z=18, close=139, box="left", roll=0, safe=80, drop=95, ref="box", L=30.0, W=30.0),
+    #   wood_cube 실제 팔 보정 (2026-12-07 실측, 가까운 줄): 15 mm 더 뻗고 20 mm 더 아래(쥐는 면 가운데 z 18 → -2, 끝 -12)에서 잡아야 함.
+    #   실물 끝이 모델보다 약 20 mm 높게 오는 것이라 모델 높이로는 바닥 아래가 되므로 floor_mm 로 그 물체를 계획할 때만 바닥 검사 하한을 낮춘다
+    #   (floor_push). 병·컵도 같은 방향(아래)이라 본래는 dofbot_arm.CORR_Z 를 다시 맞춰야 하며, 터치 시험을 다시 하면 이 값들을 공통 보정으로 옮긴다.
+    "wood_cube":     dict(h=30, z=18, close=139, box="left", roll=0, safe=80, drop=95, ref="box", L=30.0, W=30.0,
+                          dr_by_r=[[195.0, 15.0], [265.0, 15.0]], z_by_r=[[195.0, -2.0], [265.0, -2.0]], floor_mm=-15.0),
     # 건전지 (AA Ø14, 몸체 48 + 극 1): **세워 둔다** (2026-12-04 실물 영상·스테레오 높이 48). 세운 원기둥 단면으로 맞춘다.
     #   2026-12-04 한때 누운 모델(ref="lying", 아래 fit_lying)로 뒀다가 실물이 세워져 있어 되돌렸다. 눕혀 쓰려면 ref="lying", r=7, len=49 로.
     "battery":       dict(h=49, z=24, close=168, box="left", roll=0, safe=80, drop=95, ref="fit", r=7.0, r_top=2.5,
@@ -145,6 +149,27 @@ ARM_CORR = None        # 물체별 reach / theta_gain 보정 적용 여부. None
 
 def arm_corr_on():
     return bool(getattr(arm, "_arm", None) is not None) if ARM_CORR is None else bool(ARM_CORR)
+
+
+def floor_push(spec):
+    """spec 에 floor_mm 가 있고 실제 팔 보정이 켜져 있으면, 그 물체를 계획하는 동안 바닥 검사 하한(Z_FLOOR, 작업 영역 z)을 그 값으로 낮춘다.
+    반환: floor_pop 에 넘길 토큰 (없으면 None). 실물 끝이 모델보다 높게 오는 물체(큐브)용."""
+    global Z_FLOOR
+    f = (spec or {}).get("floor_mm")
+    if f is None or not arm_corr_on():
+        return None
+    saved = (Z_FLOOR, tuple(arm.WORKSPACE["z"]))
+    Z_FLOOR = float(f)
+    arm.WORKSPACE["z"] = (float(f), arm.WORKSPACE["z"][1])
+    return saved
+
+
+def floor_pop(saved):
+    global Z_FLOOR
+    if saved is None:
+        return
+    Z_FLOOR, z = saved
+    arm.WORKSPACE["z"] = tuple(z)
 
 
 def interp_by_r(tab, r):

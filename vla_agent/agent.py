@@ -483,6 +483,15 @@ class Agent(object):
         return None, spec, plan
 
     def plan_pick(self, it, box, log=True, ignore=()):
+        """plan_pick 본체(_plan_pick)를 그 물체의 바닥 검사 하한(floor_mm, 큐브)으로 감싼다."""
+        P = C.load_pick()
+        tok = P.floor_push(it.get("spec") or {})
+        try:
+            return self._plan_pick(it, box, log, ignore)
+        finally:
+            P.floor_pop(tok)
+
+    def _plan_pick(self, it, box, log=True, ignore=()):
         """물체 하나를 box 로 옮기는 계획 (sort_core.plan_next 의 한 후보 부분과 같은 호출: clearance → grasp_point → plan_path → with_orders → check_traj).
         상자 벽은 stereo_bridge.wall_items 로 items 에 끼워 clearance 가 보게 하고, 상자 자리는 벽 여유(box_geom.margin)로 거른다.
         box 가 칸 이름(P1~P6)이면 plan_place_cell, "at:X,Y" 면 plan_place_point(원래 자리). ignore: 없는 셈 치는 물체 id (임시로 치울 것).
@@ -613,13 +622,17 @@ class Agent(object):
                 spec["z"] = z_new
                 now2 = [int(v) for v in run.angles()]
                 gx2, gy2 = it["gp"][0], it["gp"][1]
-                full = P.plan_path(it["xy"][0], it["xy"][1], spec, spec.get("slot", 0) or 0)
-                k = [i for i, (lab, _) in enumerate(full) if lab.startswith("집기")][0]
-                opened = int(spec.get("open", P.GRIP_OPEN))
-                sol, _ = P.segment((gx2, gy2, z_old), (gx2, gy2, z_new), roll=spec["roll"])
-                steps = [("그리퍼 열기 (다시 잡기)", [now2[:5] + [opened]]), ("다시 잡을 높이 %.0f mm" % z_new, [s + [opened] for s in sol])] + full[k:]
-                cur, start = P.with_orders(steps, now2), now2
-                bad = C.check_traj(cur, now2)
+                tok = P.floor_push(spec)
+                try:
+                    full = P.plan_path(it["xy"][0], it["xy"][1], spec, spec.get("slot", 0) or 0)
+                    k = [i for i, (lab, _) in enumerate(full) if lab.startswith("집기")][0]
+                    opened = int(spec.get("open", P.GRIP_OPEN))
+                    sol, _ = P.segment((gx2, gy2, z_old), (gx2, gy2, z_new), roll=spec["roll"])
+                    steps = [("그리퍼 열기 (다시 잡기)", [now2[:5] + [opened]]), ("다시 잡을 높이 %.0f mm" % z_new, [s + [opened] for s in sol])] + full[k:]
+                    cur, start = P.with_orders(steps, now2), now2
+                    bad = C.check_traj(cur, now2)
+                finally:
+                    P.floor_pop(tok)
                 if bad:
                     raise RuntimeError("다시 잡는 길이 위험함: %s" % bad[0])
         run.drop_min = None
