@@ -294,7 +294,10 @@ class Agent(object):
                 it = min(cand, key=lambda o: math.hypot(o["mat"][0] - X, o["mat"][1] - Y))
                 it["id"] = oid
                 return it
-            return None
+            # 기억한 자리에 없음(사람이 옮겼거나 이미 다른 데 있음): 기억을 지우고 이번 관측의 id 로 찾는다 (2026-12-08 실물: 칸으로 옮긴 지우개를
+            # 손으로 다른 칸에 옮긴 뒤 "장면에서 eraser_1 를 찾지 못함" 으로 거부됨)
+            self.log("[%s] 기억한 자리 (X %.0f, Y %.0f) 근처에 없음 → 이번 관측 결과로 찾음" % (oid, X, Y))
+            self.moved.pop(oid, None)
         for it in self.scene_items:
             if it.get("id") == oid:
                 return it
@@ -828,8 +831,10 @@ class Agent(object):
                     elif spec.get("target_mat") is not None:
                         if PL.parse_at(box):
                             self.moved.pop(oid, None)                   # 원래 자리로 돌아옴
+                        elif oid in temp_ids:
+                            self.moved[oid] = tuple(spec["target_mat"])   # 잠시 치운 물체만 기억: 되돌릴 때 _item 이 그 자리에서 찾는다
                         else:
-                            self.moved[oid] = tuple(spec["target_mat"])   # 칸에 잠시 둠: 다음 _item 은 그 자리에서 찾는다
+                            self.moved.pop(oid, None)                   # 명령으로 칸에 옮긴 것은 다음 관측의 id 로 찾는다 (기억하면 사람이 옮겼을 때 못 찾음)
                     self.log("[%s] 확인: 자리 비었음 → %s (%.0f초)" % (oid, PL.dest_ko(box), rec.get("move_s", 0)))
                     break
                 self.log("[%s] 확인 실패: %s" % (oid, rec.get("why")))
