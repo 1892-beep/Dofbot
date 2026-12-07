@@ -308,13 +308,16 @@ def wall_lean(rec, o, idx, core_ok, dims=None):
     return float(q0), float(m), float(m_t), float(h), n
 
 
-def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.0, max_shift=35.0):
+ROUND = ("pingpong_ball",)               # 둥근 품목: 서 있는 면이 없어 세움 보정을 하지 않는다
+
+
+def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.0, max_shift=35.0, max_tilt=25.0):
     """물체마다 태블릿 쪽 면을 세운 점군(pm 사본)과 물체별 기록. 측정값(measure)은 바꾸지 않는다.
 
     단안 깊이는 바닥에만 눈금을 맞췄으므로 물체 면이 태블릿 시선 방향으로 밀려 기울어 보인다. 점을 자기 시선을 따라 옮겨 고친다(옮김량은 높이에 비례, 밑점은 그대로).
       mode "vertical": 면이 밑점 위로 품목 모양대로 서 있다고 본다(컵은 위로 벌어짐, 나머지는 수직).
       mode "arm":      꼭대기에서 면이 팔 카메라 검출 자리(det_xy) + 품목 반지름에 오게 한다. 두 카메라의 위치 차이가 pos_tol 을 넘거나 검출이 없으면 vertical 로 한다.
-    실제로 기운 물체도 세워지므로 형상 확인용이다."""
+    실제로 기운 물체도 세워지므로 형상 확인용이다. 둥근 품목(ROUND), 검출에 없는 덩어리, 기울기가 max_tilt 를 넘는 물체는 그대로 둔다."""
     ww, hh, pm, dm, C = rec["ww"], rec["hh"], rec["pm"], rec["dm"], rec["C"]
     core_ok = ~edge_mask(rec["z"], hh, ww, edge) if edge > 0 else np.ones(len(pm), bool)
     own = owner.reshape(-1)
@@ -326,12 +329,20 @@ def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.
         if not o.get("cls"):                                          # 검출에 없는 덩어리(팔 등)는 모양을 모르므로 그대로 둔다
             info.append({"id": o.get("id"), "mode": "none", "note": "검출에 없는 덩어리라 세우지 않음"})
             continue
+        if o.get("cls") in ROUND:
+            info.append({"id": o.get("id"), "mode": "none", "note": "둥근 품목이라 세우지 않음"})
+            continue
         idx = np.nonzero(own == k)[0]
         fit = wall_lean(rec, o, idx, core_ok, dims) if len(idx) else None
         if fit is None:
             info.append({"id": o.get("id"), "mode": "none", "note": "면의 점이 모자라 세우지 않음"})
             continue
         q0, m, m_t, h, n = fit
+        tilt = float(np.degrees(np.arctan(m - m_t)))
+        if abs(tilt) > max_tilt:                                      # 단안 깊이의 밀림은 실측 15° 안. 이보다 크면 다른 물체가 섞였거나(앞을 가린 미검출 물체) 실제로 누운 것
+            info.append({"id": o.get("id"), "mode": "none", "tilt_before_deg": round(tilt, 1),
+                         "note": "면의 기울기 %.0f° 가 커서 세우지 않음 (앞을 가린 물체가 섞였거나 누운 물체)" % tilt})
+            continue
         top = (m_t - m) * h                                           # 꼭대기에서 옮길 수평 거리 (태블릿 쪽 +)
         used = "vertical"
         dim = dims.get(o.get("cls"))
