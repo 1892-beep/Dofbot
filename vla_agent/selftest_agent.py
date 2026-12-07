@@ -576,8 +576,17 @@ def test_arm_corr(cfg):
     P.ARM_CORR = None
     r0, r1 = math.hypot(g0[0], g0[1]), math.hypot(g1[0], g1[1])
     t0, t1 = math.degrees(math.atan2(g0[1], g0[0])), math.degrees(math.atan2(g1[1], g1[0]))
-    check("팔 보정: 끄면 off 만, 켜면 반경 %+.1f mm·방향각 x1.22" % (0.08 * (r0 - 217)), g0 and g1 and abs((r1 - r0) - 0.08 * (r0 - 217)) < 0.5 and abs(t1 / t0 - 1.22) < 0.01,
-          (r0, r1, t0, t1))
+    want = P.interp_by_r(spec["dr_by_r"], r0)
+    check("팔 보정: 끄면 off 만, 켜면 반경 %+.1f mm(dr_by_r)·방향각 x1.22" % want, g0 and g1 and abs((r1 - r0) - want) < 0.6 and abs(t1 / t0 - 1.22) < 0.01,
+          (r0, r1, t0, t1, want))
+    check("dr_by_r: 가까운 줄 -10, 먼 줄 +5, 사이 보간", P.interp_by_r(spec["dr_by_r"], 195) == -10 and P.interp_by_r(spec["dr_by_r"], 265) == 5 and abs(P.interp_by_r(spec["dr_by_r"], 230) + 2.5) < 0.01)
+    cup = dict(P.OBJ["paper_cup"])
+    P.ARM_CORR = True
+    cz = [P.spec_for(cup, r, 0.0)["z"] for r in (195.0, 265.0)]
+    P.ARM_CORR = None
+    check("종이컵 보정: 먼 줄 z 50·+15 mm, 가까운 줄 그대로, 내려가기 수직 우선 표시", cz == [60.0, 50.0] and P.interp_by_r(cup["dr_by_r"], 265) == 15 and cup.get("approach_vertical") is True, cz)
+    steps = P.plan_path(240.0, 30.0, dict(cup, box="right"), 0)
+    check("종이컵 plan_path: 내려가기 뒤 PREFER_VERTICAL 이 다시 꺼짐", P.PREFER_VERTICAL is False and any(l.startswith("내려가기") for l, _ in steps))
     P.ARM_CORR = True
     zs = [P.spec_for(spec, r, 0.0)["z"] for r in (190.0, 195.0, 230.0, 265.0, 300.0)]
     P.ARM_CORR = None

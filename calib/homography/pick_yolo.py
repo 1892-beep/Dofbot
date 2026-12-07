@@ -79,15 +79,19 @@ OBJ = {
     #   (가까운 자리 (26,215) 에서 맞춘 off 18 이 먼 줄에서는 과함). 실제 팔일 때만(grasp_point, ARM_CORR) 반경을 r0 밖에서 k 배만큼 덜 뻗는다:
     #   첫 값 -0.33(r 280 에서 -21)은 8 mm 과하게 당겨져 -0.21(r 280 에서 -13)로 조정(2026-12-07 2차 실측).
     #   3차 실측(가까운 줄 P1~P3, r≈195): 18 mm 뒤쪽(로봇 쪽)·15 mm 아래를 잡아야 함 → off 를 0 으로, 먼 줄에서 맞던 +5 는 reach +0.08 로,
-    #   집는 높이는 z_by_r 로 거리에 따라 97(r 195) ~ 112(r 265, 먼 줄 실측 자리) 보간 (실제 팔일 때만, spec_for). 1번 축 방향각은 양쪽 병 모두 병 중심보다 안쪽(회전이 모자람)으로 2~3° → 방향각을 1.22 배(11° 에서 +2.5°).
+    #   집는 높이는 z_by_r 로 거리에 따라 97(r 195) ~ 112(r 265, 먼 줄 실측 자리) 보간 (실제 팔일 때만, spec_for).
+    #   4차 실측: 가까운 줄에서 10 mm 더 뒤 → 반경 보정을 dr_by_r=[[195,-10],[265,+5]] 로 (거리 보간, reach 계수 대신). 1번 축 방향각은 양쪽 병 모두 병 중심보다 안쪽(회전이 모자람)으로 2~3° → 방향각을 1.22 배(11° 에서 +2.5°).
     #   큐브(낮은 집기) 측정이 모이면 dofbot_arm.CORR_R 같은 공통 보정으로 옮길 것.
     "vita500":       dict(h=140, z=112, close=156, box="right", roll=0, safe=185, drop=160, ref="fit", r=21.5, r_top=14.0,
-                          off=(0, 0), reach=(217.0, 0.08), theta_gain=0.22, z_by_r=[[195.0, 97.0], [265.0, 112.0]],
+                          off=(0, 0), dr_by_r=[[195.0, -10.0], [265.0, 5.0]], theta_gain=0.22, z_by_r=[[195.0, 97.0], [265.0, 112.0]],
                           profile=[(0, 21.5), (78, 21.5), (93, 12.75), (125, 12.75), (125, 14.0), (140, 14.0)]),
     # 종이컵 (데모): 컵 중심에서 로봇 쪽으로 rim_r 만큼 간 윗테두리 벽을 손가락 하나는 안, 하나는 밖으로 집는다
     #   (림 Ø70 은 집게 최대 간격보다 넓음).  팀 contract 의 rim180: 서보5 180 (손가락이 팔 방향으로 닫힘), 서보6 180
     #   z 60 = 그리퍼 끝이 림(71 mm)보다 11 mm 아래 -> 쥐는 면이 벽 윗부분에 걸림.  컵이 끝 아래로 약 60 mm 매달리므로 safe 135
-    "paper_cup":     dict(h=71, z=60, close=180, box="right", roll=90, safe=135, drop=120, rim_r=36, ref="fit", r=25.5, r_top=36),
+    #   paper_cup 실제 팔 보정 (2026-12-07 실측): 먼 줄(r≈265)에서 15 mm 더 뻗고 10 mm 더 아래(z 50)에서 잡는다(dr_by_r, z_by_r, 가까운 줄은 그대로).
+    #   approach_vertical: 손목을 돌려(roll 90) 집을 때 기울어진 아래쪽 손가락이 컵을 밀지 않게, 내려가기 구간은 경유점마다 가장 수직에 가까운 기울기를 고른다.
+    "paper_cup":     dict(h=71, z=60, close=180, box="right", roll=90, safe=135, drop=120, rim_r=36, ref="fit", r=25.5, r_top=36,
+                          dr_by_r=[[195.0, 0.0], [265.0, 15.0]], z_by_r=[[195.0, 60.0], [265.0, 50.0]], approach_vertical=True),
 }
 BOX = {"right": (45, -215), "left": (45, 215), "center": None}   # 강의 좌표 (x 정면, y 왼쪽) mm. center(불량 상자) 는 아직 미측정 → None 이면 그 물체는 건너뜀
 # 불량 5종 (11클래스 모델): 집기 방식은 같은 품목의 정상 값을 그대로 쓰고 상자만 DEFECT_BOX 로 보낸다.
@@ -135,6 +139,7 @@ def apply_learned(path):
                                         "" if rr is None else "%.0f%% -> %.0f%%" % (rr * 100, sr * 100)))
     return [r[0] for r in rows]
 GRIP_OPEN = 4          # 집게 열림 (demo/wood_cube_demo 의 열림 4°, 6번은 0~180 전 구간 걸림 없음 확인됨)
+PREFER_VERTICAL = False  # True 인 동안 segment 가 경유점마다 가장 수직에 가까운 기울기를 고른다 (plan_path 의 내려가기, spec approach_vertical)
 ARM_CORR = None        # 물체별 reach / theta_gain 보정 적용 여부. None = 실제 팔(Arm_Lib 연결)일 때만, True/False 로 강제 (가상 장면은 이상적인 팔이라 끈다)
 
 
@@ -142,23 +147,25 @@ def arm_corr_on():
     return bool(getattr(arm, "_arm", None) is not None) if ARM_CORR is None else bool(ARM_CORR)
 
 
+def interp_by_r(tab, r):
+    """[[r, v], ...] 표를 1번 축 거리 r 로 선형 보간. 범위 밖은 끝값."""
+    pts = sorted((float(a), float(b)) for a, b in tab)
+    if r <= pts[0][0]:
+        return pts[0][1]
+    if r >= pts[-1][0]:
+        return pts[-1][1]
+    for (r0, v0), (r1, v1) in zip(pts, pts[1:]):
+        if r0 <= r <= r1:
+            return v0 + (v1 - v0) * (r - r0) / (r1 - r0)
+    return pts[-1][1]
+
+
 def spec_for(spec, x, y):
     """실제 팔 보정이 켜져 있고 spec 에 z_by_r([[r, z], ...]) 이 있으면 1번 축 거리 r 에 따라 집는 높이 z 를 보간한 spec 사본을 돌려준다. 아니면 spec 그대로."""
     tab = spec.get("z_by_r")
     if not tab or not arm_corr_on():
         return spec
-    r = math.hypot(x, y)
-    pts = sorted((float(a), float(b)) for a, b in tab)
-    if r <= pts[0][0]:
-        z = pts[0][1]
-    elif r >= pts[-1][0]:
-        z = pts[-1][1]
-    else:
-        z = pts[0][1]
-        for (r0, z0), (r1, z1) in zip(pts, pts[1:]):
-            if r0 <= r <= r1:
-                z = z0 + (z1 - z0) * (r - r0) / (r1 - r0)
-                break
+    z = interp_by_r(tab, math.hypot(x, y))
     out = dict(spec)
     out["z"] = round(z, 1)
     out["z_base"] = spec["z"]
@@ -224,7 +231,7 @@ def segment(p0, p1, step=None, pitch0=None, roll=0.0):
         pts.append((r * math.cos(a), r * math.sin(a), z))
     sol, prev = [], pitch0
     for px, py, pz in pts:
-        order = range(180, 89, -5) if prev is None else sorted(range(180, 89, -5), key=lambda q: (abs(q - prev), -q))
+        order = range(180, 89, -5) if (prev is None or PREFER_VERTICAL) else sorted(range(180, 89, -5), key=lambda q: (abs(q - prev), -q))
         for pitch in order:
             s5 = ik_fixed(px, py, pz, pitch, roll)
             if s5 is not None:
@@ -662,7 +669,7 @@ def grasp_point(x, y, spec):
     if ox or oy:
         x, y = x + oy, y - ox                                   # 매트 (X 오른쪽, Y 정면) -> 로봇 (x 정면, y 왼쪽)
     fracs = [1.0]
-    if arm_corr_on() and (spec.get("reach") or spec.get("theta_gain")):     # 실제 팔의 높은 집기 보정 (2026-12-07, vita500 참고)
+    if arm_corr_on() and (spec.get("reach") or spec.get("dr_by_r") or spec.get("theta_gain")):     # 실제 팔 보정 (2026-12-07, vita500·paper_cup 참고)
         fracs = [1.0, 0.8, 0.6, 0.4, 0.2, 0.0]                              # 보정한 점이 작업 영역 밖이면 보정을 줄여 가며 닿는 점을 쓴다
     x0, y0 = x, y
     for frac in fracs:
@@ -672,6 +679,8 @@ def grasp_point(x, y, spec):
             rk = spec.get("reach")
             if rk and rr > float(rk[0]):
                 rr += frac * float(rk[1]) * (rr - float(rk[0]))              # k 가 음수면 덜 뻗는다 (r0 안쪽은 그대로)
+            if spec.get("dr_by_r"):
+                rr += frac * interp_by_r(spec["dr_by_r"], rr)                 # 거리 보간 반경 보정 (음수 = 로봇 쪽으로)
             th *= 1.0 + frac * float(spec.get("theta_gain") or 0.0)
             x, y = rr * math.cos(th), rr * math.sin(th)
         r = spec.get("rim_r")
@@ -714,7 +723,12 @@ def plan_path(x, y, spec, slot=0):
     steps.append(("그리퍼 열기", [list(arm.LOOK) + g]))
     first, state["pitch"] = segment((x, y, zs), (x, y, zs), roll=roll)
     steps.append(("물체 위 %.0f mm (관절 보간)" % zs, [v + g for v in joint_path(arm.LOOK, first[0])]))
-    move("내려가기", (x, y, zs), (x, y, spec["z"]), g[0])
+    global PREFER_VERTICAL
+    PREFER_VERTICAL = bool(spec.get("approach_vertical"))             # 종이컵: 기울어진 아래쪽 손가락이 컵을 밀지 않게 수직에 가깝게 내려간다
+    try:
+        move("내려가기", (x, y, zs), (x, y, spec["z"]), g[0])
+    finally:
+        PREFER_VERTICAL = False
     last = steps[-1][1][-1]
     steps.append(("집기 (서보6 %d)" % spec["close"], [last[:5] + [spec["close"]]]))
     move("들어올리기", (x, y, spec["z"]), (x, y, zs), spec["close"])
