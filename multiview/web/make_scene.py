@@ -95,6 +95,7 @@ def build(folder, tag, markers):
         "cloud": {"n": int(len(a)), "scale": 0.5, "xyz": base64.b64encode(xyz.tobytes()).decode("ascii"),
                   "rgb": base64.b64encode(rgb.tobytes()).decode("ascii")},
         "objects": summ.get("objects", []),
+        "upright": summ.get("upright"),
         "detections": [{"id": d.get("id"), "cls": d.get("cls"), "mat": d.get("mat")} for d in dets],
         "markers": {k: {"c": v, "seen": int(k) in seen} for k, v in markers.items()},
         "cam": {"center": [round(float(x), 1) for x in C], "corners": corners},

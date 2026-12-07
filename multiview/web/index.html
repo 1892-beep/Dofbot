@@ -64,6 +64,7 @@ td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:now
 td small{color:var(--muted)}
 tr.hf td{border-bottom:0}
 tr.fr td{padding-top:0}
+.up{display:inline-block;padding:1px 6px;border-radius:3px;background:var(--accent-soft);color:var(--accent);font-size:.78rem}
 .flag{display:inline-block;padding:1px 6px;border-radius:3px;background:var(--warn-soft);color:var(--warn);font-size:.78rem}
 .photos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .photos figure{margin:0}
@@ -111,6 +112,7 @@ tr.fr td{padding-top:0}
     <div class="card"><h2>이 점군을 읽는 법</h2>
       <p>태블릿 사진 한 장의 깊이 추정으로 만든 점군입니다. 태블릿이 본 면만 있어서, 팔 쪽에서 보면 물체가 껍질처럼 보이고 뒤는 비어 있습니다.</p>
       <p>태블릿은 팔 맞은편(Y 583 mm)에 있으므로 이 면이 팔 카메라가 못 보는 뒷면입니다.</p>
+      <p>이름에 세움 보정이 붙은 장면은 물체 면을 품목 모양대로 세운 것입니다. 같은 시점에서 원본과 번갈아 골라 비교할 수 있습니다.</p>
       <p class="note" id="scnote"></p></div>
     <div class="card"><h2>촬영 조건</h2><dl class="kv" id="meta"></dl></div>
     <div class="card"><h2>물체별 측정</h2><div class="tw"><table id="objs"></table></div>
@@ -222,10 +224,11 @@ function fillPanel(entry){
     ["바닥 높이 오차", "중앙값 " + f(m.floor_median_mm,1) + " mm, 90 % " + f(m.floor_p90_mm,1) + " mm"],
     ["태블릿 위치", "(" + S.cam.center.map(v => v.toFixed(0)).join(", ") + ") mm"],
     ["태블릿이 본 마커", m.tablet_markers + "개 (재투영 " + m.reproj_px + " px)"],
-    ["팔 카메라 검출", m.arm_detections + "개"], ["경계 필터", m.edge == null ? "-" : (m.edge*100).toFixed(0) + " %"]]
+    ["팔 카메라 검출", m.arm_detections + "개"], ["세움 보정", S.upright ? (S.upright.mode === "arm" ? "팔 카메라 검출 자리에 맞춤" : "밑점 위로 품목 모양대로 세움") : "없음 (원본)"], ["경계 필터", m.edge == null ? "-" : (m.edge*100).toFixed(0) + " %"]]
     .map(([k, v]) => "<dt>" + k + "</dt><dd>" + v + "</dd>").join("");
+  const UP = {}; ((S.upright || {}).objects || []).forEach(u => UP[u.id] = u);
   const rows = S.objects.map(o => { const e = o.expected || {}, name = NAMES[o.cls] || "검출에 없는 덩어리";
-    const fl = (o.flags || []).map(x => '<span class="flag">' + x + "</span>").join(" "), flags = fl ? '<tr class="fr"><td colspan=4>' + fl + "</td></tr>" : "";
+    const fl = (o.flags || []).map(x => '<span class="flag">' + x + "</span>").concat(UP[o.id] ? ['<span class="up">' + (UP[o.id].mode === "none" ? UP[o.id].note : "면 꼭대기 밀림 " + UP[o.id].lean_before_mm + " → " + UP[o.id].lean_after_mm + " mm, 깊이 점 높이 " + f(UP[o.id].height_before_mm) + " → " + f(UP[o.id].height_after_mm)) + "</span>"] : []).join(" "), flags = fl ? '<tr class="fr"><td colspan=4>' + fl + "</td></tr>" : "";
     if (!o.base_xy) return '<tr' + (fl ? ' class="hf"' : '') + '><td>' + name + "<br><small>" + (o.id || "") + "</small></td><td class=num colspan=3>-</td></tr>" + flags;
     const w = o.width_mm || {};
     return '<tr' + (fl ? ' class="hf"' : '') + '><td>' + name + "<br><small>" + (o.id || "") + '</small></td><td class=num>' + f(o.base_xy[0]) + ", " + f(o.base_xy[1]) + "</td><td class=num>" + f(o.height_depth_mm) + " / " + f(o.height_outline_mm) +

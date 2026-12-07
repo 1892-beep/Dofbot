@@ -283,6 +283,79 @@ def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, 
     return out + extra, owner.reshape(hh, ww), mask.reshape(hh, ww)
 
 
+def wall_lean(rec, o, idx, core_ok, dims=None):
+    """물체 하나의 태블릿 쪽 면이 높이에 따라 앞뒤로 밀리는 정도. (q0, m, m_t, h, n) 또는 None.
+    q = 밑점에서 태블릿 쪽으로 잰 수평 거리(mm). 면 가운데 띠의 점에 q = q0 + m z 를 맞춘다. m_t 는 품목 모양이 원래 갖는 기울기(위로 벌어지는 컵)."""
+    pm, C = rec["pm"], rec["C"]
+    B = np.asarray(o["base_xy"], float)
+    n = C[:2] - B
+    n /= np.linalg.norm(n)
+    perp = np.array([-n[1], n[0]])
+    h = o.get("height_depth_mm") or o.get("height_outline_mm")
+    if not h or h < 15.0:
+        return None
+    ci = idx[core_ok[idx]]
+    P = pm[ci]
+    q, u, z = (P[:, :2] - B).dot(n), (P[:, :2] - B).dot(perp), P[:, 2]
+    w = (o.get("width_mm") or {}).get("low") or 20.0
+    dim = (dims or DIMS).get(o.get("cls"))
+    hi = 0.55 if dim and dim[1] < dim[0] else 0.8                     # 위가 좁아지는 품목(병 목)은 몸통만 쓴다
+    band = np.isfinite(q) & (z > 0.15 * h) & (z < hi * h) & (np.abs(u - np.median(u)) < max(4.0, 0.3 * w))
+    if band.sum() < 30:
+        return None
+    m, q0, _ = robust_affine(z[band], q[band])
+    m_t = (dim[1] - dim[0]) / float(dim[2]) if dim and dim[1] > dim[0] else 0.0
+    return float(q0), float(m), float(m_t), float(h), n
+
+
+def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.0, max_shift=35.0):
+    """물체마다 태블릿 쪽 면을 세운 점군(pm 사본)과 물체별 기록. 측정값(measure)은 바꾸지 않는다.
+
+    단안 깊이는 바닥에만 눈금을 맞췄으므로 물체 면이 태블릿 시선 방향으로 밀려 기울어 보인다. 점을 자기 시선을 따라 옮겨 고친다(옮김량은 높이에 비례, 밑점은 그대로).
+      mode "vertical": 면이 밑점 위로 품목 모양대로 서 있다고 본다(컵은 위로 벌어짐, 나머지는 수직).
+      mode "arm":      꼭대기에서 면이 팔 카메라 검출 자리(det_xy) + 품목 반지름에 오게 한다. 두 카메라의 위치 차이가 pos_tol 을 넘거나 검출이 없으면 vertical 로 한다.
+    실제로 기운 물체도 세워지므로 형상 확인용이다."""
+    ww, hh, pm, dm, C = rec["ww"], rec["hh"], rec["pm"], rec["dm"], rec["C"]
+    core_ok = ~edge_mask(rec["z"], hh, ww, edge) if edge > 0 else np.ones(len(pm), bool)
+    own = owner.reshape(-1)
+    out, info = pm.copy(), []
+    dims = dims or DIMS
+    for k, o in enumerate(objs):
+        if "base_xy" not in o:
+            continue
+        if not o.get("cls"):                                          # 검출에 없는 덩어리(팔 등)는 모양을 모르므로 그대로 둔다
+            info.append({"id": o.get("id"), "mode": "none", "note": "검출에 없는 덩어리라 세우지 않음"})
+            continue
+        idx = np.nonzero(own == k)[0]
+        fit = wall_lean(rec, o, idx, core_ok, dims) if len(idx) else None
+        if fit is None:
+            info.append({"id": o.get("id"), "mode": "none", "note": "면의 점이 모자라 세우지 않음"})
+            continue
+        q0, m, m_t, h, n = fit
+        top = (m_t - m) * h                                           # 꼭대기에서 옮길 수평 거리 (태블릿 쪽 +)
+        used = "vertical"
+        dim = dims.get(o.get("cls"))
+        if mode == "arm" and o.get("det_xy") and dim and (o.get("center_offset_mm") or 0.0) <= pos_tol:
+            top += (np.asarray(o["det_xy"], float) - np.asarray(o["base_xy"], float)).dot(n) + dim[0] - q0
+            used = "arm"
+        note = ""
+        if abs(top) > max_shift:
+            top, note = float(np.sign(top) * max_shift), "옮김량이 커서 %d mm 로 제한" % max_shift
+        den = dm[idx, :2].dot(n)
+        tfrac = np.clip(pm[idx, 2] / h, 0.0, 1.15)
+        dz = np.where(np.abs(den) > 1e-6, top * tfrac / np.where(np.abs(den) > 1e-6, den, 1.0), 0.0)
+        good = np.isfinite(dz) & np.isfinite(pm[idx, 2])
+        out[idx[good]] = pm[idx[good]] + dm[idx[good]] * dz[good, None]
+        rec2 = dict(rec, pm=out)
+        after = wall_lean(rec2, o, idx, core_ok, dims)
+        ci = idx[core_ok[idx]]
+        r1 = lambda x: round(float(x), 1)
+        info.append({"id": o.get("id"), "mode": used, "lean_before_mm": r1((m - m_t) * h), "tilt_before_deg": r1(np.degrees(np.arctan(m - m_t))),
+                     "shift_top_mm": r1(top), "lean_after_mm": None if after is None else r1((after[1] - after[2]) * h),
+                     "height_before_mm": o.get("height_depth_mm"), "height_after_mm": r1(np.percentile(out[ci, 2], 99)) if len(ci) >= 20 else None, "note": note})
+    return out, info
+
+
 def draw_objects(img, rec, objs, owner):
     """원본 사진 위에 물체별 윤곽과 이름·치수를 그린 그림 (작업 해상도). owner 는 measure 가 준 화소 → 물체 번호."""
     ww, hh = rec["ww"], rec["hh"]

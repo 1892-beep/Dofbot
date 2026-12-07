@@ -115,6 +115,8 @@ def main():
     ap.add_argument("--objects", type=float, nargs=4, default=[-235, 235, 90, 430], metavar=("X0", "X1", "Y0", "Y1"), help="물체를 찾는 매트 영역 mm")
     ap.add_argument("--detections", default=None, help="팔 카메라 검출 목록 JSON [{id, cls, mat:[X,Y]}] (기본: 폴더의 detections.json 이 있으면 씀)")
     ap.add_argument("--edge", type=float, default=0.02, help="이웃 화소와 깊이가 이 비율 넘게 다르면 경계로 보고 버림 (0 이면 끔)")
+    ap.add_argument("--upright", choices=["off", "vertical", "arm"], default="off",
+                    help="물체 면을 세운 점군을 따로 저장(꼬리표 뒤에 _up 또는 _uparm). vertical: 밑점 위로 품목 모양대로, arm: 꼭대기를 팔 카메라 검출 자리에 맞춤. 측정값은 그대로")
     ap.add_argument("--pred", default=None, help="저장해 둔 모델 출력(depth_pred_*.npy)을 다시 씀: 모델 없이 뒤 단계만 다시 계산")
     ap.add_argument("--tag", default=None, help="출력 파일 이름에 붙일 꼬리표 (기본: 모델 이름의 Small/Base/Large, fake)")
     ap.add_argument("--fake", action="store_true", help="모델 없이 바닥 평면에서 만든 가짜 깊이로 계산 경로 시험")
@@ -171,6 +173,14 @@ def main():
                (" | 기준 높이 %.0f·폭 %.0f, 보이는 비율 %.2f" % (o["expected"]["height_mm"], o["expected"]["width_low_mm"], o["visible_ratio"])) if o.get("expected") else "",
                (" | " + "; ".join(o["flags"])) if o.get("flags") else ""))
     cv2.imwrite(os.path.join(folder, "depth_objects_%s.png" % tag), G.draw_objects(img, rec3, objs, owner))
+    if args.upright != "off":
+        pm, up = G.upright(rec3, objs, owner, mode=args.upright, edge=args.edge if args.edge > 0 else 0.02)
+        summary["upright"] = {"mode": args.upright, "objects": up}
+        tag += "_up" if args.upright == "vertical" else "_uparm"
+        log("세움 보정(%s): 꼭대기에서 면이 밀린 거리 → 옮긴 거리 → 남은 거리 mm, 깊이 점 높이" % args.upright)
+        for q in up:
+            log("  %s: %s" % (q["id"], q.get("note") if q["mode"] == "none" else "[%s] 밀림 %+.1f (%+.0f°) → 옮김 %+.1f → 남음 %s | 높이 %s → %s %s"
+                % (q["mode"], q["lean_before_mm"], q["tilt_before_deg"], q["shift_top_mm"], q["lean_after_mm"], q["height_before_mm"], q["height_after_mm"], q["note"])))
 
     vx0, vx1, vy0, vy1, vz0, vz1 = args.volume
     ok = np.isfinite(pm).all(1) & (pm[:, 0] > vx0) & (pm[:, 0] < vx1) & (pm[:, 1] > vy0) & (pm[:, 1] < vy1) & (pm[:, 2] > vz0) & (pm[:, 2] < vz1)
