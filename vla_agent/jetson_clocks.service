@@ -1,0 +1,17 @@
+# 부팅 때 jetson_clocks 를 한 번 실행해 CPU·GPU·EMC 클록을 최대로 고정한다 (2026-12-07, vla_agent 시연용).
+# 설치 (sudo 필요):
+#   sudo cp ~/src/vla_agent/jetson_clocks.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now jetson_clocks.service
+# 확인: systemctl status jetson_clocks ; cat /sys/devices/gpu.0/devfreq/57000000.gpu/cur_freq  (921600000 이면 최대)
+# 해제: sudo systemctl disable --now jetson_clocks.service ; sudo jetson_clocks --restore 는 저장해 둔 값이 있을 때만
+[Unit]
+Description=Jetson clocks to max (jetson_clocks) for DOFBOT demo
+After=nvpmodel.service
+Wants=nvpmodel.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/jetson_clocks
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

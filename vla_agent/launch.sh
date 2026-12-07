@@ -113,7 +113,11 @@ for port in LS.OLLAMA_PORTS:
 if not up:
     print("  [주의] Ollama 가 닿지 않습니다 (11435 터널 / 11434 로컬). Claude 키도 없으면 규칙 파서만 씁니다." if not key else "  [확인] Ollama 없음 → Claude 를 씁니다")
 PY
-    # 5) 마이크 (음성 입력은 선택)
+    # 5) 클록: jetson_clocks 가 적용됐나 (GPU 최대 921.6 MHz). 아니면 안내만 (sudo 가 필요해 여기서 켜지 않는다)
+    local gmax gcur
+    gmax=$(cat /sys/devices/gpu.0/devfreq/57000000.gpu/max_freq 2>/dev/null); gcur=$(cat /sys/devices/gpu.0/devfreq/57000000.gpu/cur_freq 2>/dev/null)
+    if [ -n "$gmax" ] && [ "$gcur" = "$gmax" ]; then ok "클록 최대 (GPU $((gcur/1000000)) MHz)"; else warn "GPU 클록 $((${gcur:-0}/1000000)) MHz (최대 $((${gmax:-0}/1000000))). 'sudo jetson_clocks' 또는 jetson_clocks.service 등록"; fi
+    # 6) 마이크 (음성 입력은 선택)
     if arecord -l 2>/dev/null | grep -q "^card"; then ok "녹음 장치: $(arecord -l 2>/dev/null | grep '^card' | head -1 | cut -c1-60)"; else warn "녹음 장치 없음 (음성 입력은 쓸 수 없음)"; fi
     say "== 점검 끝: 문제 $FAIL, 주의 $WARN =="
 }

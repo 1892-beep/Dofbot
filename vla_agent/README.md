@@ -61,6 +61,10 @@ python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 a
 - 예열: Ollama 가 닿으면 모델을 `keep_alive` 2시간으로 미리 올린다. `agent_ui` 는 시작하면서 YOLO 엔진을 열고 LLM 을 한 번 부르고 기구학 계획을 한 번 돌린다(`Agent.warmup(llm=False)`, 팔 통신 없음).
 - 팔은 사람이 '팔 연결'을 누르고 확인하기 전에는 통신하지 않는다. 바로가기로 켰다고 움직이지 않는다.
 - `agent_ui` 가 오류로 끝나면 터미널을 닫지 않고 Enter 를 기다린다.
+- 클록: 점검에서 GPU 클록이 최대(921.6 MHz)가 아니면 알린다. 부팅 때 자동으로 켜려면 `jetson_clocks.service` 를 등록한다(sudo 필요):
+  `sudo cp ~/src/vla_agent/jetson_clocks.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now jetson_clocks.service`
+- 끊김 진단: 화면 갱신이 예약보다 150 ms 넘게 늦으면 기록 칸에 `[진단] 화면 갱신이 최대 N ms 늦음` 이 10초 단위로 남는다(2026-12-07).
+  2026-12-07 측정: 앱이 뜬 뒤 남은 메모리 약 100 MB·zram 스왑 사용, 앱 CPU 100~120 %(카메라 MJPEG 디코딩·미리보기 추론 4 Hz·마커 자세 갱신 1 Hz), VS Code 원격 서버+Claude 가 약 740 MB. 시연 때는 원격 세션을 끊고 `jetson_clocks` 를 켠다.
 
 ### 집기 순서·집게 열림·놓기 높이 (2026-12-07)
 

@@ -741,6 +741,17 @@ class AgentUI(object):
 
     def poll_camera(self):
         started = time.monotonic()
+        # 화면 끊김 진단(2026-12-07): 예약한 시각보다 얼마나 늦게 불렸는지 재서 10초마다 최대 지연이 150 ms 를 넘으면 기록에 남긴다
+        due = getattr(self, "_cam_due", None)
+        if due is not None:
+            late = (started - due) * 1000.0
+            self._cam_late = max(getattr(self, "_cam_late", 0.0), late)
+            if started - getattr(self, "_cam_late_t", started) > 10.0:
+                if self._cam_late > 150:
+                    self.log("[진단] 화면 갱신이 최대 %.0f ms 늦음 (10초 동안). 검출 스레드·메모리 부족이 원인일 수 있음" % self._cam_late)
+                self._cam_late, self._cam_late_t = 0.0, started
+            elif not hasattr(self, "_cam_late_t"):
+                self._cam_late_t = started
         frame, count, status, fps = self.ag.camera.latest()
         if frame is not None and count != self.cam_count:
             self.cam_count = count
@@ -750,7 +761,9 @@ class AgentUI(object):
         v = self.ag.vision
         self.cam_text.set("%s · %.1f fps · 검출 %d개 (%.0f ms)%s" % (status, fps, len(v.items), v.ms, "" if v.error is None else " · 모델 오류"))
         spent = int((time.monotonic() - started) * 1000)
-        self.root.after(max(15, int(1000 / self.args.view_fps) - spent), self.poll_camera)
+        wait = max(15, int(1000 / self.args.view_fps) - spent)
+        self._cam_due = time.monotonic() + wait / 1000.0
+        self.root.after(wait, self.poll_camera)
 
     # ---------------------------------------------------------------- 이벤트
     def poll_events(self):
