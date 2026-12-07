@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-07
+- 추가: `vla_agent/cell_test.py` 칸 P1~P6 집기 정확도 시험 스크립트. 칸마다 규칙 파서 명령("Pn 물체를 왼쪽/오른쪽에")을 Agent.run_command 로 실행해 검출 좌표·칸 중심 오차·집기 결과·집게 각도·확인을 표와 `runs/cell_test_*.csv` 로 남긴다. 가상 장면 6칸(건전지·지우개·원목큐브·탁구공·비타500·종이컵) 모두 ok, 오차 1 mm 이내. 실물 미시험.
 - 변경: `vla_agent/planner.py` 계획 단계 상한 `MAX_STEPS` 8→12 (한 번에 옮기는 물체 4개→6개). LLM 프롬프트·검증기(공유 상수)·README·selftest(14단계 거부 사례) 갱신. 규칙 파서 6개 ok, 7개 거부 확인. 시간 예산(180초, 물체당 30초 추정)은 그대로라 6개면 예산을 끝까지 쓴다.
 - 추가: `vla_agent/jetson_clocks.service` 부팅 때 `jetson_clocks` 를 켜는 systemd 단위(설치는 sudo 로 사용자가). `launch.sh` 사전 점검에 GPU 클록이 최대인지 항목 추가. 실측: jetson_clocks 뒤 GPU 691→921 MHz, 앱 CPU 120→100 %.
 - 추가: `vla_agent/agent_ui.py` 화면 갱신 지연 진단(10초 최대 지연 150 ms 초과 시 기록). 미시험(다음 실행부터).
