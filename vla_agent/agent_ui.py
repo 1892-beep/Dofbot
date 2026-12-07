@@ -332,6 +332,7 @@ class AgentUI(object):
         kw = dict(bg=BG, fg=TEXT, selectcolor=PANEL, activebackground=BG, activeforeground=TEXT, font=f(9))
         tk.Checkbutton(row, text="스테레오 스캔(높이 맵, 약 30초 추가)", variable=self.var_stereo, **kw).pack(side="left")
         ch = self.ag.cfg.get("chat") or {}
+        self.ask_arm = not (self.args.no_ask or ch.get("ask_arm", True) is False)   # 실제 팔 확인 창(연결·관측·보내기·실행)을 띄울지
         self.var_confirm = tk.BooleanVar(value=bool(self.args.confirm or ch.get("confirm")))
         self.worker.chat.confirm = bool(self.var_confirm.get())      # --confirm 이 체크 칸만 켜고 대화 세션에는 안 들어가던 오류(2026-12-07)
         tk.Checkbutton(row, text="계획 확인 후 실행", variable=self.var_confirm, command=self.on_confirm, **kw).pack(side="left", padx=(8, 0))
@@ -401,6 +402,9 @@ class AgentUI(object):
 
     def confirm(self, title, text):
         if self.ag.mode != "execute" or self.auto:
+            return True
+        if not self.ask_arm:                                 # chat.ask_arm false / --no-ask: 확인 창 없이 바로 (사용자 요청 2026-12-07)
+            self.log("%s: 확인 창 생략 (ask_arm 끔). %s" % (title, text.split("\n")[0]))
             return True
         from tkinter import messagebox
         return messagebox.askokcancel(title, text, parent=self.root, icon="warning")
@@ -938,6 +942,7 @@ def main():
     p.add_argument("--camera", default="/dev/video0")
     p.add_argument("--no-ime", action="store_true", help="내장 한글 조합기를 끈다 (ibus-hangul 등 시스템 입력기를 쓸 때)")
     p.add_argument("--confirm", action="store_true", help="계획을 말한 뒤 대화로 '네' 를 받아야 움직인다 (agent_config.json chat.confirm 과 같음)")
+    p.add_argument("--no-ask", action="store_true", help="실제 팔에서 '팔 주변을 확인했습니까?' 확인 창을 띄우지 않는다 (agent_config.json chat.ask_arm false 와 같음)")
     p.add_argument("--config", default=A.CONFIG_PATH)
     p.add_argument("--scene", default=None, help="--sim 장면: 이름 또는 이름:X:Y 를 쉼표로")
     p.add_argument("--sim-fast", type=float, default=4.0)

@@ -157,6 +157,7 @@ Ollama qwen2.5:3b 는 호출당 7~55초가 걸리고 칸·history 를 잘 못 �
   - `http`: OpenAI 호환 `/v1/audio/transcriptions`(multipart `file`·`model`·`language`). Windows PC 의 faster-whisper 서버 등을 Ollama 처럼 SSH 터널로 묶어 쓸 수 있다. 키는 환경 변수 `DOFBOT_STT_KEY`.
   - `cmd`: `stt_cmd` 의 `{wav}` 를 바꿔 실행하고 표준 출력을 쓴다(whisper.cpp 등). `vosk`: 설치돼 있으면 로컬 모델 폴더.
 - 화면의 '마이크' 단추: 누르면 녹음(최대 `max_s` 초), 다시 누르면 끝내고 인식한 글을 입력 칸에 넣는다(`auto_send` 면 바로 보냄). `voice.enabled` 가 false 면 안내만 한다.
+- 실제 팔의 확인 창(연결·관측·보내기 때 "팔 주변을 확인했습니까?")은 `chat.ask_arm`(기본 true) 또는 `--no-ask` 로 끈다. 2026-12-07 사용자 요청으로 `agent_config.json` 은 false 다. 끄면 로그에 "확인 창 생략" 을 남기고 바로 진행하므로 **보내기 전에 팔 주변을 사람이 확인한다.**
 - **Windows 받아쓰기로 보내기 (2026-12-07, 권장)**: Jetson 에 STT 를 두지 않고 Windows 11 의 받아쓰기(Win + H)가 만든 글을 SSH 로 Jetson 의 받은편지함 `runs/voice_inbox.txt` 에 한 줄(base64)씩 붙인다. `agent_ui` 가 1초마다 읽어 대화 칸에 넣고(`voice.auto_send` 면 바로 보냄), 실제 팔은 평소처럼 확인 창을 거친다. 팀 배포본 `DOFBOT_VoicePreview_Windows`(v02 preview 용)의 "Windows 받아쓰기 → SSH" 구조만 가져온 것이다.
   1. Jetson: `python3 agent_ui.py --execute` (또는 `--sim`) 를 띄워 둔다. 받은편지함은 `voice.inbox: true` 가 기본이라 따로 켤 것이 없다.
   2. Windows: `X:\src\vla_agent\Start_VoiceSend.cmd` 더블클릭 (또는 `powershell -ExecutionPolicy Bypass -File X:\src\vla_agent\voice_send.ps1`). `ssh jetson hostname` 이 되는 상태여야 한다. 이름이 안 풀리면 `-Target ubuntu@<IP>`.

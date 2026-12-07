@@ -108,8 +108,9 @@
       ]
   },
   "chat": {
-    "_설명": "대화형 명령. confirm: true 면 계획을 말한 뒤 '네' 를 받아야 구동한다(false 면 계획을 말하고 바로 구동). show_cells: 카메라 프레임에 칸(cells) 표시",
+    "_설명": "대화형 명령. confirm: true 면 계획을 말한 뒤 '네' 를 받아야 구동한다(false 면 계획을 말하고 바로 구동). ask_arm: 실제 팔에서 연결·관측·보내기 때 '팔 주변을 확인했습니까?' 창을 띄울지 (false 면 로그만 남기고 바로 진행. 2026-12-07 사용자 요청으로 false. --no-ask 와 같음). show_cells: 카메라 프레임에 칸(cells) 표시",
     "confirm": false,
+    "ask_arm": false,
     "show_cells": true
   },
   "voice": {
