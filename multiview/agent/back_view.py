@@ -121,6 +121,10 @@ def show(res):
               % (o["id"], o["base_xy"][0], o["base_xy"][1], f1(o["height_depth_mm"]), f1(o["height_outline_mm"]),
                  f1(o["width_mm"]["low"]), f1(o["width_mm"]["mid"]), f1(o["width_mm"]["top"]), o.get("visible_ratio", "-"),
                  (" | " + "; ".join(o["flags"])) if o.get("flags") else ""))
+        u = o.get("upright")
+        if u and u.get("mode") != "none":
+            print("  %-13s   세움 보정(%s): 꼭대기 밀림 %+.1f mm (%+.0f°) → 남음 %s | 깊이 점 높이 %s → %s"
+                  % ("", u["mode"], u["lean_before_mm"], u["tilt_before_deg"], f1(u.get("lean_after_mm")).strip(), f1(u.get("height_before_mm")).strip(), f1(u.get("height_after_mm")).strip()))
 
 
 def main():

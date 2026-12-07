@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-08
+- 변경: `multiview/laptop/server.py` `/measure` 응답의 물체마다 세움 보정 결과 `upright` 추가(요청 옵션 `upright`: vertical 기본 / arm / off), `multiview/agent/back_view.py` 출력에 표시. 기존 측정값은 그대로. Jetson 안의 모델 없는 서버(`--no-model`, 저장된 모델 출력)로 통신 경로 시험 통과, 노트북 서버에서는 미시험.
 - 제거·사용 중단: 손목을 90° 돌린 대체 자세를 모든 물체에서 끔(`vla_agent/grip_plan.py`·`calib/homography/pick_yolo.py` `WRIST_ALT = False`). 큐브 외에 비타500(원기둥)에 남아 있었다. 물체마다 정한 손목(sort_config roll)만 쓰고, 옆 물체가 막으면 치우거나 거부한다. 1번 축 가까이(r≈155)에서 손목 90° 로 안 풀리는 점은 이제 '갈 수 없는 위치' 로 거부된다. selftest 기대 2건 고침, 119/119.
 - 추가: `multiview/laptop/depth_geom.py` `upright()`·`wall_lean()` 점군의 물체 면 세움 보정(면의 기울기를 재어 점을 시선 방향으로 옮김, 측정값은 그대로), `depth_probe.py --upright vertical|arm`. 저장된 장면 3개: 보정 전 꼭대기 밀림 7~31 mm(약 10~13°) → vertical 은 2 mm 안, arm(팔 카메라 검출 자리에 맞춤)은 큐브 5.3·컵 3.2 mm 남음. 깊이 점 높이는 컵 79~82 → 74~76(실제 71), 세운 지우개 53 → 58(60). 웹 뷰어에 세움 보정 장면 3개 추가. 팔은 움직이지 않음.
 - 변경: 손목 270°(뒤집어 집기)인 물체는 옆 물체 때문에 열 공간이 없어도 손목을 90° 돌린 자세(서보5 180)로 바꾸지 않는다(`vla_agent/grip_plan.py` `symmetric`, `calib/homography/pick_yolo.py` `grasp_point`). 실물: 뒷줄 큐브 옆에 종이컵이 있자 180° 로 집으려다 집게가 바닥에 닿아 못 집었다. 대신 집게 열 공간을 막는 옆 물체도 잠시 치우는 대상에 넣고(`grip_plan.side_blockers`, `agent.blockers_for`), 주차 칸은 가까운 순서로 놓기 계획이 서는 칸까지 차례로 본다(`parking_cells`). 치울 칸이 없으면 이유를 말하고 거부. 가상 장면: 큐브·컵이 둘 다 대상이면 컵부터 옮기고 큐브를 270° 로 집음. selftest 119/119, sim_l4·l5 실행 통과. 실물 미시험.

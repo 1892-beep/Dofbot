@@ -13,8 +13,10 @@
 
 주소:
     GET  /health   → {"ok": true, "model", "device", "loaded", "served"}
-    POST /measure  ← {"image_jpg_b64", "calib": {"K", "dist"}, "pose": {"R", "t"}, "detections": [{"id", "cls", "mat": [X, Y]}], "options": {"size", "width", "edge", "floor", "objects"}}
+    POST /measure  ← {"image_jpg_b64", "calib": {"K", "dist"}, "pose": {"R", "t"}, "detections": [{"id", "cls", "mat": [X, Y]}], "options": {"size", "width", "edge", "floor", "objects", "upright"}}
                    → {"source": "laptop", "fallback": false, "model", "floor": {…}, "objects": [… depth_geom.measure 의 항목 …], "timing_ms": {"decode", "depth", "measure", "total"}}
+                     options.upright = "vertical"(기본) | "arm" | "off": 물체 면 세움 보정(depth_geom.upright). 물체 항목에 "upright": {mode, lean_before_mm, tilt_before_deg,
+                     shift_top_mm, lean_after_mm, height_before_mm, height_after_mm, note} 를 붙인다. 기존 측정값(높이·폭)은 바꾸지 않는다.
                    오류면 HTTP 400/500 과 {"error": "…"}
     요청에 "pred_npy_b64"(저장된 모델 출력 .npy)를 넣으면 모델을 건너뛴다(--no-model 로 띄운 시험용 서버에서도 동작. Jetson 에서 통신 경로 시험).
 Python 3.6 에서도 --no-model 로 돈다.
@@ -99,6 +101,15 @@ def measure(req):
     t0 = time.time()
     rec = G.reconstruct((w, h), K, dist, R, t, pred, int(opt.get("width", 960)), tuple(opt.get("floor", (-230, 230, 120, 400))))
     objs, owner, _ = G.measure(rec, bounds=tuple(opt.get("objects", (-235, 235, 90, 430))), edge=float(opt.get("edge", 0.02)), detections=req.get("detections") or None)
+    up_mode = opt.get("upright", "vertical")
+    if up_mode in ("vertical", "arm"):
+        _, ups = G.upright(rec, objs, owner, mode=up_mode, edge=float(opt.get("edge", 0.02)))
+        by = dict((u["id"], u) for u in ups)
+        for o in objs:
+            if o.get("id") in by:
+                o["upright"] = dict((k, v) for k, v in by[o["id"]].items() if k != "id")
+    else:
+        up_mode = "off"
     tm["measure"] = int((time.time() - t0) * 1000)
     if STATE["save"]:
         try:
@@ -110,7 +121,7 @@ def measure(req):
         except Exception as e:
             log("저장 실패(무시): %s" % e)
     tm["total"] = int((time.time() - t_all) * 1000)
-    return {"source": "laptop", "fallback": False, "model": model, "floor": rec["floor"], "objects": objs, "timing_ms": tm}
+    return {"source": "laptop", "fallback": False, "model": model, "floor": rec["floor"], "upright": up_mode, "objects": objs, "timing_ms": tm}
 
 
 class Handler(BaseHTTPRequestHandler):
