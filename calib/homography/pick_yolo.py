@@ -63,8 +63,9 @@ OBJ = {
     #   wood_cube 실제 팔 보정 (2026-12-07 실측, 가까운 줄): 15 mm 더 뻗고 20 mm 더 아래(쥐는 면 가운데 z 18 → -2, 끝 -12)에서 잡아야 함.
     #   실물 끝이 모델보다 약 20 mm 높게 오는 것이라 모델 높이로는 바닥 아래가 되므로 floor_mm 로 그 물체를 계획할 때만 바닥 검사 하한을 낮춘다
     #   (floor_push). 병·컵도 같은 방향(아래)이라 본래는 dofbot_arm.CORR_Z 를 다시 맞춰야 하며, 터치 시험을 다시 하면 이 값들을 공통 보정으로 옮긴다.
+    #   2차 실측: 가까운 줄(r 195)에서는 15 mm 덜 뻗어야 함 → dr_by_r=[[195,0],[265,15]] (먼 줄 +15 유지).
     "wood_cube":     dict(h=30, z=18, close=139, box="left", roll=0, safe=80, drop=95, ref="box", L=30.0, W=30.0,
-                          dr_by_r=[[195.0, 15.0], [265.0, 15.0]], z_by_r=[[195.0, -2.0], [265.0, -2.0]], floor_mm=-15.0),
+                          dr_by_r=[[195.0, 0.0], [265.0, 15.0]], z_by_r=[[195.0, -2.0], [265.0, -2.0]], floor_mm=-15.0),
     # 건전지 (AA Ø14, 몸체 48 + 극 1): **세워 둔다** (2026-12-04 실물 영상·스테레오 높이 48). 세운 원기둥 단면으로 맞춘다.
     #   2026-12-04 한때 누운 모델(ref="lying", 아래 fit_lying)로 뒀다가 실물이 세워져 있어 되돌렸다. 눕혀 쓰려면 ref="lying", r=7, len=49 로.
     #   battery·eraser: 큐브와 같은 실제 팔 보정 (2026-12-07 사용자 지정) - 15 mm 더 뻗고 20 mm 더 아래, floor_mm -15.
@@ -73,8 +74,10 @@ OBJ = {
                           dr_by_r=[[195.0, 15.0], [265.0, 15.0]], z_by_r=[[195.0, 4.0], [265.0, 4.0]], floor_mm=-15.0),
     "eraser":        dict(h=11, z=15, close=168, box="left", roll=0, safe=80, drop=95, ref="box", L=60.0, W=19.5,
                           dr_by_r=[[195.0, 15.0], [265.0, 15.0]], z_by_r=[[195.0, -5.0], [265.0, -5.0]], floor_mm=-15.0),
+    #   pingpong_ball 실제 팔 보정 (2026-12-07, 큐브와 같은 값): 가까운 줄 0 / 먼 줄 +15 mm, 20 mm 아래(dz_by_r = 집는 높이에 더하는 값이라 찌그러진 공의 z 15 도 같이 내려감).
     "pingpong_ball": dict(h=39, z=20, close=122, box="left", roll=0, safe=80, drop=95, ref="fit", r=19.5, r_top=19.5,
-                          profile=[(z, math.sqrt(max(0.0, 19.5 ** 2 - (z - 19.5) ** 2))) for z in range(0, 40, 3)] + [(39, 0.0)]),
+                          profile=[(z, math.sqrt(max(0.0, 19.5 ** 2 - (z - 19.5) ** 2))) for z in range(0, 40, 3)] + [(39, 0.0)],
+                          dr_by_r=[[195.0, 0.0], [265.0, 15.0]], dz_by_r=[[195.0, -20.0], [265.0, -20.0]], floor_mm=-15.0),
     # 비타500 (141 mm, 103 g): 병목(Ø26, 뚜껑 턱 바로 아래)을 잡는다. 몸통(Ø45)은 고무 패드와 곡면의 접촉이 작아 불안정했음 (2026-11-23).
     #   z 112 = 그리퍼 끝 높이. 쥐는 면 가운데가 끝에서 5 mm 위라 약 117 mm, 뚜껑 턱(약 125 mm) 아래 목에 걸린다
     #   close 156 = contract 의 목 150 보다 6° 더 (약 3 mm 더 조임, 더 세게). 병이 끝 아래로 112 mm 매달리므로 이동 높이 185(미끄러짐 15 mm 여유), 놓기 160
@@ -189,11 +192,13 @@ def interp_by_r(tab, r):
 
 
 def spec_for(spec, x, y):
-    """실제 팔 보정이 켜져 있고 spec 에 z_by_r([[r, z], ...]) 이 있으면 1번 축 거리 r 에 따라 집는 높이 z 를 보간한 spec 사본을 돌려준다. 아니면 spec 그대로."""
-    tab = spec.get("z_by_r")
-    if not tab or not arm_corr_on():
+    """실제 팔 보정이 켜져 있고 spec 에 z_by_r([[r, z], ...], 절대 높이) 또는 dz_by_r([[r, dz], ...], 집는 높이에 더함) 이 있으면
+    1번 축 거리 r 에 따라 집는 높이 z 를 보간한 spec 사본을 돌려준다. 아니면 spec 그대로."""
+    tab, dtab = spec.get("z_by_r"), spec.get("dz_by_r")
+    if not (tab or dtab) or not arm_corr_on():
         return spec
-    z = interp_by_r(tab, math.hypot(x, y))
+    r = math.hypot(x, y)
+    z = interp_by_r(tab, r) if tab else float(spec["z"]) + interp_by_r(dtab, r)
     out = dict(spec)
     out["z"] = round(z, 1)
     out["z_base"] = spec["z"]

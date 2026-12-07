@@ -607,7 +607,13 @@ def test_arm_corr(cfg):
     check("지우개(비대칭)는 손목을 돌리지 않음", P.grasp_point(155.0, 2.0, er) is None and er["roll"] == 0)
     check("건전지·지우개 보정: 큐브와 같은 +15·-20", P.OBJ["battery"]["z_by_r"][0][1] == 4.0 and P.OBJ["eraser"]["z_by_r"][0][1] == -5.0 and P.OBJ["battery"]["floor_mm"] == -15.0)
     check("큐브 보정: z -2·+15 mm, floor_mm 로 계획 중에만 바닥 하한 -15, 뒤에 복구", cs["z"] == -2.0 and low == -15.0 and P.Z_FLOOR == 5.0 and P.arm.WORKSPACE["z"][0] == 5
-          and not bad and P.interp_by_r(cube_s["dr_by_r"], 230) == 15, (cs["z"], low, bad))
+          and not bad and P.interp_by_r(cube_s["dr_by_r"], 195) == 0 and P.interp_by_r(cube_s["dr_by_r"], 265) == 15, (cs["z"], low, bad))
+    ball = dict(P.OBJ["pingpong_ball"], box="left")
+    dent = dict(ball, z=15)
+    P.ARM_CORR = True
+    bz = (P.spec_for(ball, 195.0, 0.0)["z"], P.spec_for(dent, 265.0, 0.0)["z"])
+    P.ARM_CORR = None
+    check("탁구공 보정: dz_by_r -20 (정상 20→0, 찌그러진 15→-5), 반경 가까운 줄 0·먼 줄 +15", bz == (0.0, -5.0) and P.interp_by_r(ball["dr_by_r"], 265) == 15 and ball["floor_mm"] == -15.0, bz)
     P.ARM_CORR = True
     zs = [P.spec_for(spec, r, 0.0)["z"] for r in (190.0, 195.0, 230.0, 265.0, 300.0)]
     P.ARM_CORR = None
