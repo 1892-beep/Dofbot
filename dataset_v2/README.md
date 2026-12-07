@@ -85,6 +85,7 @@ python3 export_dataset.py --copy --out ~/dofbot_dataset/v2/colab && cd ~/dofbot_
 ## 원목 보충 촬영 (`plan_config_wood.yaml`, S41~S42)
 
 **상태(2026-12-06):** S41 은 20장 찍었으나 17장이 review 로 남아 학습에 쓰이지 않았고(틀린 자동 박스 있음), S42 는 찍지 않았다. 2차 계획(S51~, 아래 항목)으로 대신한다. S41 을 살리려면 `label_editor.py --session S41 --review` 로 전부 검수한다.
+**2026-12-07:** 내보내기는 `export_dataset.py --exclude-session S41` 로 S41 을 ok 장면까지 통째로 뺀다(사용자 결정).
 
 v2 본편(S21~S33)에는 원목큐브(1)·원목큐브_얼룩(9)이 실물이 없어 0개였고, 아래 보조 사진(휴대폰)만으로 학습했다. 실물(한 변 30 mm)이 생겨
 Jetson 카메라·관측 자세·같은 배경으로 다른 10종과 섞어 찍는다. 조명 2가지(형광등, 시연 조명), 세션당 20장 = 40장, 계획 박스 168개
