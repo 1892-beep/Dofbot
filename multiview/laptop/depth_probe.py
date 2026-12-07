@@ -50,7 +50,7 @@ def load_frame(folder):
     return img, K, dist, R, t, rec
 
 
-def predict(img, model, log):
+def predict(img, model, log, size=518):
     import torch
     from PIL import Image
     from transformers import AutoImageProcessor, AutoModelForDepthEstimation
@@ -61,7 +61,8 @@ def predict(img, model, log):
     net.to(dev)
     t_load = time.time() - t0
     t0 = time.time()
-    inp = proc(images=Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)), return_tensors="pt").to(dev)
+    S = int(round(size / 14.0)) * 14
+    inp = proc(images=Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)), return_tensors="pt", size={"height": S, "width": S}).to(dev)
     with torch.no_grad():
         out = net(**inp).predicted_depth
     p = out.squeeze().float().cpu().numpy()
@@ -107,6 +108,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("folder", nargs="?", default=None)
     ap.add_argument("--model", default="depth-anything/Depth-Anything-V2-Small-hf")
+    ap.add_argument("--size", type=int, default=518, help="모델 입력의 짧은 변 화소 (서버 기본은 406)")
     ap.add_argument("--width", type=int, default=960, help="점군을 만드는 해상도(가로)")
     ap.add_argument("--floor", type=float, nargs=4, default=[-230, 230, 120, 400], metavar=("X0", "X1", "Y0", "Y1"), help="바닥 맞춤에 쓰는 매트 영역 mm")
     ap.add_argument("--volume", type=float, nargs=6, default=[-260, 260, 60, 440, -30, 260], help="점군으로 남기는 범위 X0 X1 Y0 Y1 Z0 Z1 mm")
@@ -139,7 +141,7 @@ def main():
         pr = np.load(args.pred if os.path.exists(args.pred) else os.path.join(folder, args.pred)).astype(np.float32)
         log("저장된 모델 출력 사용: %s (%dx%d)" % (args.pred, pr.shape[1], pr.shape[0]))
     else:
-        pr, timing = predict(img, args.model, log)
+        pr, timing = predict(img, args.model, log, args.size)
         np.save(os.path.join(folder, "depth_pred_%s.npy" % tag), pr.astype(np.float32))      # 뒤 단계만 다시 돌릴 수 있게 (Jetson 에서도)
     t0 = time.time()
     rec3 = G.reconstruct((w, h), K, dist, R, t, pr, ww, args.floor)

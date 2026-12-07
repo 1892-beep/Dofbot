@@ -13,7 +13,7 @@
 
 주소:
     GET  /health   → {"ok": true, "model", "device", "loaded", "served"}
-    POST /measure  ← {"image_jpg_b64", "calib": {"K", "dist"}, "pose": {"R", "t"}, "detections": [{"id", "cls", "mat": [X, Y]}], "options": {"width", "edge", "floor", "objects"}}
+    POST /measure  ← {"image_jpg_b64", "calib": {"K", "dist"}, "pose": {"R", "t"}, "detections": [{"id", "cls", "mat": [X, Y]}], "options": {"size", "width", "edge", "floor", "objects"}}
                    → {"source": "laptop", "fallback": false, "model", "floor": {…}, "objects": [… depth_geom.measure 의 항목 …], "timing_ms": {"decode", "depth", "measure", "total"}}
                    오류면 HTTP 400/500 과 {"error": "…"}
     요청에 "pred_npy_b64"(저장된 모델 출력 .npy)를 넣으면 모델을 건너뛴다(--no-model 로 띄운 시험용 서버에서도 동작. Jetson 에서 통신 경로 시험).
@@ -42,7 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import depth_geom as G      # noqa: E402
 
-STATE = {"model": None, "device": None, "proc": None, "net": None, "served": 0, "save": None}
+STATE = {"model": None, "device": None, "proc": None, "net": None, "served": 0, "save": None, "size": 406}
 LOCK = threading.Lock()                               # 추론은 한 번에 하나
 
 
@@ -61,10 +61,12 @@ def load_model(name):
     log("모델 %s (%s) 적재 %.1f초" % (name, dev, time.time() - t0))
 
 
-def predict(img):
+def predict(img, size=None):
+    """size = 모델 입력의 짧은 변(화소, 14 의 배수로 맞춤). 계산량은 화소 수에 비례한다."""
     import torch
     from PIL import Image
-    inp = STATE["proc"](images=Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)), return_tensors="pt").to(STATE["device"])
+    S = int(round(float(size or STATE["size"]) / 14.0)) * 14
+    inp = STATE["proc"](images=Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)), return_tensors="pt", size={"height": S, "width": S}).to(STATE["device"])
     with torch.no_grad():
         out = STATE["net"](**inp).predicted_depth
     return out.squeeze().float().cpu().numpy()
@@ -91,7 +93,7 @@ def measure(req):
     elif STATE["net"] is None:
         raise ValueError("모델 없이 띄운 서버입니다 (pred_npy_b64 가 필요)")
     else:
-        pred = predict(img)
+        pred = predict(img, opt.get("size"))
         model = STATE["model"]
     tm["depth"] = int((time.time() - t0) * 1000)
     t0 = time.time()
@@ -125,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.split("?")[0] == "/health":
-            self._send(200, {"ok": True, "model": STATE["model"], "device": STATE["device"], "loaded": STATE["net"] is not None, "served": STATE["served"]})
+            self._send(200, {"ok": True, "model": STATE["model"], "device": STATE["device"], "size": STATE["size"], "loaded": STATE["net"] is not None, "served": STATE["served"]})
         else:
             self._send(404, {"error": "없는 주소"})
 
@@ -162,14 +164,15 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="기본은 이 PC 안에서만(SSH 역터널용). 같은 망에서 직접 받으려면 0.0.0.0")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--model", default="depth-anything/Depth-Anything-V2-Base-hf")
+    ap.add_argument("--size", type=int, default=406, help="모델 입력의 짧은 변 화소 (기본 406: 2026-12-08 노트북 측정에서 518 과 치수가 같고 추론 4.8 → 2.5초. 322 부터는 가는 물체가 틀림)")
     ap.add_argument("--no-model", action="store_true", help="모델 없이 띄움 (pred_npy_b64 가 든 요청만 처리. 통신 경로 시험용)")
     ap.add_argument("--save", default=None, help="요청마다 사진·윤곽 그림·결과를 이 폴더에 남김")
     args = ap.parse_args()
-    STATE["save"] = args.save
+    STATE["save"], STATE["size"] = args.save, args.size
     if not args.no_model:
         load_model(args.model)
         predict(np.zeros((270, 480, 3), np.uint8))    # 첫 추론은 느리다: 미리 한 번
-        log("예열 끝")
+        log("예열 끝 (모델 입력 짧은 변 %d)" % args.size)
     srv = Server((args.host, args.port), Handler)
     log("기다리는 중: http://%s:%d  (/health, /measure)  Ctrl+C 로 끝" % (args.host, args.port))
     try:
