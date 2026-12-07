@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1: 받아쓰기(Win + H)로 만든 글을 SSH 로 Jetson 의 받은편지함(~/src/vla_agent/runs/voice_inbox.txt)에 넣는다.
+﻿# Windows PowerShell 5.1: 받아쓰기(Win + H)로 만든 글을 SSH 로 Jetson 의 받은편지함(~/src/vla_agent/runs/voice_inbox.txt)에 넣는다.
 # Jetson 에서 agent_ui 가 1초마다 그 파일을 읽어 대화 칸에 넣는다 (agent_config.json voice.auto_send 가 true 면 바로 보냄).
 # 음성 인식은 Windows 가 하므로 Jetson 에 STT 가 필요 없다. 팔은 agent_ui 의 확인 창을 거쳐야 움직인다.
 # 사용법:  powershell -ExecutionPolicy Bypass -File X:\src\vla_agent\voice_send.ps1   (또는 Start_VoiceSend.cmd)
