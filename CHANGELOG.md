@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-07
+- 변경: `pick_yolo.py` vita500 `theta_gain=0.22`. 마커 18·19 모두 그리퍼가 병 중심보다 안쪽(1번 축 회전 부족) 2~3° 로 확인돼 방향각을 1.22 배 한다.
 - 수정: `pick_yolo.py` vita500 의 실제 팔 보정 방향을 뒤집음. 실측은 먼 줄에서 병목보다 15~18 mm **더 뻗은** 것이었다(앞 기록은 "모자람" 으로 잘못 적음) → `reach=(217, -0.33)`(r 217 밖에서 덜 뻗음, 먼 줄 약 -21). 방향각 2~3° 는 방향이 확인되지 않아 `theta_gain` 0 으로 둠.
 - 추가(잠정): `calib/homography/pick_yolo.py` 실제 팔일 때만 쓰는 높은 집기 보정 `ARM_CORR`(물체별 `reach`·`theta_gain`). grasp_tune 실측(마커 18·19 의 비타500): off 18 을 더하고도 반경 15~18 mm 모자라고 1번 축 방향이 양쪽 모두 2~3° 안쪽 → vita500 에 `reach=(217, 0.33)`(r 217 밖에서 33 % 더 뻗음), `theta_gain=0.22`. 보정한 점이 작업 영역 밖이면 20 % 씩 줄여 닿는 점을 쓴다(마커 19 는 80 %). 가상 장면(Arm_Lib 없음)은 자동으로 끔. 큐브(낮은 집기) 측정이 모이면 공통 처짐 보정으로 옮길 것. selftest 98/98.
 - 추가: 음성 명령 받은편지함. `vla_agent/voice_input.py` `Inbox`(runs/voice_inbox.txt 의 새 줄을 base64/평문으로 읽음, 시작 때 파일 끝부터)·`--send`, `agent_ui.py` 가 1초마다 읽어 대화 칸에 넣음(`voice.auto_send` 면 바로 보냄, 팔이 바쁘면 다음에), `agent_config.json` `voice.inbox`·`inbox_path`. Windows 쪽 `voice_send.ps1`·`Start_VoiceSend.cmd`: 받아쓰기(Win + H)한 글을 ssh 로 base64 한 줄 붙임. 팀 배포본 DOFBOT_VoicePreview_Windows(v02 preview 용)의 "Windows 받아쓰기 → SSH" 구조만 가져와 Jetson 에 STT 없이 음성 명령을 받는다. 시험: Inbox 단위 시험 통과, `agent_ui --sim` 에서 `--send` 한 글이 대화 칸에 들어감, ssh 가 실행할 붙이기 명령을 로컬에서 모의. Windows 창·받아쓰기·실제 ssh 전송은 미시험.
