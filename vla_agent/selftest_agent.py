@@ -526,16 +526,18 @@ def test_drop_retry(cfg):
         if len(calls) == 1:
             run = ag._need_run()
             now = [int(v) for v in run.angles()]
-            P = C.load_pick()
-            C.run_plan(P.with_orders([("물체 위", [list(P.arm.LOOK[:4]) + [P.arm.LOOK[4] + 10] + [139]])], now), now, run)   # 관측 자세에서 조금 벗어나 집게를 닫은 척
+            k = [i for i, (label, _) in enumerate(plan) if label.startswith("들어올리기")][0]
+            C.run_plan(plan[:k + 1], now, run)                   # 집어서 들어올린 직후에 놓침 판정이 난 상황
+            run.drain()
             raise C.Stopped("떨어뜨림 의심: 집게가 쥔 직후 136° 에서 139° 로 더 닫힘")
         return real(it, spec, plan, rec)
     ag.pick_place = flaky
     try:
         rec = ag.run_command("건전지를 왼쪽에", stereo=False)
         r = rec["result"][0] if rec["result"] else {}
-        check("놓침 재시도(가상): 1회 놓침 → 관측 자세 복귀 → 재시도 성공", calls == [1, 2] and r.get("result") == "ok" and r.get("tries") == 2 and r.get("dropped") == 1
-              and any("놓침 판정" in t and "관측 자세로" in t for t in logs) and "옮겼습니다" in rec["sentence"], (calls, r, rec["sentence"]))
+        check("놓침 재시도(가상): 들어올린 직후 놓침 → 그 자리에 내려놓고 관측 자세 복귀 → 재시도 성공", calls == [1, 2] and r.get("result") == "ok" and r.get("tries") == 2
+              and r.get("dropped") == 1 and any("놓침 판정" in t and "내려놓고" in t for t in logs) and any("내려놓기 (놓침 판정" in t for t in logs)
+              and "옮겼습니다" in rec["sentence"], (calls, r, rec["sentence"], [t for t in logs if "놓침" in t or "내려놓기" in t]))
     finally:
         ag.close()
 

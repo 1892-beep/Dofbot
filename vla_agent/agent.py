@@ -614,21 +614,53 @@ class Agent(object):
         rec["why"] = why
         return ok
 
-    def recover_after_drop(self, oid, why):
-        """놓침 판정(떨어뜨림 의심 Stopped) 뒤: 그 자리에서 집게를 열고 관측 자세로 돌아간다 (2026-12-07). 못 돌아가면 RuntimeError."""
+    def recover_after_drop(self, oid, why, spec=None):
+        """놓침 판정(떨어뜨림 의심 Stopped) 뒤 (2026-12-07): 오판일 수 있으므로 공중에서 열지 않는다. 지금 자리에서 물체 바닥이 바닥(상자 위면 놓기 높이)에
+        닿을 높이까지 똑바로 내린 뒤 집게를 열고, 이동 높이로 올라가 관측 자세로 돌아간다. 내릴 수 없으면(IK·경로 검사) 집게를 닫은 채 RuntimeError 로 멈춘다."""
         run = self._need_run()
         P = C.load_pick()
         now = run.angles()
         if not run.usable() or any(v is None for v in now):
             raise RuntimeError("놓친 뒤 위치를 모르는 관절이 있어 움직이지 않습니다")
         start = [int(v) for v in now]
-        self.log("[%s] 놓침 판정 (%s) → 집게를 열고 관측 자세로 돌아가 다시 봅니다" % (oid, why))
-        self.emit("stage", "%s: 놓침 → 관측 자세로" % oid)
+        self.log("[%s] 놓침 판정 (%s) → 그 자리에 내려놓고 관측 자세로 돌아가 다시 봅니다" % (oid, why))
+        self.emit("stage", "%s: 놓침 → 내려놓기" % oid)
         run.set_speed(self.speed)
         if hasattr(run, "grip_ref"):
-            run.grip_ref = None                              # 들고 있지 않으니 떨어뜨림 감시를 끈다
-        plan = P.with_orders([("그리퍼 열기", [start[:5] + [P.GRIP_OPEN]])], start)
-        C.run_plan(plan, start, run)
+            run.grip_ref = None                              # 떨어뜨림 감시를 끈다 (이제부터는 놓는 동작)
+        steps = []
+        grip = start[5]
+        if spec is not None:
+            x, y, zt, pitch = P.K.fk(P.K.servo_to_q(start[:5]))[:4]      # 그리퍼 끝 위치와 기울기
+            a = math.radians(pitch)
+            r = math.hypot(x, y)
+            k = P.GRASP_BACK * math.sin(a) / r if r > 1e-6 else 0.0
+            cx, cy, cz = x / (1.0 + k), y / (1.0 + k), zt - P.GRASP_BACK * math.cos(a)   # 쥐는 면 가운데 (ik_fixed 의 역)
+            g = SB.box_geom(self.cfg)
+            pl = GP.settings(self.cfg, "place", GP.PLACE)
+            over_box = any(P.BOX.get(k) is not None and math.hypot(cx - float(P.BOX[k][0]), cy - float(P.BOX[k][1])) < 70 for k in ("left", "right"))
+            z_put = float(spec["drop"]) if over_box else float(pl["floor_z"]) + float(g["floor_clear"]) + float(spec["z"])
+            if cz > z_put + 3:
+                try:
+                    sol, _ = P.segment((cx, cy, cz), (cx, cy, z_put), pitch0=int(round(pitch)), roll=spec.get("roll", 0))
+                    steps.append(("내려놓기 (놓침 판정, %s)" % ("상자 안" if over_box else "바닥"), [s + [grip] for s in sol]))
+                except RuntimeError as e:
+                    raise RuntimeError("놓친 자리에서 내려놓을 수 없음 (%s). 집게를 닫은 채 멈춥니다" % e)
+            last = steps[-1][1][-1] if steps else start
+            steps.append(("놓기", [last[:5] + [int(spec.get("release", P.GRIP_OPEN))]]))
+            last = steps[-1][1][-1]
+            try:
+                sol, _ = P.segment((cx, cy, z_put), (cx, cy, float(spec["safe"])), pitch0=int(round(pitch)), roll=spec.get("roll", 0))
+                steps.append(("상자 위로", [s + [last[5]] for s in sol]))
+            except RuntimeError:
+                pass
+        else:
+            steps.append(("그리퍼 열기", [start[:5] + [P.GRIP_OPEN]]))
+        plan = P.with_orders(steps, start)
+        bad = C.check_traj(plan, start)
+        if bad:
+            raise RuntimeError("놓친 자리에서 내려놓는 길이 위험함 (%s). 집게를 닫은 채 멈춥니다" % bad[0])
+        C.run_plan(plan, start, run, lambda label, when: self.log("  - %s" % label) if when == "before" else None)
         run.drain()
         self.go_look()
 
@@ -701,7 +733,7 @@ class Agent(object):
                         self.emit("row", rec)
                         raise
                     try:
-                        self.recover_after_drop(oid, e)
+                        self.recover_after_drop(oid, e, spec)
                     except (C.Stopped, RuntimeError) as e2:
                         rec.update(result="fail", why="놓친 뒤 복귀 실패: %s" % e2)
                         self.emit("row", rec)
