@@ -62,11 +62,55 @@ def marker_corners():
     return out
 
 
+def arm_cloud(folder, n_max=140000):
+    """폴더의 stereo.json(scan_pair.py)이 가리키는 팔 카메라 스캔의 합친 점군 → (cloud dict, meta dict). 없으면 (None, None)."""
+    sp = os.path.join(folder, "stereo.json")
+    if not os.path.exists(sp):
+        return None, None
+    st = json.load(open(sp, encoding="utf-8"))
+    p = np.load(os.path.join(st["folder"], "points_table.npy"))
+    rgb = np.load(os.path.join(st["folder"], "points_rgb.npy"))
+    keep = np.isfinite(p).all(1) & (p[:, 0] > -260) & (p[:, 0] < 260) & (p[:, 1] > 60) & (p[:, 1] < 440) & (p[:, 2] > -25) & (p[:, 2] < 200)
+    try:                                                           # 화면 아래 그리퍼 손가락의 가짜 점 (대회용 코드는 읽기만)
+        sys.path.insert(0, os.path.join(SRC, "motion_stereo"))
+        import stereo_capture as SC
+        keep &= ~((p[:, 1] < SC.FINGER_ZONE[0]) & (p[:, 2] > SC.FINGER_ZONE[1]))
+    except Exception as e:
+        print("손가락 영역을 읽지 못함 (%s) → 거르지 않음" % e)
+    p, rgb = p[keep], rgb[keep]
+    n_all = len(p)
+    if len(p) > n_max:
+        idx = np.sort(np.random.RandomState(0).choice(len(p), n_max, replace=False))
+        p, rgb = p[idx], rgb[idx]
+    xyz = np.clip(np.round(p * 2.0), -32000, 32000).astype("<i2")
+    cloud = {"n": int(len(p)), "scale": 0.5, "xyz": base64.b64encode(xyz.tobytes()).decode("ascii"),
+             "rgb": base64.b64encode(rgb.astype(np.uint8).tobytes()).decode("ascii")}
+    return cloud, {"time": st.get("time"), "folder": os.path.basename(st["folder"]), "centers": st.get("centers"), "yaw": st.get("yaw"),
+                   "points": n_all, "shown": int(len(p)), "above_10mm": int((p[:, 2] > 10).sum())}
+
+
+def build_arm_only(folder, markers):
+    """태블릿 점군이 아직 없는 스캔 묶음: 팔 쪽 점군만."""
+    cloud, am = arm_cloud(folder)
+    if cloud is None:
+        return None
+    dets = []
+    dpath = os.path.join(folder, "detections.json")
+    if os.path.exists(dpath):
+        d = json.load(open(dpath, encoding="utf-8"))
+        dets = d.get("objects", d) if isinstance(d, dict) else d
+    return {"meta": {"time": am["time"], "folder": os.path.basename(os.path.normpath(folder)), "tag": "arm", "arm_detections": len(dets)},
+            "cloud": None, "cloud_arm": cloud, "arm": am, "objects": [],
+            "detections": [{"id": d.get("id"), "cls": d.get("cls"), "mat": d.get("mat"), "h": d.get("h")} for d in dets],
+            "markers": {k: {"c": v, "seen": False} for k, v in markers.items()}, "cam": None, "photos": {}}
+
+
 def build(folder, tag, markers):
     ply = os.path.join(folder, "depth_points_%s.ply" % tag)
     if not os.path.exists(ply):
-        return None
+        return build_arm_only(folder, markers) if tag == "arm" else None
     a = read_ply(ply)
+    cloud_arm, arm_meta = arm_cloud(folder)
     summ = json.load(open(os.path.join(folder, "depth_summary_%s.json" % tag), encoding="utf-8"))
     fr = json.load(open(os.path.join(folder, "frame.json"), encoding="utf-8"))
     xyz = np.clip(np.round(np.c_[a["x"], a["y"], a["z"]] * 2.0), -32000, 32000).astype("<i2")
@@ -95,8 +139,8 @@ def build(folder, tag, markers):
         "cloud": {"n": int(len(a)), "scale": 0.5, "xyz": base64.b64encode(xyz.tobytes()).decode("ascii"),
                   "rgb": base64.b64encode(rgb.tobytes()).decode("ascii")},
         "objects": summ.get("objects", []),
-        "upright": summ.get("upright"),
-        "detections": [{"id": d.get("id"), "cls": d.get("cls"), "mat": d.get("mat")} for d in dets],
+        "upright": summ.get("upright"), "cloud_arm": cloud_arm, "arm": arm_meta,
+        "detections": [{"id": d.get("id"), "cls": d.get("cls"), "mat": d.get("mat"), "h": d.get("h")} for d in dets],
         "markers": {k: {"c": v, "seen": int(k) in seen} for k, v in markers.items()},
         "cam": {"center": [round(float(x), 1) for x in C], "corners": corners},
         "photos": {"tablet": photo(os.path.join(folder, "frame.jpg"), 480), "arm": photo(os.path.join(folder, "arm.jpg"), 480)},
@@ -107,7 +151,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("folders", nargs="*")
     ap.add_argument("--list", action="store_true")
-    ap.add_argument("--tag", default="base", help="depth_points_<꼬리표>.ply 의 꼬리표")
+    ap.add_argument("--tag", default="base", help="depth_points_<꼬리표>.ply 의 꼬리표. arm 이면 태블릿 점군 없이 팔 쪽 스캔만(scan_pair.py 폴더)")
     ap.add_argument("--label", action="append", default=[], help="폴더 순서대로 라벨")
     ap.add_argument("--out", default=os.path.join(HERE, "data"))
     a = ap.parse_args()
@@ -129,7 +173,7 @@ def main():
     for i, d in enumerate(a.folders):
         sc = build(d, a.tag, markers)
         if sc is None:
-            print("건너뜀 (depth_points_%s.ply 없음, 노트북에서 depth_probe.py 를 먼저 실행):" % a.tag, d)
+            print("건너뜀 (depth_points_%s.ply 또는 stereo.json 없음, 노트북에서 depth_probe.py 를 먼저 실행):" % a.tag, d)
             continue
         key = re.sub(r"[^A-Za-z0-9_-]", "_", sc["meta"]["folder"] + "_" + a.tag)
         fname = "scene_%s.json" % key
@@ -143,7 +187,8 @@ def main():
         else:
             old.append(entry)
         by_key[key] = entry
-        print("%-30s -> %s (%d KB, 점 %d개)" % (sc["meta"]["folder"], fname, os.path.getsize(os.path.join(a.out, fname)) // 1024, sc["cloud"]["n"]))
+        print("%-30s -> %s (%d KB, 태블릿 점 %d개, 팔 점 %d개)" % (sc["meta"]["folder"], fname, os.path.getsize(os.path.join(a.out, fname)) // 1024,
+                                                     (sc.get("cloud") or {}).get("n", 0), (sc.get("cloud_arm") or {}).get("n", 0)))
     old.sort(key=lambda e: e["time"], reverse=True)
     with open(idx_path, "w", encoding="utf-8") as f:
         json.dump(old, f, ensure_ascii=False, indent=1)

@@ -13,7 +13,7 @@
 
 주소:
     GET  /health   → {"ok": true, "model", "device", "loaded", "served"}
-    POST /measure  ← {"image_jpg_b64", "calib": {"K", "dist"}, "pose": {"R", "t"}, "detections": [{"id", "cls", "mat": [X, Y]}], "options": {"size", "width", "edge", "floor", "objects", "upright"}}
+    POST /measure  ← {"image_jpg_b64", "calib": {"K", "dist"}, "pose": {"R", "t"}, "detections": [{"id", "cls", "mat": [X, Y]}], "options": {"size", "width", "edge", "floor", "objects", "upright", "return_pred"}}
                    → {"source": "laptop", "fallback": false, "model", "floor": {…}, "objects": [… depth_geom.measure 의 항목 …], "timing_ms": {"decode", "depth", "measure", "total"}}
                      options.upright = "vertical"(기본) | "arm" | "off": 물체 면 세움 보정(depth_geom.upright). 물체 항목에 "upright": {mode, lean_before_mm, tilt_before_deg,
                      shift_top_mm, lean_after_mm, height_before_mm, height_after_mm, note} 를 붙인다. 기존 측정값(높이·폭)은 바꾸지 않는다.
@@ -121,7 +121,12 @@ def measure(req):
         except Exception as e:
             log("저장 실패(무시): %s" % e)
     tm["total"] = int((time.time() - t_all) * 1000)
-    return {"source": "laptop", "fallback": False, "model": model, "floor": rec["floor"], "upright": up_mode, "objects": objs, "timing_ms": tm}
+    out = {"source": "laptop", "fallback": False, "model": model, "floor": rec["floor"], "upright": up_mode, "objects": objs, "timing_ms": tm}
+    if opt.get("return_pred"):                                     # 모델 출력도 돌려줌(float16 npy): Jetson 이 depth_probe.py --pred 로 점군을 만든다
+        buf = io.BytesIO()
+        np.save(buf, pred.astype(np.float16))
+        out["pred_npy_b64"] = base64.b64encode(buf.getvalue()).decode("ascii")
+    return out
 
 
 class Handler(BaseHTTPRequestHandler):

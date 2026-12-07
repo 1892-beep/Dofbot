@@ -12,17 +12,17 @@
 :root{
   --bg:#eef0f3; --panel:#fbfcfd; --stage:#dfe3e8; --fg:#182028; --muted:#5a6673; --line:#cdd3da;
   --accent:#1f5fbf; --accent-soft:#dbe7f8; --warn:#a8530a; --warn-soft:#f8e8d4;
-  --grid:#b4bcc6; --work:#1f5fbf; --det:#c2410c; --cam:#0f766e; --marker:#39424d;
+  --grid:#b4bcc6; --work:#1f5fbf; --det:#c2410c; --cam:#0f766e; --marker:#39424d; --srcT:#2563eb; --srcA:#d97706;
   --font:"IBM Plex Sans KR",system-ui,"Segoe UI","Noto Sans KR",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
 }
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
   --bg:#12161b; --panel:#1a2027; --stage:#0d1014; --fg:#e4e8ed; --muted:#93a0ae; --line:#2e3742;
   --accent:#7fb0f5; --accent-soft:#1d3050; --warn:#f0a35a; --warn-soft:#3a2a17;
-  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; color-scheme:dark } }
+  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; --srcT:#60a5fa; --srcA:#fbbf24; color-scheme:dark } }
 :root[data-theme="dark"]{
   --bg:#12161b; --panel:#1a2027; --stage:#0d1014; --fg:#e4e8ed; --muted:#93a0ae; --line:#2e3742;
   --accent:#7fb0f5; --accent-soft:#1d3050; --warn:#f0a35a; --warn-soft:#3a2a17;
-  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; color-scheme:dark }
+  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; --srcT:#60a5fa; --srcA:#fbbf24; color-scheme:dark }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:15px;line-height:1.5;padding:16px}
 header{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;margin-bottom:12px}
@@ -91,7 +91,10 @@ tr.fr td{padding-top:0}
       <div class="seg" id="colors" role="group" aria-label="점 색">
         <button data-c="0" aria-pressed="true">사진 색</button>
         <button data-c="1" aria-pressed="false">높이 색</button>
+        <button data-c="2" aria-pressed="false">출처 색</button>
       </div>
+      <label for="showT"><input type="checkbox" id="showT" checked> 태블릿 점군</label>
+      <label for="showA"><input type="checkbox" id="showA" checked> 팔 점군</label>
       <label for="psize">점 크기 <input type="range" id="psize" min="1" max="6" step="0.5" value="2.5"></label>
       <label for="floor"><input type="checkbox" id="floor"> 바닥 숨기기 (6 mm 아래)</label>
       <label for="labels"><input type="checkbox" id="labels" checked> 치수 표시</label>
@@ -103,6 +106,8 @@ tr.fr td{padding-top:0}
     <div class="keys">
       <span style="--k:var(--work)">작업 영역 (X ±150, Y 150~300)</span>
       <span style="--k:var(--det)">팔 카메라 검출 위치</span>
+      <span style="--k:var(--srcT)">출처 색: 태블릿</span>
+      <span style="--k:var(--srcA)">출처 색: 팔</span>
       <span style="--k:var(--cam)">태블릿 카메라</span>
       <span style="--k:var(--marker)">매트 마커 (굵은 것은 태블릿이 본 마커)</span>
     </div>
@@ -112,6 +117,7 @@ tr.fr td{padding-top:0}
     <div class="card"><h2>이 점군을 읽는 법</h2>
       <p>태블릿 사진 한 장의 깊이 추정으로 만든 점군입니다. 태블릿이 본 면만 있어서, 팔 쪽에서 보면 물체가 껍질처럼 보이고 뒤는 비어 있습니다.</p>
       <p>태블릿은 팔 맞은편(Y 583 mm)에 있으므로 이 면이 팔 카메라가 못 보는 뒷면입니다.</p>
+      <p>이름에 "팔 스캔"이 붙은 장면은 팔 카메라의 모션 스테레오 점군이 함께 들어 있습니다. 위에서 본 윗면과 팔 쪽 면이며, 높이 분해능이 약 8 mm라 층이 보입니다. "출처 색"으로 어느 카메라의 점인지 구분합니다.</p>
       <p>이름에 세움 보정이 붙은 장면은 물체 면을 품목 모양대로 세운 것입니다. 같은 시점에서 원본과 번갈아 골라 비교할 수 있습니다.</p>
       <p class="note" id="scnote"></p></div>
     <div class="card"><h2>촬영 조건</h2><dl class="kv" id="meta"></dl></div>
@@ -134,22 +140,22 @@ let cam = { az:0, el:0.5, dist:620, t:[0,225,30] }, colorMode = 0;
 function b64(s, T){ const bin = atob(s), u = new Uint8Array(bin.length); for (let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return new T(u.buffer); }
 
 // ---------- WebGL
-let prog, bufP, bufC, bufLP, bufLC, loc = {};
+let prog, bufP, bufC, bufLP, bufLC, bufAP, bufAC, nArm = 0, loc = {};
 function initGL(){
   if (!gl) { $("msg").textContent = "이 브라우저는 WebGL 을 쓸 수 없어 점군을 그릴 수 없습니다."; return false; }
-  const vs = "attribute vec3 p;attribute vec3 c;uniform mat4 m;uniform float ps,cut,mode;varying vec3 v;" +
+  const vs = "attribute vec3 p;attribute vec3 c;uniform mat4 m;uniform float ps,cut,mode;uniform vec3 tint;varying vec3 v;" +
     "vec3 ramp(float t){vec3 a=vec3(.23,.18,.42),b=vec3(.18,.44,.62),d=vec3(.18,.66,.54),e=vec3(.66,.84,.29),f=vec3(.96,.89,.29);" +
     "t=clamp(t,0.,1.)*4.;return t<1.?mix(a,b,t):t<2.?mix(b,d,t-1.):t<3.?mix(d,e,t-2.):mix(e,f,t-3.);}" +
-    "void main(){gl_Position=m*vec4(p,1.);if(p.z<cut)gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=ps;v=mode>.5?ramp(p.z/150.):c;}";
+    "void main(){gl_Position=m*vec4(p,1.);if(p.z<cut)gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=ps;v=mode>1.5?tint*(.55+.45*clamp(p.z/120.,0.,1.)):mode>.5?ramp(p.z/150.):c;}";
   const fs = "precision mediump float;varying vec3 v;void main(){gl_FragColor=vec4(v,1.);}";
   const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); return x; };
   prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { $("msg").textContent = "그리기 준비에 실패했습니다: " + gl.getProgramInfoLog(prog); return false; }
   gl.useProgram(prog);
-  ["m","ps","cut","mode"].forEach(k => loc[k] = gl.getUniformLocation(prog, k));
+  ["m","ps","cut","mode","tint"].forEach(k => loc[k] = gl.getUniformLocation(prog, k));
   loc.p = gl.getAttribLocation(prog, "p"); loc.c = gl.getAttribLocation(prog, "c");
   gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.c);
-  bufP = gl.createBuffer(); bufC = gl.createBuffer(); bufLP = gl.createBuffer(); bufLC = gl.createBuffer();
+  bufP = gl.createBuffer(); bufC = gl.createBuffer(); bufLP = gl.createBuffer(); bufLC = gl.createBuffer(); bufAP = gl.createBuffer(); bufAC = gl.createBuffer();
   gl.enable(gl.DEPTH_TEST);
   return true;
 }
@@ -182,7 +188,7 @@ function buildLines(){
   loop([[-151,149,.5],[151,149,.5],[151,301,.5],[-151,301,.5]], col.work);
   (S.detections || []).forEach(d => { if (!d.mat) return; const pts = []; for (let i=0;i<24;i++) pts.push([d.mat[0]+14*Math.cos(i/24*6.283), d.mat[1]+14*Math.sin(i/24*6.283), .8]);
     loop(pts, col.det); L([d.mat[0]-6,d.mat[1],.8],[d.mat[0]+6,d.mat[1],.8],col.det); L([d.mat[0],d.mat[1]-6,.8],[d.mat[0],d.mat[1]+6,.8],col.det); });
-  const c0 = S.cam.center, k = S.cam.corners; loop(k, col.cam); k.forEach(p => L(c0, p, col.cam)); L(c0, [c0[0],c0[1],0], col.cam);
+  if (S.cam) { const c0 = S.cam.center, k = S.cam.corners; loop(k, col.cam); k.forEach(p => L(c0, p, col.cam)); L(c0, [c0[0],c0[1],0], col.cam); }
   nLine = P.length / 3;
   gl.bindBuffer(gl.ARRAY_BUFFER, bufLP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW);
   gl.bindBuffer(gl.ARRAY_BUFFER, bufLC); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(C), gl.STATIC_DRAW);
@@ -195,8 +201,11 @@ function draw(){
   gl.uniformMatrix4fv(loc.m, false, M);
   const bind = (bp, bc) => { gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0); gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.vertexAttribPointer(loc.c, 3, gl.UNSIGNED_BYTE, true, 0, 0); };
   bind(bufLP, bufLC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6); gl.uniform1f(loc.ps, 1); gl.drawArrays(gl.LINES, 0, nLineA);
-  bind(bufP, bufC); gl.uniform1f(loc.mode, colorMode); gl.uniform1f(loc.cut, $("floor").checked ? 6 : -1e6);
-  gl.uniform1f(loc.ps, Math.max(1, +$("psize").value * dpr * 620 / cam.dist)); gl.drawArrays(gl.POINTS, 0, nPts);
+  gl.uniform1f(loc.mode, colorMode); gl.uniform1f(loc.cut, $("floor").checked ? 6 : -1e6);
+  gl.uniform1f(loc.ps, Math.max(1, +$("psize").value * dpr * 620 / cam.dist));
+  const tint = n => { const c = rgbOf(n); gl.uniform3f(loc.tint, c[0]/255, c[1]/255, c[2]/255); };
+  if (nArm && $("showA").checked) { bind(bufAP, bufAC); tint("--srcA"); gl.drawArrays(gl.POINTS, 0, nArm); }
+  if (nPts && $("showT").checked) { bind(bufP, bufC); tint("--srcT"); gl.drawArrays(gl.POINTS, 0, nPts); }
   bind(bufLP, bufLC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6); gl.disable(gl.DEPTH_TEST); gl.drawArrays(gl.LINES, nLineA, nLine - nLineA); gl.enable(gl.DEPTH_TEST);
 
   o2.clearRect(0, 0, ov.width, ov.height);
@@ -206,7 +215,8 @@ function draw(){
   o2.font = Math.round(11*dpr) + "px " + css("--mono"); o2.fillStyle = muted;
   for (let x=-200; x<=200; x+=100) { const p = screen(M, x, 42, 0); if (p) o2.fillText("X " + x, p[0]-14*dpr, p[1]+4*dpr); }
   for (let y=100; y<=600; y+=100) { const p = screen(M, 258, y, 0); if (p) o2.fillText("Y " + y, p[0], p[1]+4*dpr); }
-  text(screen(M, S.cam.center[0], S.cam.center[1], S.cam.center[2]+18), "태블릿", camc, true);
+  if (S.cam) text(screen(M, S.cam.center[0], S.cam.center[1], S.cam.center[2]+18), "태블릿", camc, true);
+  if ($("labels").checked && !S.objects.length) (S.detections || []).forEach(d => { if (d.mat) text(screen(M, d.mat[0], d.mat[1], (d.h || 30) + 14), (NAMES[d.cls] || d.cls) + (d.h ? " · 높이 " + Math.round(d.h) : ""), fg, true); });
   text(screen(M, 0, -6, 0), "로봇 베이스 (0, 0)", muted);
   if ($("labels").checked) S.objects.forEach(o => {
     const name = NAMES[o.cls] || (o.id || "").replace(/^unassigned_\d+$/, "검출에 없는 덩어리");
@@ -220,11 +230,13 @@ function fillPanel(entry){
   const m = S.meta, f = (v, d) => v == null ? "-" : (+v).toFixed(d == null ? 0 : d);
   $("sub").textContent = m.time + " · " + m.folder;
   $("scnote").textContent = entry.note || "";
-  $("meta").innerHTML = [["점 개수", m.points.toLocaleString() + " (바닥 위 10 mm 넘는 점 " + m.above_10mm.toLocaleString() + ")"],
+  const A = S.arm, tab = S.cloud ? [["태블릿 점", m.points.toLocaleString() + " (바닥 위 10 mm 넘는 점 " + m.above_10mm.toLocaleString() + ")"],
     ["바닥 높이 오차", "중앙값 " + f(m.floor_median_mm,1) + " mm, 90 % " + f(m.floor_p90_mm,1) + " mm"],
     ["태블릿 위치", "(" + S.cam.center.map(v => v.toFixed(0)).join(", ") + ") mm"],
-    ["태블릿이 본 마커", m.tablet_markers + "개 (재투영 " + m.reproj_px + " px)"],
-    ["팔 카메라 검출", m.arm_detections + "개"], ["세움 보정", S.upright ? (S.upright.mode === "arm" ? "팔 카메라 검출 자리에 맞춤" : "밑점 위로 품목 모양대로 세움") : "없음 (원본)"], ["경계 필터", m.edge == null ? "-" : (m.edge*100).toFixed(0) + " %"]]
+    ["태블릿이 본 마커", m.tablet_markers + "개 (재투영 " + m.reproj_px + " px)"]] : [["태블릿 점", "없음 (아직 받지 못함)"]];
+  $("meta").innerHTML = tab.concat(A ? [["팔 스캔 점", A.points.toLocaleString() + " (표시 " + A.shown.toLocaleString() + ", 바닥 위 10 mm 넘는 점 " + A.above_10mm.toLocaleString() + ")"],
+    ["팔 스캔", (A.time || "") + " · 1번 중심 " + (A.centers || []).join(", ") + "° · 쌍마다 ±" + Math.abs((A.yaw || [0])[0]) + "°"]] : [["팔 스캔 점", "없음"]]).concat([
+    ["팔 카메라 검출", m.arm_detections + "개"], ["세움 보정", S.upright ? (S.upright.mode === "arm" ? "팔 카메라 검출 자리에 맞춤" : "밑점 위로 품목 모양대로 세움") : "없음 (원본)"], ["경계 필터", m.edge == null ? "-" : (m.edge*100).toFixed(0) + " %"]])
     .map(([k, v]) => "<dt>" + k + "</dt><dd>" + v + "</dd>").join("");
   const UP = {}; ((S.upright || {}).objects || []).forEach(u => UP[u.id] = u);
   const rows = S.objects.map(o => { const e = o.expected || {}, name = NAMES[o.cls] || "검출에 없는 덩어리";
@@ -240,9 +252,10 @@ function fillPanel(entry){
 
 function show(entry){
   $("msg").hidden = false; $("msg").textContent = "점군을 읽는 중 (" + entry.label + ")";
-  const use = sc => { S = sc; const c = sc.cloud, q = b64(c.xyz, Int16Array), f = new Float32Array(q.length); for (let i=0;i<q.length;i++) f[i] = q[i]*c.scale;
-    nPts = c.n; gl.bindBuffer(gl.ARRAY_BUFFER, bufP); gl.bufferData(gl.ARRAY_BUFFER, f, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, bufC); gl.bufferData(gl.ARRAY_BUFFER, b64(c.rgb, Uint8Array), gl.STATIC_DRAW);
+  const load = (c, bp, bc) => { if (!c) return 0; const q = b64(c.xyz, Int16Array), f = new Float32Array(q.length); for (let i=0;i<q.length;i++) f[i] = q[i]*c.scale;
+    gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.bufferData(gl.ARRAY_BUFFER, f, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.bufferData(gl.ARRAY_BUFFER, b64(c.rgb, Uint8Array), gl.STATIC_DRAW); return c.n; };
+  const use = sc => { S = sc; nPts = load(sc.cloud, bufP, bufC); nArm = load(sc.cloud_arm, bufAP, bufAC);
     buildLines(); fillPanel(entry); $("msg").hidden = true; draw(); };
   if (cache[entry.key]) return use(cache[entry.key]);
   fetch("data/" + entry.file).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(sc => { cache[entry.key] = sc; if ($("scene").value === entry.key) use(sc); })
@@ -254,7 +267,7 @@ const VIEWS = { arm:[0,0.5,620,[0,225,30]], tablet:[Math.PI,0.32,560,[0,225,40]]
 function setView(k){ const v = VIEWS[k]; cam = { az:v[0], el:v[1], dist:v[2], t:v[3].slice() }; [...$("views").children].forEach(b => b.setAttribute("aria-pressed", b.dataset.v === k)); draw(); }
 $("views").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setView(b.dataset.v); });
 $("colors").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; colorMode = +b.dataset.c; [...$("colors").children].forEach(x => x.setAttribute("aria-pressed", x === b)); draw(); });
-["psize","floor","labels"].forEach(id => $(id).addEventListener("input", draw));
+["psize","floor","labels","showT","showA"].forEach(id => $(id).addEventListener("input", draw));
 $("scene").addEventListener("change", () => show(INDEX.find(e => e.key === $("scene").value)));
 const ptr = new Map(); let pinch = 0;
 const cvs = $("gl");

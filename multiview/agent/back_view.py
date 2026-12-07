@@ -56,7 +56,7 @@ def post(server, body, timeout):
     return out
 
 
-def send_folder(folder, server=SERVER, timeout=15.0, with_pred=False, tag="base"):
+def send_folder(folder, server=SERVER, timeout=15.0, with_pred=False, tag="base", save_pred=False):
     """tablet_cam.py / capture_pair.py 가 남긴 폴더(frame.jpg, frame.json, detections.json)를 보낸다."""
     rec = json.load(open(os.path.join(folder, "frame.json"), encoding="utf-8"))
     body = {"image_jpg_b64": base64.b64encode(open(os.path.join(folder, "frame.jpg"), "rb").read()).decode("ascii"),
@@ -67,7 +67,20 @@ def send_folder(folder, server=SERVER, timeout=15.0, with_pred=False, tag="base"
         body["detections"] = d.get("objects", d) if isinstance(d, dict) else d
     if with_pred:
         body["pred_npy_b64"] = base64.b64encode(open(os.path.join(folder, "depth_pred_%s.npy" % tag), "rb").read()).decode("ascii")
-    return post(server, body, timeout)
+    if save_pred:
+        body["options"] = {"return_pred": True}
+    res = post(server, body, timeout)
+    if save_pred and not res.get("fallback"):
+        b = res.pop("pred_npy_b64", None)
+        if b is None:
+            res["pred_saved"] = None                               # 서버가 예전 판(다시 띄워야 함)
+        else:
+            import io
+            import numpy as np
+            path = os.path.join(folder, "depth_pred_%s.npy" % tag)
+            np.save(path, np.load(io.BytesIO(base64.b64decode(b))).astype(np.float32))
+            res["pred_saved"] = path
+    return res
 
 
 class BackView(object):
@@ -135,13 +148,16 @@ def main():
     ap.add_argument("--health", action="store_true")
     ap.add_argument("--pair", default=None, help="저장된 묶음 폴더를 보냄")
     ap.add_argument("--with-pred", action="store_true", help="--pair 폴더의 depth_pred_base.npy 도 보냄 (모델 없는 서버 시험)")
+    ap.add_argument("--save-pred", action="store_true", help="--pair 폴더에 서버의 모델 출력을 depth_pred_base.npy 로 받아 둠 (점군은 depth_probe.py --pred 로)")
     ap.add_argument("--detections", default=None, help="검출 목록 JSON (ip 와 함께)")
     args = ap.parse_args()
     if args.health:
         print(json.dumps(health(args.server), ensure_ascii=False))
         return 0
     if args.pair:
-        res = send_folder(args.pair, args.server, args.timeout, args.with_pred)
+        res = send_folder(args.pair, args.server, args.timeout, args.with_pred, save_pred=args.save_pred)
+        if args.save_pred:
+            print("모델 출력 저장: %s" % (res.get("pred_saved") or "받지 못함 (서버를 새 판으로 다시 띄워야 함)"))
     elif args.ip:
         dets = []
         if args.detections:
