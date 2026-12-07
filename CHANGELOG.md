@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-07
+- 변경: `vla_agent/planner.py` 계획 단계 상한 `MAX_STEPS` 8→12 (한 번에 옮기는 물체 4개→6개). LLM 프롬프트·검증기(공유 상수)·README·selftest(14단계 거부 사례) 갱신. 규칙 파서 6개 ok, 7개 거부 확인. 시간 예산(180초, 물체당 30초 추정)은 그대로라 6개면 예산을 끝까지 쓴다.
 - 추가: `vla_agent/jetson_clocks.service` 부팅 때 `jetson_clocks` 를 켜는 systemd 단위(설치는 sudo 로 사용자가). `launch.sh` 사전 점검에 GPU 클록이 최대인지 항목 추가. 실측: jetson_clocks 뒤 GPU 691→921 MHz, 앱 CPU 120→100 %.
 - 추가: `vla_agent/agent_ui.py` 화면 갱신 지연 진단(10초 최대 지연 150 ms 초과 시 기록). 미시험(다음 실행부터).
 - 변경: `~/.config/dofbot/llm.json` 저장 백엔드를 ollama→auto 로(터널이 없을 때 Claude 를 쓰도록, 저장소 밖 파일).

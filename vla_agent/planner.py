@@ -24,7 +24,7 @@ except ImportError:                      # pragma: no cover
 
 BOXES = ("left", "right")
 SKILLS = ("pick", "place", "go_home")
-MAX_STEPS = 8
+MAX_STEPS = 12            # pick+place 쌍 6개 (2026-12-07, 4개→6개)
 
 KO_NAME = {"battery": "건전지", "wood_cube": "원목큐브", "eraser": "지우개", "vita500": "비타500",
            "pingpong_ball": "탁구공", "paper_cup": "종이컵"}
@@ -168,7 +168,7 @@ SYSTEM = """너는 DOFBOT 로봇팔 분류 작업의 계획기다. 한국어 명
  "steps": [{"skill":"pick","object_id":"<id>"},{"skill":"place","box":"left"|"right"}, ...],
  "question": "<clarify 일 때 되묻는 한 문장>", "reason": "<refuse 일 때 이유 한 문장>",
  "report": "<ok 일 때 무엇을 어디로 옮기는지 한 문장>"}
-규칙: pick 뒤에는 반드시 place. 한 물체는 한 번만. 단계는 8개 이하. 장면에 없는 물체나 모자라는 개수, 할 수 없는 동작(쌓기·던지기·상자 밖 위치 등)은
+규칙: pick 뒤에는 반드시 place. 한 물체는 한 번만. 단계는 12개 이하(물체 6개). 장면에 없는 물체나 모자라는 개수, 할 수 없는 동작(쌓기·던지기·상자 밖 위치 등)은
 refuse 와 이유. 대상이나 상자가 빠졌거나 어느 것을 말하는지 확실하지 않으면 clarify 와 질문. 확실하지 않으면 clarify 를 고른다.
 "기본 자세로"·"원위치" 는 {"skill":"go_home"} 하나."""
 

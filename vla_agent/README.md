@@ -26,7 +26,7 @@ LLM 은 "무엇을 어디로 어떤 순서로" 만 정하고(물체 id + left/ri
 | `chat.py` | 대화 세션(`ChatSession`): 글 하나마다 `Agent.prepare`(관측·계획·검증) → 이해한 내용·계획을 말하고 구동(`Agent.finish`), 되묻기면 다음 글을 답으로 이어 계획, 확인 모드면 '네' 를 기다림. 화면·CLI 공용 |
 | `voice_input.py` | 음성 입력 준비: `arecord` 녹음 + STT 백엔드 자리(http: OpenAI 호환 `/v1/audio/transcriptions`, cmd: 외부 명령, vosk). `python3 voice_input.py --list` 로 장치·STT 상태 |
 | `planner.py` | 장면 JSON(`scene_from_items`, 칸 이름 `cell`), 시스템 프롬프트·few-shot(대화·칸 예 포함), OpenAI 호환/Claude LLM 호출(앞 turn `history`), 규칙 파서(`RulePlanner`, P1~P6 칸 지목), 명령 지목 집합(`mentioned_ids`). 출력에 `understanding`(이해한 내용) |
-| `validator.py` | 형식·의미 검사 (enum, pick→place 짝, 중복, 8단계 상한, 명령 지목 집합 ⊆). `understanding` 은 그대로 넘김 |
+| `validator.py` | 형식·의미 검사 (enum, pick→place 짝, 중복, 12단계 상한, 명령 지목 집합 ⊆). `understanding` 은 그대로 넘김 |
 | `stereo_bridge.py` | 스테레오 스캔(`scan`: 1번 회전 세 쌍 → `stereo_capture.merge_scan`), `apply_heights`, `cell_empty`, 상자 벽 `wall_items`, 자리 여유 `slot_clearance`, `drop_check` |
 | `agent_config.json` | `stereo`, `box_geom`, `llm`, `cells`(P1~P6 칸, 매트 mm), `chat`(confirm, show_cells), `voice`(녹음·STT) (sort_config.json 위에 덮어씀) |
 | `selftest_agent.py` | 팔·카메라 없이 가짜 팔·가상 장면·가짜 LLM 서버로 전체 흐름 시험 |
@@ -181,6 +181,6 @@ Jetson Nano(RAM 4 GB, CPU 전용, Ollama arm64 배포판 1.7 GB)에서는 YOLO �
 
 ## 알려진 점
 
-- 단계 상한 8(물체 4개). 더 많으면 규칙 파서가 refuse 한다.
+- 단계 상한 12(물체 6개, 2026-12-07 에 4개에서 늘림). 더 많으면 규칙 파서가 refuse 한다. 명령당 시간 예산 180초에 물체당 약 30초이므로 6개는 예산 끝까지 쓴다.
 - LLM 이 정한 순서를 바꾸지 않는다. 바로 옆(55 mm)에 더 키 큰 물체가 있으면 그 단계는 "그것부터" 이유로 건너뛴다(sort_core 는 미루고 다른 것을 먼저 하지만 여기서는 순서를 지킨다).
 - `l2_sort_v2/selftest_sort.py --step` 은 이 폴더와 무관하게 87/88 (실패 1건은 누운 병 판정 시험, 2026-12-04 기준 기존 상태).

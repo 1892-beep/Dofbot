@@ -53,7 +53,7 @@ def test_rules():
         ("종이컵을 오른쪽 상자에 옮겨", [("paper_cup_1", "right")]),
         ("컵은 오른쪽, 큐브는 왼쪽", [("paper_cup_1", "right"), ("wood_cube_1", "left")]),
         ("불량품은 전부 왼쪽에 넣어", [("vita500_1", "left"), ("pingpong_ball_1", "left")]),
-        ("정상 제품은 오른쪽에 넣고 불량은 왼쪽에", "refuse"),          # 7개 = 14단계 > 상한 8 (물체 4개)
+        ("정상 제품은 오른쪽에 넣고 불량은 왼쪽에", "refuse"),          # 7개 = 14단계 > 상한 12 (물체 6개)
         ("정상 병은 오른쪽에 넣고 불량은 왼쪽에", [("vita500_2", "right"), ("vita500_1", "left"), ("pingpong_ball_1", "left")]),
         ("뚜껑 없는 병을 왼쪽에 버려", [("vita500_1", "left")]),
         ("찌그러진 공을 왼쪽에 치워", [("pingpong_ball_1", "left")]),
@@ -136,7 +136,7 @@ def test_validator():
         ({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "center"}]}, "left/right"),
         ({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "pick", "object_id": "battery_2"}, {"skill": "place", "box": "left"}]}, "place 가 없음"),
         ({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}] * 2}, "두 번"),
-        ({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}] * 5}, "상한"),
+        ({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "left"}] * 7}, "상한"),
         ({"status": "ok", "steps": [{"skill": "push", "object_id": "battery_1"}]}, "skill"),
         ({"status": "clarify", "steps": []}, "question"),
         ({"status": "maybe"}, "status"),
