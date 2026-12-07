@@ -11,6 +11,7 @@ Jetson 에는 ibus-hangul 이 없어 tkinter 창에서 한글을 칠 수 없다(
 시스템 입력기(ibus-hangul 등)가 넣어 주는 완성 글자는 건드리지 않는다.
 """
 from __future__ import print_function
+import string
 import subprocess
 
 CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
@@ -176,6 +177,8 @@ class HangulEntry(object):
             self.commit()
             return None
         ch = event.char
+        if len(ch) == 1 and ch in string.ascii_letters:
+            ch = ch.upper() if event.state & 0x1 else ch.lower()   # Caps Lock(0x2) 무시: 쌍자음은 Shift 로만 (2026-12-08, Caps Lock 켜진 채 '지우개' 가 '찌우꺠')
         if ch in KEYMAP:
             if self.entry.selection_present():
                 self.entry.delete("sel.first", "sel.last")
