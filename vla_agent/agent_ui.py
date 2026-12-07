@@ -838,8 +838,8 @@ class AgentUI(object):
             text = "대기 (팔 연결됨)" if connected else "팔 연결 안 됨"
             self.stage = ""
         elif b == "command":
-            left = max(0, A.TIME_BUDGET_S - (time.time() - self.t_start)) if self.t_start else 0
-            text = "실행 중 %s   남은 시간 %d초" % (self.stage, left)
+            used = (time.time() - self.t_start) if self.t_start else 0
+            text = "실행 중 %s   경과 %d초 (기준 %d초)" % (self.stage, used, A.TIME_BUDGET_S)
         else:
             text = "동작 중: %s %s" % ({"connect": "팔 연결", "look": "관측 자세로", "observe": "관측", "llm": "LLM 연결", "ime": "입력기 전환",
                                      "voice": "음성 인식", "chat_reset": "새 대화"}.get(b, b), self.stage)

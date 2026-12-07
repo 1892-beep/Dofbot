@@ -43,8 +43,9 @@ import validator as VL         # noqa: E402
 
 CONFIG_PATH = os.path.join(HERE, "agent_config.json")
 RUNS = os.path.join(HERE, "runs")
-TIME_BUDGET_S = 180.0          # 명령당 3분
-PICK_ESTIMATE_S = 30.0         # 물체 하나 옮기는 데 잡는 시간 (남은 시간이 이보다 적으면 시작하지 않는다)
+TIME_BUDGET_S = 180.0          # 명령당 3분 (화면의 경과 시간 표시 기준. ENFORCE_BUDGET 가 False 면 넘겨도 계속한다)
+PICK_ESTIMATE_S = 30.0         # 물체 하나 옮기는 데 잡는 시간 (ENFORCE_BUDGET 일 때 남은 시간이 이보다 적으면 시작하지 않는다)
+ENFORCE_BUDGET = False         # 2026-12-08: 시간은 밖에서 재므로 명령받은 작업은 모두 수행한다 (True 면 예전처럼 남은 시간 부족 시 건너뜀)
 MAX_RETRIES = 2
 ALL_RULE = "모든 제품은 우측"   # analyse 가 모든 물체에 집는 점을 계산하게 하는 규칙 글 (상자는 LLM 계획이 정한다)
 
@@ -771,7 +772,7 @@ class Agent(object):
                 continue
             while True:
                 left = deadline - time.time()
-                if left < PICK_ESTIMATE_S:
+                if ENFORCE_BUDGET and left < PICK_ESTIMATE_S:
                     rec.update(result="skip", why="남은 시간 %.0f초로 부족" % left)
                     self.log("[%s] 남은 시간 %.0f초 - 시작하지 않음" % (oid, left))
                     break
