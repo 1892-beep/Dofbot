@@ -86,6 +86,8 @@ def symmetric(spec):
     """손목을 90° 돌려 집어도 되는 물체: 원기둥·공·정육면체. 누운 병·지우개·컵 테두리 집기는 아니다."""
     if spec.get("rim_r") or spec.get("lying"):
         return False
+    if float(spec.get("roll", 0)) >= 180:                    # 뒤집어 집는 물체(손목 270°)는 돌린 자세를 쓰지 않는다 (2026-12-08 실물: 큐브 옆에 컵이 있자 180° 로 바꿔 집게가 바닥에 닿음)
+        return False
     if spec.get("ref") == "box":
         return abs(float(spec.get("L", 0)) - float(spec.get("W", 1))) < 1e-6
     return True
@@ -140,6 +142,28 @@ def choose_open(it, others, spec, cfg=None):
             return deg_for(w, cfg), roll, None, "옆 %s 때문에 %.0f mm 만 열기(서보6 %d%s)" % (who, w, deg_for(w, cfg), "" if roll == spec["roll"] else ", 손목 %d°" % (90 + roll))
         tried.append("손목 %d°: %s %.0f mm" % (90 + roll, who, max(0.0, limit)))
     return None, None, "옆 물체가 가까워 집게를 열 공간이 없음 (필요 %.0f mm; %s)" % (need, ", ".join(tried)), ""
+
+
+def side_blockers(it, others, spec, cfg=None):
+    """spec 의 손목으로 집을 때 집게를 열 공간을 막는 옆 물체들 (작업대 물체만, 상자 벽 제외). 치워서 집을 수 있는지는 부르는 쪽이 본다 (2026-12-08)."""
+    P = C.load_pick()
+    g = settings(cfg, "grip", GRIP)
+    if spec.get("rim_r") or it.get("gp") is None:
+        return []
+    gx, gy = it["gp"][0], it["gp"][1]
+    need = object_width(it, spec) + float(g["min_margin_mm"])
+    tip_z = float(spec["z"]) - P.GRASP_BACK
+    axis, perp = jaw_axes(gx, gy, spec["roll"])
+    out = []
+    for o in others:
+        if o.get("cls") in ("obstacle", "box_wall") or o.get("xy") is None or o.get("h") is None or float(o["h"]) <= tip_z:
+            continue
+        dx, dy = o["xy"][0] - gx, o["xy"][1] - gy
+        along, across = abs(dx * axis[0] + dy * axis[1]), abs(dx * perp[0] + dy * perp[1])
+        r = SB.object_radius(o)
+        if across - r < g["finger_w_mm"] / 2.0 and 2.0 * (along - r - g["pad_mm"]) < need:
+            out.append(o)
+    return out
 
 
 def _leg_safe(it, p0, p1, items, cfg):

@@ -800,7 +800,7 @@ def grasp_point(x, y, spec):
             cands = [(x - r * x / d, y - r * y / d, "로봇 쪽 윗테두리"), (x + r * x / d, y + r * y / d, "먼 쪽 윗테두리")]
         # 회전 대칭인 물체(원기둥·공·정육면체)는 손목을 90° 돌린 자세도 본다: 1번 축 가까이(r≈155~160)에서는 roll 0 으로는 IK 가 안 풀리고
         # roll 90 으로는 풀린다 (2026-12-07 실물: 매트 Y≈157 의 물체가 "갈 수 없는 위치 (155, 2, 80)"). 찾으면 spec["roll"] 을 그 값으로 바꾼다
-        symmetric = not r and not spec.get("lying") and (spec.get("ref") != "box" or abs(float(spec.get("L", 0)) - float(spec.get("W", 1))) < 1e-6)
+        symmetric = not r and not spec.get("lying") and float(spec["roll"]) < 180 and (spec.get("ref") != "box" or abs(float(spec.get("L", 0)) - float(spec.get("W", 1))) < 1e-6)   # 손목 270°(뒤집어 집기)는 돌리지 않는다 (2026-12-08)
         rolls = [spec["roll"]] + ([90 if int(spec["roll"]) % 180 == 0 else 0] if symmetric else [])
         for roll in rolls:
             for gx, gy, label in cands:

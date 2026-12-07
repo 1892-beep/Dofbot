@@ -356,10 +356,17 @@ class Agent(object):
             bx, by = o["mat"]
             if by < ty - 20 and ty - by < float(rc["row_gap_mm"]) and abs(bx - tx) < float(rc["corridor_mm"]) + SB.object_radius(o):
                 out.append(o)
+        # 옆에서 집게를 열 공간을 막는 물체도 치운다 (2026-12-08 실물: 뒷줄 큐브 옆 종이컵. 손목을 돌려 집지 않으므로 치워야 한다)
+        if it.get("gp") is not None and it.get("spec"):
+            others = [o for o in self.items if o is not it and o.get("id") and o.get("id") not in exclude and o.get("mat") is not None
+                      and not C.same_object(o, it)]
+            for o in GP.side_blockers(it, others, it["spec"], self.cfg):
+                if o.get("id") and o not in out:
+                    out.append(o)
         return out
 
-    def parking_cell(self, b, targets, exclude_ids=(), taken_cells=()):
-        """b 를 잠시 둘 빈 칸: 비어 있고, b 의 칸이 아니고, 팔이 닿고, 남은 대상(targets)의 통로를 막지 않는 칸 중 가장 가까운 것.
+    def parking_cells(self, b, targets, exclude_ids=(), taken_cells=()):
+        """b 를 잠시 둘 빈 칸 후보를 가까운 순서로: 비어 있고, b 의 칸이 아니고, 팔이 닿고, 남은 대상(targets)의 통로·집게 열 공간을 막지 않는 칸.
         taken_cells: 이번 계획에서 이미 주차 칸으로 고른 칸 (두 물체를 한 칸에 두지 않는다. 2026-12-08 가상 장면에서 병·컵이 둘 다 P5 로 감)."""
         P = C.load_pick()
         cells = {k: v for k, v in (self.cfg.get("cells") or {}).items() if not k.startswith("_")}
@@ -380,7 +387,11 @@ class Agent(object):
             if any(ghost in self.blockers_for(t, exclude=()) or self._would_block(ghost, t) for t in targets):
                 continue
             best.append((math.hypot(X - b["mat"][0], Y - b["mat"][1]), name))
-        return min(best)[1] if best else None
+        return [n for _, n in sorted(best)]
+
+    def parking_cell(self, b, targets, exclude_ids=(), taken_cells=()):
+        c = self.parking_cells(b, targets, exclude_ids, taken_cells)
+        return c[0] if c else None
 
     def _would_block(self, ghost, t):
         rc = GP.settings(self.cfg, "relocate", GP.RELOCATE)
@@ -388,7 +399,13 @@ class Agent(object):
             return False
         tx, ty = t["mat"]
         bx, by = ghost["mat"]
-        return by < ty - 20 and ty - by < float(rc["row_gap_mm"]) and abs(bx - tx) < float(rc["corridor_mm"]) + SB.object_radius(ghost)
+        if by < ty - 20 and ty - by < float(rc["row_gap_mm"]) and abs(bx - tx) < float(rc["corridor_mm"]) + SB.object_radius(ghost):
+            return True
+        if t.get("gp") is not None and t.get("spec") and ghost.get("xy") is not None:   # 옆에서 집게 열 공간을 막는 자리도 피한다 (2026-12-08)
+            from calib_bridge import mat_to_base
+            g2 = dict(ghost, xy=list(mat_to_base(bx, by)))
+            return bool(GP.side_blockers(t, [g2], t["spec"], self.cfg))
+        return False
 
     def add_relocations(self, plan, phys):
         """대상 앞에 키 큰 물체(비타500·종이컵 등)가 있으면 그 물체를 빈 칸에 잠시 치우는 단계(temp)를 앞에 넣고, 끝에 원래 자리로 되돌리는 단계를 붙인다.
@@ -418,13 +435,17 @@ class Agent(object):
             remaining = [self._item(o) for o, _ in order if o] + [it]
             moved_now = []
             for b in bl:
-                park = self.parking_cell(b, [t for t in remaining if t is not None], exclude_ids=parked, taken_cells=parked_cells)
-                if park is None:
+                cands = self.parking_cells(b, [t for t in remaining if t is not None], exclude_ids=parked, taken_cells=parked_cells)
+                if not cands:
                     self.log("[%s] 앞의 %s 를 치울 빈 칸이 없습니다" % (oid, b["id"]))
                     continue
-                why, spec, p = self.plan_pick(b, park, log=False, ignore=parked)
-                if why:
+                park, why, spec, p = None, None, None, None
+                for park in cands:                           # 가까운 칸부터, 놓기 계획이 서는 칸 (2026-12-08: 첫 칸이 옆 물체와 가까우면 다음 칸)
+                    why, spec, p = self.plan_pick(b, park, log=False, ignore=parked)
+                    if not why:
+                        break
                     self.log("[%s] 앞의 %s 를 %s 칸으로 치우지 못함: %s" % (oid, b["id"], park, why))
+                if why:
                     continue
                 steps += [{"skill": "pick", "object_id": b["id"], "temp": True}, {"skill": "place", "cell": park, "temp": True}]
                 new_phys[b["id"]] = (spec, p, None)
