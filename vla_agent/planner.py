@@ -157,7 +157,7 @@ SYSTEM = """너는 DOFBOT 로봇팔 분류 작업의 계획기다. 한국어 명
 얼룩 큐브=defect_stain, 찌그러진/구겨진 컵=defect_crush. 정상·양품 = status "normal". 종류 낱말만 있으면 정상·불량 모두 해당한다.
 상자: 왼쪽·좌측→"left", 오른쪽·우측→"right". 동작: 넣어·옮겨·놓아·치워·정리해·버려·모아·담아 = 모두 pick 뒤 place.
 개수: 1개·2개·하나만(1개)·전부/모두(해당 전부)·나머지(아직 계획에 없는 전부). 개수를 말하지 않으면 해당 물체 전부.
-순서: 먼저·그다음·마지막에 순서를 지키고, 그 외에는 명령에 적힌 순서대로 steps 를 만든다.
+순서: 먼저·그다음·마지막에 순서를 지키고, 그 외에는 명령에 적힌 순서대로 steps 를 만든다. 같은 말에 든 여러 물체는 가까운 줄(P1~P3, mat Y 가 작은 것)부터.
 조건: "~가 있으면" 은 장면에 있을 때만, "~만" 은 그것만, "~만 빼고" 는 그것을 제외한다.
 칸: 물체의 cell(P1~P6)은 작업대 칸 이름이다. "P3 의 물체"·"P1 에 있는 거" 처럼 칸을 말하면 그 칸의 물체를 고른다.
 대화: 앞선 응답이 clarify 였고 사용자가 답하면(예: "왼쪽") 원래 명령과 답을 합쳐 계획한다. 답이 여전히 모자라면 다시 clarify.
@@ -696,8 +696,9 @@ class RulePlanner(object):
             if not (t.classes or t.status or t.defects or t.cells):
                 return {"status": "refuse", "steps": [], "reason": "작업대에 옮길 물체가 없습니다"}
             return {"status": "refuse", "steps": [], "reason": "작업대에 %s 없습니다" % josa(self._name(t), "이", "가")}
-        if t.classes:
-            cand.sort(key=lambda o: list(t.classes).index(o["class"]) if o["class"] in t.classes else 99)
+        # 가까운 줄(매트 Y 작은 것, P1~P3)부터 집는다 (2026-12-07). 품목을 여럿 말했으면 말한 순서가 먼저
+        cand.sort(key=lambda o: ((list(t.classes).index(o["class"]) if o["class"] in t.classes else 99) if t.classes else 0,
+                                 (o.get("mat") or [0, 0])[1]))
         n = t.count if t.count is not None else len(cand)
         if n > len(cand):
             return {"status": "refuse", "steps": [], "reason": "%s %d개뿐이라 %d개를 옮길 수 없습니다" % (josa(self._name(t), "은", "는"), len(cand), n)}

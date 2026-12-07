@@ -37,6 +37,7 @@ for _p in (os.path.join(SRC, "l2_sort_v2"), HERE):
 
 import sort_core as C          # noqa: E402  ~/src/l2_sort_v2 (구동 라이브러리, 수정하지 않음)
 import stereo_bridge as SB     # noqa: E402
+import grip_plan as GP         # noqa: E402
 import planner as PL           # noqa: E402
 import validator as VL         # noqa: E402
 
@@ -85,6 +86,7 @@ class Agent(object):
         self.items, self.scene_items = [], []
         self.scene = None
         self.slot_uses = {"left": [0] * len(C.load_pick().BOX_SLOTS), "right": [0] * len(C.load_pick().BOX_SLOTS)}
+        self.slot_heights = {"left": [0.0] * len(C.load_pick().BOX_SLOTS), "right": [0.0] * len(C.load_pick().BOX_SLOTS)}   # 자리마다 쌓인 높이 (놓기 높이용)
         self.counts = {"left": 0, "right": 0}
         self.records = []
         self._lines = []
@@ -290,10 +292,18 @@ class Agent(object):
         spec = dict(it["spec"], box=box)
         me = dict(it, spec=spec)
         c = self.cfg["clearance"]
-        others = [o for o in self.items if o is not it] + SB.wall_items(self.cfg, it["gp"], c["neighbor_mm"])
-        why, safe = C.clearance(me, others + [me], self.cfg)
+        # 재관측 뒤에는 items 가 새 객체라 자기 자신의 새 검출이 '이웃' 으로 보일 수 있다 → 같은 물체(same_object)는 뺀다 (2026-12-07)
+        others = [o for o in self.items if o is not it and not (o.get("xy") is not None and it.get("xy") is not None and C.same_object(o, it))] \
+            + SB.wall_items(self.cfg, it["gp"], c["neighbor_mm"])
+        why, safe = GP.clearance(me, others + [me], self.cfg)        # 옆의 키 큰 물체로 미루지 않는다(2026-12-07). 길 위의 것은 이동 높이로
         if why is not None:
             return why, spec, None
+        open_deg, roll, why, how = GP.choose_open(it, others, spec, self.cfg)   # 좌우 이웃을 건드리지 않는 열림 폭·손목
+        if why is not None:
+            return why, spec, None
+        spec["open"], spec["roll"] = open_deg, roll
+        if log and open_deg != P.GRIP_OPEN:
+            self.log("  집게: %s" % how)
         if safe > spec["safe"]:
             spec["safe"] = safe
             if P.grasp_point(it["xy"][0], it["xy"][1], spec) is None:
@@ -319,6 +329,8 @@ class Agent(object):
         skipped, plan = [], None
         for slot in order:
             try:
+                drop, release, how = GP.place_height(it, spec, box, slot, self.slot_heights[box][slot], self.cfg)   # 집은 높이만큼 내려 놓는다
+                spec["drop"], spec["release"] = drop, release
                 plan = P.with_orders(P.plan_path(it["xy"][0], it["xy"][1], spec, slot), look)
                 bad = C.check_traj(plan, look)
                 why = bad[0] if bad else None
@@ -336,6 +348,8 @@ class Agent(object):
             return ("%s 상자의 모든 자리에 놓을 수 없음: %s" % (box, ", ".join(skipped))) if len(skipped) > 1 else why, spec, None
         if skipped and log:
             self.log("  %s 상자 자리 건너뜀: %s -> %d번째 자리" % (box, ", ".join(skipped), spec["slot"] + 1))
+        if log:
+            self.log("  놓기 %.0f (%s, 놓을 때 서보6 %d)" % (spec["drop"], how, spec["release"]))
         return None, spec, plan
 
     # ------------------------------------------------------------ ④ EXECUTE  ⑤ CHECK
@@ -445,6 +459,15 @@ class Agent(object):
                     raise C.Stopped("정지 요청")
                 rec["tries"] += 1
                 self.emit("row", rec)
+                if rec["tries"] == 1 and any(self.slot_uses[box]):
+                    # 앞 물체가 이 상자에 들어간 뒤라 자리·쌓인 높이가 바뀌었다: 놓기 높이(grip_plan.place_height)와 자리를 다시 정한다 (2026-12-07)
+                    why2, spec2, p2 = self.plan_pick(it, box, log=False)
+                    if why2 is not None:
+                        self.log("[%s] 자리를 다시 정하지 못해 앞 계획대로: %s" % (oid, why2))
+                    if why2 is None:
+                        spec, p = spec2, p2
+                        self.log("[%s] 상자 자리 다시 정함: %d번째 자리, 놓기 %.0f" % (oid, spec["slot"] + 1, spec["drop"]))
+                rec["slot"], rec["drop"] = spec["slot"], spec["drop"]
                 try:
                     self.pick_place(it, spec, p, rec)
                 except (C.Stopped, RuntimeError):
@@ -457,6 +480,7 @@ class Agent(object):
                 if ok:
                     self.counts[box] += 1
                     self.slot_uses[box][spec["slot"]] += 1
+                    self.slot_heights[box][spec["slot"]] += float(it.get("h") or 0.0)
                     self.log("[%s] 확인: 자리 비었음 → %s 상자 (%.0f초)" % (oid, box, rec.get("move_s", 0)))
                     break
                 self.log("[%s] 확인 실패: %s" % (oid, rec.get("why")))

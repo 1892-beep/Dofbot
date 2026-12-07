@@ -24,6 +24,14 @@
     "speed": 45,
     "verify": false
   },
+  "grip": {
+    "_설명": "집게 열림 계획(grip_plan.choose_open). 기본은 끝까지 열고, 집게 축 방향의 이웃(윗면이 손가락 끝보다 높음)이 있으면 그 앞에서 멈추는 폭으로 줄인다. 폭↔서보6 은 40 mm 122°·30 mm 139° 의 선형 외삽이라 open_max_mm 로 막는다(실측 전 추정). pad_mm 손가락 바깥 두께, finger_w_mm 손가락이 쓸고 가는 띠 폭, release_margin_mm 놓을 때 물체 폭에 더해 여는 폭",
+    "open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 70, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20
+  },
+  "place": {
+    "_설명": "놓기 높이(grip_plan.place_height). low=true 면 물체 바닥이 상자 바닥(floor_z) + 그 자리에 쌓인 높이 + box_geom.floor_clear 에 오도록 내려 놓는다(집을 때의 z 만큼 매달린 것을 고려). 손가락이 벽에 닿으면 벽 위에서 놓는다. false 면 물체 값 drop 그대로",
+    "low": true, "floor_z": 0.0
+  },
   "box_geom": {
     "_설명": "상자 안쪽 [x 방향, y 방향] mm, 벽 높이, 벽 두께, 자리가 벽에서 떨어져야 하는 여유, 물체 바닥이 상자 바닥 위로 남겨야 하는 여유. 벽은 clearance 에 '키 큰 물체' 로 들어간다",
     "inner": [

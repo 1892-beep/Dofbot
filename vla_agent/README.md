@@ -22,6 +22,7 @@ LLM 은 "무엇을 어디로 어떤 순서로" 만 정하고(물체 id + left/ri
 | `hangul_ime.py` | tkinter Entry 용 두벌식 한글 조합기(`Composer`, `HangulEntry`). `python3 hangul_ime.py` 로 자체 시험 |
 | `agent_ui.py` | tkinter 화면: 카메라 미리보기(구역 P1~P6, 계획한 상자 색·id·칸), **대화 칸**(나/로봇 말풍선, 큰 글씨, 내장 한글 조합기)·보내기·마이크·예시, 스테레오/계획 확인/구역 표시 체크, LLM 목록, 팔 연결·관측 자세로·관측만·시작·정지, 남은 시간, 계획·결과 표, 결과 문장(큰 글씨). `sort_ui.py` 와 같은 구성 |
 | `launch.sh` | 바탕화면 바로가기용 실행기: 사전 점검·Ollama 모델 미리 올리기 → `agent_ui`. `install` 로 바로가기 생성 |
+| `grip_plan.py` | 집게 열림·놓기 높이 계획(2026-12-07): 옆 물체로 미루지 않는 `clearance`, 좌우 이웃을 피하는 열림 폭·손목(`choose_open`), 집은 높이만큼 내려 놓는 `place_height` |
 | `chat.py` | 대화 세션(`ChatSession`): 글 하나마다 `Agent.prepare`(관측·계획·검증) → 이해한 내용·계획을 말하고 구동(`Agent.finish`), 되묻기면 다음 글을 답으로 이어 계획, 확인 모드면 '네' 를 기다림. 화면·CLI 공용 |
 | `voice_input.py` | 음성 입력 준비: `arecord` 녹음 + STT 백엔드 자리(http: OpenAI 호환 `/v1/audio/transcriptions`, cmd: 외부 명령, vosk). `python3 voice_input.py --list` 로 장치·STT 상태 |
 | `planner.py` | 장면 JSON(`scene_from_items`, 칸 이름 `cell`), 시스템 프롬프트·few-shot(대화·칸 예 포함), OpenAI 호환/Claude LLM 호출(앞 turn `history`), 규칙 파서(`RulePlanner`, P1~P6 칸 지목), 명령 지목 집합(`mentioned_ids`). 출력에 `understanding`(이해한 내용) |
@@ -60,6 +61,21 @@ python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 a
 - 예열: Ollama 가 닿으면 모델을 `keep_alive` 2시간으로 미리 올린다. `agent_ui` 는 시작하면서 YOLO 엔진을 열고 LLM 을 한 번 부르고 기구학 계획을 한 번 돌린다(`Agent.warmup(llm=False)`, 팔 통신 없음).
 - 팔은 사람이 '팔 연결'을 누르고 확인하기 전에는 통신하지 않는다. 바로가기로 켰다고 움직이지 않는다.
 - `agent_ui` 가 오류로 끝나면 터미널을 닫지 않고 Enter 를 기다린다.
+
+### 집기 순서·집게 열림·놓기 높이 (2026-12-07)
+
+- **옆에 키 큰 물체가 있어도 미루지 않는다.** 전에는 `sort_core.clearance` 가 집는 점 55 mm 안에 더 높은 물체가 있으면 "그것부터" 로 거부했다.
+  vla_agent 는 `grip_plan.clearance` 를 써서 그 규칙 없이 들고 가는 길 위의 물체·벽만 이동 높이에 반영한다(`sort_core` 는 바꾸지 않음).
+- **가까운 줄부터.** 같은 말에 든 여러 물체는 규칙 파서가 매트 Y 가 작은 것(P1~P3)부터 steps 에 넣는다. LLM 프롬프트에도 같은 규칙을 적었다. "먼저·그다음" 은 그대로 우선.
+- **집게 열림(`choose_open`).** 기본은 끝까지 열기(서보6 4°). 집게가 열리는 축(roll 0 = 1번 축 기준 좌우, roll 90 = 팔 방향) 위에서 손가락이 쓸고 가는 띠(`grip.finger_w_mm`)에
+  윗면이 손가락 끝보다 높은 이웃이 있으면 그 앞에서 멈추는 폭으로 줄인다(폭↔각도: `pick_yolo.DEG_PER_MM`, 40 mm 122°). 물체 폭 + `min_margin_mm` 가 안 나오면
+  회전 대칭인 물체(원기둥·공·정육면체)는 손목을 90° 돌려 다시 보고, 그래도 안 되면 "집게를 열 공간이 없음" 으로 건너뛴다(그 이웃을 먼저 옮기면 된다).
+  `plan_path` 는 `spec["open"]` 으로 집을 때 열림을, `spec["release"]` 로 놓을 때 열림을 받는다.
+- **놓기 높이(`place_height`).** 물체 바닥이 상자 바닥(`place.floor_z`) + 그 자리에 쌓인 높이 + `box_geom.floor_clear` 에 오도록 내려 놓는다
+  (drop = 쌓인 높이 + 5 + 집을 때의 z). 놓을 때는 물체 폭 + `grip.release_margin_mm` 만 열고, 벽 위로 올라온 뒤 끝까지 연다.
+  손가락이 벽 안에서 안쪽 벽에 닿는 자리(BOX_SLOTS 의 y ±25 자리)는 벽 위(wall_h + 15)에서 놓는다. 앞 물체가 같은 상자에 들어간 뒤에는 집기 직전에
+  자리·높이를 다시 정한다(`execute` 의 "상자 자리 다시 정함"). `place.low=false` 면 물체 값 `drop` 그대로.
+- 폭↔각도 관계는 contract 의 두 점(30·40 mm)을 선형 외삽한 것이고 `grip.open_max_mm`(70)로 막아 두었다. **실물에서 열림 폭을 재서 고쳐야 한다.** 실물 미시험.
 
 ### 대화형 명령 (2026-12-06)
 

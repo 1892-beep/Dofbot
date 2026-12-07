@@ -648,7 +648,8 @@ def plan_path(x, y, spec, slot=0):
                            % (math.hypot(x, y), math.degrees(math.atan2(y, x))))
     x, y = gp[0], gp[1]
     zs, zd, roll = float(spec["safe"]), float(spec["drop"]), float(spec["roll"])
-    g = [GRIP_OPEN]
+    g = [int(spec.get("open", GRIP_OPEN))]            # 집을 때 열림 (vla_agent/grip_plan: 옆 물체가 있으면 덜 연다). 기본 끝까지
+    gr = [int(spec.get("release", g[0]))]             # 놓을 때 열림 (상자 벽 안에서는 덜 연다). 벽 위로 올라온 뒤 끝까지 연다
     steps = []
     state = {"pitch": None}
 
@@ -666,10 +667,12 @@ def plan_path(x, y, spec, slot=0):
     move("상자 위로", (x, y, zs), (bx, by, zs), spec["close"])
     move("상자 안으로", (bx, by, zs), (bx, by, zd), spec["close"])
     last = steps[-1][1][-1]
-    steps.append(("놓기", [last[:5] + g]))
-    move("상자 위로", (bx, by, zd), (bx, by, zs), g[0])
+    steps.append(("놓기", [last[:5] + gr]))
+    move("상자 위로", (bx, by, zd), (bx, by, zs), gr[0])
     last = steps[-1][1][-1]
-    steps.append(("관측 자세 (관절 보간)", [v + g for v in joint_path(last[:5], arm.LOOK)]))
+    if gr[0] != GRIP_OPEN:
+        steps.append(("그리퍼 열기", [last[:5] + [GRIP_OPEN]]))
+    steps.append(("관측 자세 (관절 보간)", [v + [GRIP_OPEN] for v in joint_path(last[:5], arm.LOOK)]))
     return steps
 
 

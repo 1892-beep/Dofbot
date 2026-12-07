@@ -1,0 +1,168 @@
+# -*- coding: utf-8 -*-
+"""집게 열림·놓기 높이 계획 (2026-12-07). sort_core 는 바꾸지 않고 vla_agent 의 plan_pick 에서 쓴다.
+
+1) clearance(it, items, cfg): sort_core.clearance 와 같되 '바로 옆에 키 큰 물체 - 그것부터' 로 미루지 않는다.
+   들고 가는 길(track) 근처의 키 큰 물체·상자 벽은 전처럼 이동 높이를 올린다.
+2) choose_open(it, others, spec, cfg): 집게를 열 때 좌우(집게 축 방향)의 이웃을 건드리지 않게 열림 폭을 정한다.
+   기본은 끝까지 열기(GRIP_OPEN). 손가락이 쓸고 지나는 자리에 이웃(윗면이 손가락 끝보다 높은 것)이 있으면 그 이웃 앞에서 멈추는 폭으로
+   줄이고, 그래도 물체 폭 + min_margin 이 안 나오면 손목을 90° 돌려 다시 본다(회전 대칭인 물체만). 둘 다 안 되면 막힌 이유를 돌려준다.
+   폭 ↔ 서보6 각도는 pick_yolo.DEG_PER_MM 의 선형 관계(40 mm 122°, 30 mm 139°)를 쓴다. 40 mm 밖에서는 외삽이므로 open_max_mm 로 막는다.
+3) place_height(it, spec, box, slot, pile_h, cfg): 놓기 높이. 물체 바닥이 상자 바닥(또는 그 자리에 먼저 놓인 더미) 위 floor_clear 에 오도록
+   drop = pile_h + floor_clear + z(쥐는 면이 물체 바닥에서 떨어진 높이 = 집을 때의 z). 그리퍼가 벽 안으로 들어가는데 손가락이 벽에 닿으면
+   벽 위로 올려 놓는다(전처럼 떨어뜨리되 이유를 적는다).
+Python 3.6.
+"""
+from __future__ import print_function
+import math
+
+import sort_core as C
+import stereo_bridge as SB
+
+GRIP = {"open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 70, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20}
+PLACE = {"low": True, "floor_z": 0.0}
+
+
+def settings(cfg, key, base):
+    s = dict(base)
+    s.update({k: v for k, v in ((cfg or {}).get(key) or {}).items() if not k.startswith("_")})
+    return s
+
+
+# ------------------------------------------------------------------ 폭 ↔ 서보6
+def width_of(deg, cfg=None):
+    P = C.load_pick()
+    g = settings(cfg, "grip", GRIP)
+    return min(float(g["open_max_mm"]), 40.0 + (122.0 - float(deg)) / P.DEG_PER_MM)
+
+
+def deg_for(width, cfg=None):
+    P = C.load_pick()
+    g = settings(cfg, "grip", GRIP)
+    width = min(float(width), float(g["open_max_mm"]))
+    return int(round(min(180.0, max(float(P.GRIP_OPEN), 122.0 - (width - 40.0) * P.DEG_PER_MM))))
+
+
+def object_width(it, spec):
+    """집게 축 방향의 물체 폭 (mm). 상자 모델은 짧은 변 W, 원기둥은 쥐는 높이의 지름."""
+    if spec.get("ref") == "box":
+        return float(spec.get("W") or 2 * SB.object_radius(it))
+    prof = spec.get("profile")
+    if prof:
+        z = float(spec["z"])
+        r = prof[0][1]
+        for h, rr in prof:
+            if h <= z:
+                r = rr
+        return 2.0 * float(r)
+    return 2.0 * float(spec.get("r") or SB.object_radius(it))
+
+
+def symmetric(spec):
+    """손목을 90° 돌려 집어도 되는 물체: 원기둥·공·정육면체. 누운 병·지우개·컵 테두리 집기는 아니다."""
+    if spec.get("rim_r") or spec.get("lying"):
+        return False
+    if spec.get("ref") == "box":
+        return abs(float(spec.get("L", 0)) - float(spec.get("W", 1))) < 1e-6
+    return True
+
+
+def jaw_axes(gx, gy, roll):
+    """집는 점에서 집게가 열리는 축(단위 벡터)과 그 수직 방향. roll 0: 1번 축 기준 접선 방향(좌우), roll 90: 팔 방향."""
+    r = math.hypot(gx, gy) or 1.0
+    rad = (gx / r, gy / r)
+    tan = (-gy / r, gx / r)
+    a = math.radians(roll)
+    axis = (math.cos(a) * tan[0] + math.sin(a) * rad[0], math.cos(a) * tan[1] + math.sin(a) * rad[1])
+    perp = (-axis[1], axis[0])
+    return axis, perp
+
+
+def _limit(gx, gy, roll, tip_z, others, g):
+    """이웃 때문에 허용되는 최대 열림 폭 (mm) 과 막는 이웃 이름. 이웃이 없으면 (open_max, None)."""
+    axis, perp = jaw_axes(gx, gy, roll)
+    limit, who = float(g["open_max_mm"]), None
+    for o in others:
+        if o.get("xy") is None or o.get("h") is None or float(o["h"]) <= tip_z:
+            continue
+        dx, dy = o["xy"][0] - gx, o["xy"][1] - gy
+        along, across = abs(dx * axis[0] + dy * axis[1]), abs(dx * perp[0] + dy * perp[1])
+        r = 2.5 if o.get("cls") == "box_wall" else SB.object_radius(o)
+        if across - r < g["finger_w_mm"] / 2.0:
+            w = 2.0 * (along - r - g["pad_mm"])
+            if w < limit:
+                limit, who = w, (C.KO.get(o.get("cls"), o.get("cls")) if o.get("cls") != "box_wall" else "상자 벽")
+    return limit, who
+
+
+def choose_open(it, others, spec, cfg=None):
+    """(열림 서보6 각도, roll, 막힌 이유 또는 None, 설명). spec 은 바꾸지 않는다."""
+    P = C.load_pick()
+    g = settings(cfg, "grip", GRIP)
+    if spec.get("rim_r"):
+        return P.GRIP_OPEN, spec["roll"], None, "테두리 집기: 끝까지 열기"
+    gx, gy = it["gp"][0], it["gp"][1]
+    w_obj = object_width(it, spec)
+    need = w_obj + float(g["min_margin_mm"])
+    tip_z = float(spec["z"]) - P.GRASP_BACK
+    rolls = [spec["roll"]] + ([(spec["roll"] + 90) % 180] if symmetric(spec) else [])
+    tried = []
+    for roll in rolls:
+        limit, who = _limit(gx, gy, roll, tip_z, others, g)
+        if who is None:
+            return P.GRIP_OPEN, roll, None, ("끝까지 열기" if roll == spec["roll"] else "손목 %d°: 끝까지 열기" % (90 + roll))
+        if limit >= need:
+            w = min(limit, float(g["open_max_mm"]))
+            return deg_for(w, cfg), roll, None, "옆 %s 때문에 %.0f mm 만 열기(서보6 %d%s)" % (who, w, deg_for(w, cfg), "" if roll == spec["roll"] else ", 손목 %d°" % (90 + roll))
+        tried.append("%s(%.0f mm)" % (who, max(0.0, limit)))
+    return None, None, "옆 %s 가 가까워 집게를 열 공간이 없음 (필요 %.0f mm)" % (", ".join(tried), need), ""
+
+
+def clearance(it, items, cfg):
+    """sort_core.clearance 에서 '그것부터' 를 뺀 것: (None, 필요한 이동 높이)."""
+    P = C.load_pick()
+    c, spec = cfg["clearance"], it["spec"]
+    gx, gy = it["gp"][0], it["gp"][1]
+    safe = float(spec["safe"])
+    track = C._track((gx, gy), P.BOX[spec["box"]])
+    for o in items:
+        if o is it or o.get("xy") is None:
+            continue
+        ox, oy = o["xy"]
+        if min(math.hypot(ox - tx, oy - ty) for tx, ty in track) < c["track_mm"]:
+            safe = max(safe, spec["z"] + o["h"] + c["margin_mm"])
+    return None, safe
+
+
+def place_height(it, spec, box, slot, pile_h, cfg=None):
+    """(놓기 높이 drop, 놓을 때 열림 각도 release, 설명). drop 은 쥐는 면 가운데 높이(spec z·drop 과 같은 기준)."""
+    P = C.load_pick()
+    p = settings(cfg, "place", PLACE)
+    g = settings(cfg, "grip", GRIP)
+    geom = SB.box_geom(cfg or {})
+    w_obj = object_width(it, spec) if not spec.get("rim_r") else 0.0
+    w_held = max(w_obj, 40.0 + (122.0 - float(spec["close"])) / P.DEG_PER_MM)       # 쥔 상태의 폭 (테두리 집기는 거의 닫힌 폭)
+    release = deg_for(w_held + float(g["release_margin_mm"]), cfg)
+    if not p["low"]:
+        return float(spec["drop"]), release, "설정(place.low=false): 물체 값 놓기 높이"
+    z = float(spec["z"])
+    drop = float(p["floor_z"]) + float(pile_h) + float(geom["floor_clear"]) + z
+    note = "바닥%s 위 %.0f mm 에 바닥이 오게" % ((" 더미 %.0f" % pile_h) if pile_h else "", geom["floor_clear"])
+    tip = drop - P.GRASP_BACK
+    if tip < float(geom["wall_h"]):
+        # 손가락이 벽 안으로 들어간다: 열린 손가락 끝이 안쪽 벽에 닿지 않는지 (집게 축 방향 반 폭 + 패드, 수직 방향 손가락 두께 반)
+        bx, by = P.BOX[box]
+        dx, dy = P.BOX_SLOTS[slot % len(P.BOX_SLOTS)]
+        axis, perp = jaw_axes(bx + dx, by + dy, spec["roll"])
+        half_w = width_of(release, cfg) / 2.0 + float(g["pad_mm"])
+        half_t = float(g["finger_w_mm"]) / 2.0
+        ok = True
+        for sx, sy in ((half_w, half_t), (half_w, -half_t), (-half_w, half_t), (-half_w, -half_t)):
+            px = dx + sx * axis[0] + sy * perp[0]
+            py = dy + sx * axis[1] + sy * perp[1]
+            if abs(px) > geom["inner"][0] / 2.0 - 2 or abs(py) > geom["inner"][1] / 2.0 - 2:
+                ok = False
+        if not ok:
+            drop = max(drop, float(geom["wall_h"]) + P.GRASP_BACK + 5.0)
+            note = "손가락이 벽에 닿아 벽 위(%.0f)에서 놓음" % drop
+    drop = min(drop, float(spec["drop"]))                      # 물체 값의 놓기 높이보다 높이 놓지는 않는다
+    return round(drop, 1), release, note

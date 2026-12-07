@@ -269,6 +269,45 @@ class FakeLLM(object):
         self.httpd.shutdown()
 
 
+def test_grip(cfg):
+    """집게 열림·놓기 높이 계획 (grip_plan)"""
+    import grip_plan as GP
+    P = C.load_pick()
+    spec = dict(P.OBJ["wood_cube"], box="left")
+    it = dict(cls="wood_cube", base="wood_cube", xy=(190.0, -73.0), h=30.0, gp=(190.0, -73.0, "중심"), spec=spec)
+    far = dict(cls="pingpong_ball", base="pingpong_ball", xy=(190.0, 40.0), h=39.0)       # 집게 축(접선) 방향 110 mm 밖
+    side = dict(cls="pingpong_ball", base="pingpong_ball", xy=(168.0, -112.0), h=39.0)    # 접선 방향 약 45 mm: 끝까지 열면 닿음
+    low = dict(side, h=5.0)                                                               # 손가락 끝보다 낮으면 무시
+    o1 = GP.choose_open(it, [far], spec, cfg)
+    o2 = GP.choose_open(it, [side], spec, cfg)
+    o3 = GP.choose_open(it, [low], spec, cfg)
+    check("집게: 이웃이 멀면 끝까지 열기", o1[0] == P.GRIP_OPEN and o1[2] is None, o1)
+    check("집게: 옆에 공이 있으면 덜 열거나 손목 돌림", o2[2] is None and (o2[0] > P.GRIP_OPEN or o2[1] != spec["roll"]), o2)
+    check("집게: 낮은 이웃은 무시", o3[0] == P.GRIP_OPEN, o3)
+    er = dict(P.OBJ["eraser"], box="left")
+    ite = dict(it, cls="eraser", base="eraser", h=11.0, spec=er)
+    touching = dict(side, xy=(181.0, -97.0))                                              # 접선 방향 26 mm: 폭이 안 나옴
+    o4 = GP.choose_open(ite, [touching], er, cfg)
+    check("집게: 지우개(회전 불가) 바로 옆 공 → 막힘", o4[2] is not None and "공간이 없음" in o4[2], o4)
+    d0 = GP.place_height(it, spec, "left", 0, 0.0, cfg)
+    d1 = GP.place_height(it, spec, "left", 0, 30.0, cfg)
+    d3 = GP.place_height(it, spec, "left", 3, 0.0, cfg)
+    g = SB.box_geom(cfg)
+    check("놓기: 바닥 위 floor_clear 에 바닥이 오게 (drop = z + %.0f)" % g["floor_clear"], abs(d0[0] - (spec["z"] + g["floor_clear"])) < 0.1, d0)
+    check("놓기: 쌓인 높이만큼 올림", abs(d1[0] - d0[0] - 30.0) < 0.1, d1)
+    check("놓기: 벽에 닿는 자리는 벽 위", d3[0] >= g["wall_h"] + P.GRASP_BACK and "벽" in d3[2], d3)
+    check("놓기: 놓을 때 열림은 물체 폭 + 여유 (끝까지 아님)", P.GRIP_OPEN < d0[1] < spec["close"], d0)
+    sp = dict(spec, open=100, release=110, drop=d0[0])
+    steps = P.plan_path(190.0, -73.0, sp, 0)
+    labels = [l.split(" (")[0] for l, _ in steps]
+    g6 = {l.split(" (")[0]: rows[-1][5] for l, rows in steps}
+    check("plan_path: 집을 때 open, 놓을 때 release, 벽 위에서 끝까지 열기", g6["내려가기"] == 100 and g6["놓기"] == 110 and labels.count("그리퍼 열기") == 2
+          and steps[-1][1][-1][5] == P.GRIP_OPEN, (labels, g6))
+    me = dict(it, spec=spec)
+    why, safe = GP.clearance(me, [me, side], cfg)
+    check("clearance: 옆의 키 큰 물체로 미루지 않음", why is None, why)
+
+
 def test_llm(cfg):
     f = FakeLLM()
     try:
@@ -425,12 +464,14 @@ def test_sim_agent(cfg, quick=False):
         res = rec["result"]
         got = [(r["id"], r["result"]) for r in res]
         check("가상 장면: 건전지 2개 왼쪽, 종이컵 오른쪽 (%.0f초)" % rec["latency_s"]["total"],
-              rec["plan"]["status"] == "ok" and got == [("battery_1", "ok"), ("battery_2", "ok"), ("paper_cup_1", "ok")]
+              rec["plan"]["status"] == "ok" and got == [("battery_2", "ok"), ("battery_1", "ok"), ("paper_cup_1", "ok")]   # 가까운 줄(battery_2, Y 작음)부터
               and world.in_box(0, "left") and world.in_box(1, "left") and world.in_box(2, "right"),
               (rec["errors"], [(r["id"], r["result"], r.get("why")) for r in res]))
         check("보고 문장", "건전지 2개를 왼쪽 상자에" in rec["sentence"] and "종이컵을 오른쪽 상자에" in rec["sentence"], rec["sentence"])
         check("기록: objects·plan·latency", rec["objects"] and rec["plan"] and rec["latency_s"].get("execute"), rec["latency_s"])
-        check("step 순서대로 실행 (비용순 아님)", [r["id"] for r in res] == ["battery_1", "battery_2", "paper_cup_1"], [r["id"] for r in res])
+        check("step 순서대로 실행 (비용순 아님)", [r["id"] for r in res] == ["battery_2", "battery_1", "paper_cup_1"], [r["id"] for r in res])
+        slots = [r.get("slot") for r in res]
+        check("두 번째 건전지는 다른 자리에 (앞 물체 위에 내려놓지 않음)", res[0].get("slot") != res[1].get("slot"), slots)
         rec = ag.run_command("공을 치워", stereo=False)
         check("되묻기: 팔이 움직이지 않음", rec["plan"]["status"] == "clarify" and not rec["result"] and "질문" in rec["sentence"], rec["sentence"])
         rec = ag.run_command("지우개를 왼쪽에", stereo=False)
@@ -472,6 +513,7 @@ def main():
     test_scene(cfg)
     test_walls(cfg)
     test_heights(cfg)
+    test_grip(cfg)
     test_llm(cfg)
     test_voice()
     test_sim_agent(cfg, quick)
