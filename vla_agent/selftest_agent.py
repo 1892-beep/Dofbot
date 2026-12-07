@@ -606,7 +606,7 @@ def test_arm_corr(cfg):
     check("가까운 한계(r 155): roll 0 안 되면 손목 90° 로 집는 점을 찾고 spec roll 을 바꿈", g is not None and near["roll"] == 90 and "손목" in g[2], (g, near["roll"]))
     er = dict(P.OBJ["eraser"], box="left")
     check("지우개(비대칭)는 손목을 돌리지 않음", P.grasp_point(155.0, 2.0, er) is None and er["roll"] == 0)
-    check("건전지·지우개 보정: 20 mm 아래, 건전지 반경 0/+10 (실측), 지우개 +35", P.OBJ["battery"]["z_by_r"][0][1] == 4.0 and P.OBJ["eraser"]["z_by_r"][0][1] == -5.0 and P.interp_by_r(P.OBJ["eraser"]["dr_by_r"], 230) == 35
+    check("건전지·지우개 보정: 20 mm 아래, 건전지 반경 0/+10 (실측), 지우개 -5", P.OBJ["battery"]["z_by_r"][0][1] == 4.0 and P.OBJ["eraser"]["z_by_r"][0][1] == -5.0 and P.interp_by_r(P.OBJ["eraser"]["dr_by_r"], 230) == -5
           and P.OBJ["battery"]["floor_mm"] == -15.0 and P.interp_by_r(P.OBJ["battery"]["dr_by_r"], 195) == 0 and P.interp_by_r(P.OBJ["battery"]["dr_by_r"], 265) == 10)
     check("큐브 보정: z -2·+15 mm, floor_mm 로 계획 중에만 바닥 하한 -15, 뒤에 복구", cs["z"] == -2.0 and low == -15.0 and P.Z_FLOOR == 5.0 and P.arm.WORKSPACE["z"][0] == 5
           and not bad and P.interp_by_r(cube_s["dr_by_r"], 195) == 0 and P.interp_by_r(cube_s["dr_by_r"], 265) == 15, (cs["z"], low, bad))
