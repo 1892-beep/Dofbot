@@ -584,7 +584,8 @@ def test_arm_corr(cfg):
     P.ARM_CORR = True
     cz = [P.spec_for(cup, r, 0.0)["z"] for r in (195.0, 265.0)]
     P.ARM_CORR = None
-    check("종이컵 보정: 먼 줄 z 50·+15 mm, 가까운 줄 그대로, 내려가기 수직 우선 표시", cz == [60.0, 50.0] and P.interp_by_r(cup["dr_by_r"], 265) == 15 and cup.get("approach_vertical") is True, cz)
+    check("종이컵 보정: 먼 줄 z 50, 반경 +40/+55, 찌그러진 컵도 같음, 내려가기 수직 우선", cz == [60.0, 50.0] and P.interp_by_r(cup["dr_by_r"], 195) == 40
+          and P.interp_by_r(cup["dr_by_r"], 265) == 55 and P.OBJ["defect_crush"]["dr_by_r"] == cup["dr_by_r"] and cup.get("approach_vertical") is True, cz)
     steps = P.plan_path(240.0, 30.0, dict(cup, box="right"), 0)
     check("종이컵 plan_path: 내려가기 뒤 PREFER_VERTICAL 이 다시 꺼짐", P.PREFER_VERTICAL is False and any(l.startswith("내려가기") for l, _ in steps))
     cube_s = dict(P.OBJ["wood_cube"], box="left")
