@@ -637,7 +637,8 @@ class AgentUI(object):
             name = PL.KO_NAME.get(o.get("class"), o.get("class", ""))
             if o.get("defect"):
                 name += "(%s)" % PL.DEFECT_KO.get(o["defect"], o["defect"])
-            self.tree.insert("", "end", iid=oid, values=(n, oid, name, "왼쪽" if steps[i + 1]["box"] == "left" else "오른쪽", "…", ""), tags=("run",))
+            dest = steps[i + 1].get("box") or steps[i + 1].get("cell")
+            self.tree.insert("", "end", iid=oid, values=(n, oid, name, {"left": "왼쪽", "right": "오른쪽"}.get(dest, dest), "…", ""), tags=("run",))
             i += 2
 
     def show_row(self, rec):
@@ -705,7 +706,7 @@ class AgentUI(object):
         planned = {}
         for r in self.tree.get_children():
             v = self.tree.item(r, "values")
-            planned[v[1]] = "left" if v[3] == "왼쪽" else "right"
+            planned[v[1]] = {"왼쪽": "left", "오른쪽": "right"}.get(v[3], v[3])
         for it in list(self.ag.vision.items):
             if it.get("box") is None:
                 continue
@@ -722,8 +723,8 @@ class AgentUI(object):
                     if s.get("id") == oid and s.get("cell"):
                         cell = " " + s["cell"]
             if oid and oid in planned:
-                c = BOX_BGR[planned[oid]]
-                text = "%s%s %s>%s" % (oid, cell, st, "L" if planned[oid] == "left" else "R")
+                c = BOX_BGR.get(planned[oid], CELL_BGR)
+                text = "%s%s %s>%s" % (oid, cell, st, {"left": "L", "right": "R"}.get(planned[oid], planned[oid]))
             elif it.get("gp") is None and (it.get("note") or "").startswith("닿지"):
                 c, text = (0, 0, 255), "%s %s OUT" % (it["cls"], st)
             else:

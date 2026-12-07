@@ -123,7 +123,7 @@ def clearance(it, items, cfg):
     c, spec = cfg["clearance"], it["spec"]
     gx, gy = it["gp"][0], it["gp"][1]
     safe = float(spec["safe"])
-    track = C._track((gx, gy), P.BOX[spec["box"]])
+    track = C._track((gx, gy), tuple(spec.get("target_xy") or P.BOX[spec["box"]]))
     for o in items:
         if o is it or o.get("xy") is None:
             continue
@@ -133,15 +133,22 @@ def clearance(it, items, cfg):
     return None, safe
 
 
+def release_deg(it, spec, cfg=None):
+    """놓을 때 열림 각도: 쥔 폭(물체 폭 또는 닫힘 각도의 폭) + release_margin 만 연다."""
+    P = C.load_pick()
+    g = settings(cfg, "grip", GRIP)
+    w_obj = object_width(it, spec) if not spec.get("rim_r") else 0.0
+    w_held = max(w_obj, 40.0 + (122.0 - float(spec["close"])) / P.DEG_PER_MM)
+    return deg_for(w_held + float(g["release_margin_mm"]), cfg)
+
+
 def place_height(it, spec, box, slot, pile_h, cfg=None):
     """(놓기 높이 drop, 놓을 때 열림 각도 release, 설명). drop 은 쥐는 면 가운데 높이(spec z·drop 과 같은 기준)."""
     P = C.load_pick()
     p = settings(cfg, "place", PLACE)
     g = settings(cfg, "grip", GRIP)
     geom = SB.box_geom(cfg or {})
-    w_obj = object_width(it, spec) if not spec.get("rim_r") else 0.0
-    w_held = max(w_obj, 40.0 + (122.0 - float(spec["close"])) / P.DEG_PER_MM)       # 쥔 상태의 폭 (테두리 집기는 거의 닫힌 폭)
-    release = deg_for(w_held + float(g["release_margin_mm"]), cfg)
+    release = release_deg(it, spec, cfg)
     if not p["low"]:
         return float(spec["drop"]), release, "설정(place.low=false): 물체 값 놓기 높이"
     z = float(spec["z"])

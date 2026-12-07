@@ -191,11 +191,21 @@ class SimWorld(object):
             self.version += 1
             return best["id"], "중심 오차 %.0f mm" % dist
 
-    def release(self, oid, dest):
+    def release(self, oid, dest, mat=None):
+        """놓기. mat=(X, Y) 를 주면 상자가 아니라 작업대의 그 자리에 다시 놓는다 (칸으로 옮기기)."""
         with self.lock:
             o = self.objs[oid]
-            o.update(state="box:" + dest, slot=None)
+            if mat is not None:
+                o.update(state="table", slot=None, X=float(mat[0]), Y=float(mat[1]), lie=None)
+                self.version += 1
+            else:
+                o.update(state="box:" + dest, slot=None)
             self._feed()
+
+    def placed_at(self, oid):
+        """작업대에 있으면 (X, Y), 아니면 None"""
+        o = self.objs[oid]
+        return (o["X"], o["Y"]) if o["state"] == "table" else None
 
     def in_box(self, oid, dest):
         return self.objs[oid]["state"] == "box:" + dest

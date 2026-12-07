@@ -4,6 +4,7 @@
 validate(plan, scene, command=None) → (정리한 plan, None) 또는 (None, 오류 문장).
 clarify/refuse 는 형식만 통과하면 그대로 돌려준다.
 """
+import re
 import planner as PL
 
 BOXES = PL.BOXES
@@ -41,6 +42,7 @@ def validate(plan, scene, command=None):
     if len(steps) > MAX_STEPS:
         return None, "단계가 %d개로 상한 %d 초과" % (len(steps), MAX_STEPS)
     ids = {o["id"]: o for o in scene["objects"]}
+    where = {o["id"]: (o.get("cell") or "").upper() for o in scene["objects"] if o.get("cell")}   # 칸 점유 (옮기면 갱신)
     out, used = [], set()
     i = 0
     while i < len(steps):
@@ -60,14 +62,28 @@ def validate(plan, scene, command=None):
             return None, "%d번째 단계: 물체 %s 를 두 번 옮김" % (i + 1, oid)
         if i + 1 >= len(steps) or not isinstance(steps[i + 1], dict) or steps[i + 1].get("skill") != "place":
             return None, "%d번째 단계: pick 뒤에 place 가 없음" % (i + 1)
-        box = steps[i + 1].get("box")
-        if box not in BOXES:
+        box, cell = steps[i + 1].get("box"), steps[i + 1].get("cell")
+        if box is None and cell is not None:                 # 칸으로 옮기기 (2026-12-07)
+            cell = str(cell).strip().upper()
+            if not re.match(r"^P[1-6]$", cell):
+                return None, "%d번째 단계: cell 이 P1~P6 이 아님: %r" % (i + 2, cell)
+            if where.get(oid) == cell:
+                return None, "%s 는 이미 %s 칸에 있음" % (oid, cell)
+            occ = [k for k, c in where.items() if c == cell and k != oid]
+            if occ:
+                return None, "%s 칸에 %s 가 있어 놓을 수 없음" % (cell, ", ".join(occ))
+        elif box not in BOXES:
             return None, "%d번째 단계: box 가 left/right 가 아님: %r" % (i + 2, box)
         if not ids[oid].get("reachable", True):
             return None, "%s 는 팔이 닿지 않는 자리에 있음" % oid
         used.add(oid)
         out.append({"skill": "pick", "object_id": oid})
-        out.append({"skill": "place", "box": box})
+        if box is None:
+            where[oid] = cell
+            out.append({"skill": "place", "cell": cell})
+        else:
+            where.pop(oid, None)
+            out.append({"skill": "place", "box": box})
         i += 2
     if command:
         allowed = PL.mentioned_ids(command, scene)
@@ -88,6 +104,6 @@ def pairs(plan):
             out.append((None, None))
             i += 1
         else:
-            out.append((steps[i]["object_id"], steps[i + 1]["box"]))
+            out.append((steps[i]["object_id"], steps[i + 1].get("box") or steps[i + 1].get("cell")))
             i += 2
     return out

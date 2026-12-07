@@ -1,6 +1,8 @@
 # Changelog
 
 ## 2026-12-07
+- 추가: 칸으로 옮기기 1단계 (미시험, 가상 장면만). 계획의 `place` 가 `box` 대신 `cell`(P1~P6)을 받는다. `vla_agent/planner.py`: 목적지 칸 문형(`DEST_CELL_RE`, "P4 로"·"3번 칸에"·"P6 에 넣어", "에 있는"·"에서" 제외), 목적지 칸을 대상에서 제외, 칸 하나에 하나·빈 칸·이미 그 칸 거부, 후보가 여럿이면 되묻기, 절 나누기에 목적지 칸 추가, LLM 프롬프트·few-shot. `validator.py`: cell 검사와 칸 점유 추적(앞 단계에서 비운 칸 허용), `pairs` 가 칸을 돌려줌. `agent.py`: `plan_place_cell`(칸 가운데 → 로봇 좌표, 점유·닿음 검사, 놓기 높이 바닥+5+z), 실행·확인·보고 문장이 칸을 다룸, `_others` 로 이웃 계산 공통화. `calib/homography/pick_yolo.py` `plan_path` 가 `spec["target_xy"]` 를 받음. `l2_sort_v2/sim_world.py` `release(mat=)`·`placed_at`. `chat.py`·`agent_ui.py` 는 "→ P4 칸" 표시. `grip_plan.release_deg` 분리.
+- 시험: `selftest_agent.py` 91/91 통과(규칙 12문형·검증기 3·가상 칸 이동 3 추가). 가상 장면에서 "건전지를 P4 로 옮겨" 실행·확인 통과, 화면판 autotest 통과.
 - 추가: `vla_agent/cell_test.py` 칸 P1~P6 집기 정확도 시험 스크립트. 칸마다 규칙 파서 명령("Pn 물체를 왼쪽/오른쪽에")을 Agent.run_command 로 실행해 검출 좌표·칸 중심 오차·집기 결과·집게 각도·확인을 표와 `runs/cell_test_*.csv` 로 남긴다. 가상 장면 6칸(건전지·지우개·원목큐브·탁구공·비타500·종이컵) 모두 ok, 오차 1 mm 이내. 실물 미시험.
 - 변경: `vla_agent/planner.py` 계획 단계 상한 `MAX_STEPS` 8→12 (한 번에 옮기는 물체 4개→6개). LLM 프롬프트·검증기(공유 상수)·README·selftest(14단계 거부 사례) 갱신. 규칙 파서 6개 ok, 7개 거부 확인. 시간 예산(180초, 물체당 30초 추정)은 그대로라 6개면 예산을 끝까지 쓴다.
 - 추가: `vla_agent/jetson_clocks.service` 부팅 때 `jetson_clocks` 를 켜는 systemd 단위(설치는 sudo 로 사용자가). `launch.sh` 사전 점검에 GPU 클록이 최대인지 항목 추가. 실측: jetson_clocks 뒤 GPU 691→921 MHz, 앱 CPU 120→100 %.

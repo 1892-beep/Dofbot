@@ -26,7 +26,7 @@ LLM 은 "무엇을 어디로 어떤 순서로" 만 정하고(물체 id + left/ri
 | `chat.py` | 대화 세션(`ChatSession`): 글 하나마다 `Agent.prepare`(관측·계획·검증) → 이해한 내용·계획을 말하고 구동(`Agent.finish`), 되묻기면 다음 글을 답으로 이어 계획, 확인 모드면 '네' 를 기다림. 화면·CLI 공용 |
 | `voice_input.py` | 음성 입력 준비: `arecord` 녹음 + STT 백엔드 자리(http: OpenAI 호환 `/v1/audio/transcriptions`, cmd: 외부 명령, vosk). `python3 voice_input.py --list` 로 장치·STT 상태 |
 | `planner.py` | 장면 JSON(`scene_from_items`, 칸 이름 `cell`), 시스템 프롬프트·few-shot(대화·칸 예 포함), OpenAI 호환/Claude LLM 호출(앞 turn `history`), 규칙 파서(`RulePlanner`, P1~P6 칸 지목), 명령 지목 집합(`mentioned_ids`). 출력에 `understanding`(이해한 내용) |
-| `validator.py` | 형식·의미 검사 (enum, pick→place 짝, 중복, 12단계 상한, 명령 지목 집합 ⊆). `understanding` 은 그대로 넘김 |
+| `validator.py` | 형식·의미 검사 (enum, pick→place 짝, 중복, 12단계 상한, 명령 지목 집합 ⊆, 칸 목적지의 점유·이미 그 칸). `understanding` 은 그대로 넘김 |
 | `stereo_bridge.py` | 스테레오 스캔(`scan`: 1번 회전 세 쌍 → `stereo_capture.merge_scan`), `apply_heights`, `cell_empty`, 상자 벽 `wall_items`, 자리 여유 `slot_clearance`, `drop_check` |
 | `agent_config.json` | `stereo`, `box_geom`, `llm`, `cells`(P1~P6 칸, 매트 mm), `chat`(confirm, show_cells), `voice`(녹음·STT) (sort_config.json 위에 덮어씀) |
 | `cell_test.py` | 칸 P1~P6 집기 정확도 시험: 칸마다 "Pn 물체를 왼쪽/오른쪽에" 를 차례로 실행해 검출 좌표·칸 중심 오차·집기 결과를 표·CSV(`runs/cell_test_*.csv`)로 남긴다. `--execute` 로 실물, `--sim --scene` 으로 가상 |
@@ -66,6 +66,17 @@ python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 a
   `sudo cp ~/src/vla_agent/jetson_clocks.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now jetson_clocks.service`
 - 끊김 진단: 화면 갱신이 예약보다 150 ms 넘게 늦으면 기록 칸에 `[진단] 화면 갱신이 최대 N ms 늦음` 이 10초 단위로 남는다(2026-12-07).
   2026-12-07 측정: 앱이 뜬 뒤 남은 메모리 약 100 MB·zram 스왑 사용, 앱 CPU 100~120 %(카메라 MJPEG 디코딩·미리보기 추론 4 Hz·마커 자세 갱신 1 Hz), VS Code 원격 서버+Claude 가 약 740 MB. 시연 때는 원격 세션을 끊고 `jetson_clocks` 를 켠다.
+
+### 칸으로 옮기기 (2026-12-07, 1단계)
+
+목적지가 상자가 아니라 매트 칸(P1~P6)일 수 있다. "P1 건전지를 P4 로 옮겨", "건전지 하나를 3번 칸에 놓아", "P2 에 있는 거 P6 에 넣어".
+- 계획: `{"skill":"place","cell":"P4"}` (상자는 전처럼 `box`). 검증기는 칸 이름(P1~P6), 이미 그 칸에 있는 물체, 다른 물체가 있는 칸을 거부하며
+  앞 단계에서 비워진 칸은 쓸 수 있다. 규칙 파서는 `DEST_CELL_RE`(칸 + 으로/로/에다/에, 단 "에 있는"·"에서" 는 제외)로 목적지 칸을 읽고
+  대상에서 뺀다. 칸 하나에는 물체 하나만: 후보가 여럿이면 "어느 칸의 것을 … (칸으로 답해 주세요: P1, P2)" 로 되묻는다.
+- 실행: `Agent.plan_place_cell` 이 칸 가운데(매트 → 로봇 좌표)를 `spec["target_xy"]` 로 주고 `plan_path` 가 상자 대신 그 점으로 간다.
+  놓기 높이는 바닥 + `floor_clear` + z(집은 높이), 놓을 때 열림은 물체 폭 + 여유. 칸이 비었는지는 검출 결과(`cell_of`)로 보고, 닿는지는 `reachable` 로 본다.
+  확인은 원래 자리가 비었는지(상자와 같음)이고, 가상 장면은 `sim_world.release(mat=…)` 로 그 자리에 다시 놓아 `placed_at` 으로 확인한다.
+- 아직 못 하는 것: 물체 위에 쌓기(2단계), 칸 안의 정확한 위치 지정, 칸 밖 임의 좌표. 실물 미시험(가상 장면·자체 시험만).
 
 ### 집기 순서·집게 열림·놓기 높이 (2026-12-07)
 

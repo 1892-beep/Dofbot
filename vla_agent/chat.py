@@ -47,8 +47,8 @@ def step_lines(plan, scene):
         if o.get("defect"):
             name += "(%s)" % PL.DEFECT_KO.get(o["defect"], o["defect"])
         cell = (" · %s" % o["cell"]) if o.get("cell") else ""
-        box = steps[i + 1].get("box") if i + 1 < len(steps) else None
-        out.append("%d. %s [%s%s] → %s 상자" % (n, name, s.get("object_id"), cell, "왼쪽" if box == "left" else "오른쪽"))
+        dest = (steps[i + 1].get("box") or steps[i + 1].get("cell")) if i + 1 < len(steps) else None
+        out.append("%d. %s [%s%s] → %s" % (n, name, s.get("object_id"), cell, PL.dest_ko(dest)))
         i += 2
     return out
 

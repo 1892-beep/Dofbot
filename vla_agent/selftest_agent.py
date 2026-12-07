@@ -118,6 +118,33 @@ def test_rules():
     out = rp.plan("건전지 2개를 왼쪽 상자에 넣어", SCENE)
     check("규칙 파서: understanding 문장", "건전지" in out.get("understanding", "") and "왼쪽" in out["understanding"], out.get("understanding"))
     check("지목 집합: 칸 → 그 칸의 물체", PL.mentioned_ids("P3 전부 오른쪽에", cs) == {"vita500_1", "vita500_2"})
+    # 칸으로 옮기기 (2026-12-07): 목적지 칸, 빈 칸에만, 칸 하나에 하나, 이미 그 칸이면 거부, 절 나누기
+    c2 = dict(SCENE, objects=[dict(SCENE["objects"][0], cell="P1", mat=[-66, 190]), dict(SCENE["objects"][1], cell="P2", mat=[0, 190]),
+                              dict(SCENE["objects"][4], cell="P4", mat=[-66, 250])])
+    cases = [("P1 건전지를 P5 로 옮겨", [("battery_1", "P5")]),
+             ("건전지 하나를 3번 칸에 놓아", [("battery_1", "P3")]),
+             ("P2 에 있는 거 P6 에 넣어", [("battery_2", "P6")]),
+             ("P1 건전지를 P4 로", "refuse"),                                   # 종이컵이 있는 칸
+             ("P1 건전지를 P1 에 놓아", "refuse"),                               # 이미 그 칸
+             ("건전지를 P5 에 놓아", "clarify"),                                  # 둘 중 어느 것인지
+             ("건전지 전부 P5 로", "refuse"),                                    # 칸 하나에 하나
+             ("P1 에 있는 거 왼쪽에", [("battery_1", "left")]),                  # 칸이 대상일 때는 전과 같음
+             ("P1 건전지는 P5 로, P2 건전지는 P6 로", [("battery_1", "P5"), ("battery_2", "P6")]),
+             ("P2 건전지 P5 로 옮기고 P1 건전지는 P2 로", [("battery_2", "P5"), ("battery_1", "P2")]),   # 비워진 칸에 넣기
+             ("P1 건전지 P5 에 두고 종이컵은 오른쪽에", [("battery_1", "P5"), ("paper_cup_1", "right")]),
+             ("P5 로 옮겨", "clarify")]
+    bad = [(c, pairs(rp.plan(c, c2)), want) for c, want in cases if pairs(rp.plan(c, c2)) != want]
+    check("규칙 파서: 칸으로 옮기기 %d개" % len(cases), not bad, bad)
+    check("지목 집합: 목적지 칸은 대상이 아님", PL.mentioned_ids("P1 건전지를 P5 로 옮겨", c2) == {"battery_1"})
+    check("대화 합치기: 칸 답", pairs(rp.plan(PL.combine_answer("건전지를 P5 에 놓아", "P2"), c2)) == [("battery_2", "P5")],
+          PL.combine_answer("건전지를 P5 에 놓아", "P2"))
+    v, err = VL.validate({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "cell": "P4"}]}, c2)
+    check("검증기: 물체가 있는 칸에 놓기 거부", err and "P4" in err, err)
+    v, err = VL.validate({"status": "ok", "steps": [{"skill": "pick", "object_id": "paper_cup_1"}, {"skill": "place", "box": "left"},
+                                                    {"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "cell": "P4"}]}, c2)
+    check("검증기: 비워진 칸에 놓기 통과, pairs 에 칸", err is None and VL.pairs(v) == [("paper_cup_1", "left"), ("battery_1", "P4")], err)
+    v, err = VL.validate({"status": "ok", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "cell": "P9"}]}, c2)
+    check("검증기: P1~P6 밖 칸 거부", err and "P1~P6" in err, err)
     out = rp.plan("작업대에 뭐가 있어?", cs)
     check("규칙 파서: 장면 질문 → info 요약", out["status"] == "info" and "건전지 2개" in out["report"] and "P1" in out["report"], out)
     v, err = VL.validate(out, cs)
@@ -424,6 +451,29 @@ def test_chat(ag, world):
     check("대화 기록: user/assistant 교대", log_roles[0] == "user" and "assistant" in log_roles and len(cs.log) == len(said))
 
 
+def test_cell_move(cfg):
+    """칸으로 옮기기 (가상): 건전지를 P4 로 → 작업대의 P4 자리에 놓임 → 같은 명령은 '이미 그 칸' 거부"""
+    import sim_world
+    scene = [["battery", -60, 190], ["eraser", 0, 190]]
+    scfg = dict(cfg, sim=dict(cfg["sim"], scene=scene, jitter_px=0.0), llm=dict(cfg["llm"], backend="rules"), retries=1)
+    world = sim_world.SimWorld(scfg)
+    ag = A.Agent(scfg, "sim", world, lambda: sim_world.SimDetector(world), lambda t: None, speed=30.0, tscale=8.0, world=world)
+    ag.start(warm=False)
+    try:
+        rec = ag.run_command("건전지를 P4 로 옮겨", stereo=False)
+        res = rec["result"]
+        cells = {k: v for k, v in cfg["cells"].items() if not k.startswith("_")}
+        at = world.placed_at(res[0].get("sim_id")) if res and res[0].get("sim_id") is not None else None
+        check("칸으로 옮기기(가상): 건전지 P1 → P4, 작업대 P4 자리에 놓임", rec["plan"]["status"] == "ok" and VL.pairs(rec["plan"]) == [("battery_1", "P4")]
+              and res and res[0]["result"] == "ok" and at is not None and PL.cell_of(cells, at) == "P4" and "P4 칸" in rec["sentence"], (rec["plan"], res, at, rec["sentence"]))
+        rec = ag.run_command("건전지를 P4 로 옮겨", stereo=False)
+        check("칸으로 옮기기(가상): 이미 그 칸이면 거부", rec["plan"]["status"] == "refuse" and "이미" in rec["plan"]["reason"], rec["plan"])
+        rec = ag.run_command("지우개를 P4 로 옮겨", stereo=False)
+        check("칸으로 옮기기(가상): 물체가 있는 칸은 거부", rec["plan"]["status"] == "refuse" and "P4" in rec["plan"]["reason"], rec["plan"])
+    finally:
+        ag.close()
+
+
 def test_voice():
     import voice_input as VI
     v = VI.VoiceInput({"stt": "none"}, lambda t: None)
@@ -515,6 +565,7 @@ def main():
     test_heights(cfg)
     test_grip(cfg)
     test_llm(cfg)
+    test_cell_move(cfg)
     test_voice()
     test_sim_agent(cfg, quick)
     print("\n%d/%d 통과" % (N_OK, N_ALL))

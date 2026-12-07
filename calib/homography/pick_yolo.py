@@ -639,9 +639,12 @@ def grasp_point(x, y, spec):
 
 def plan_path(x, y, spec, slot=0):
     """경유점 목록 [(설명, [서보 6개 ...])]. 관측 자세 -> 물체 위 -> 내려가 집기 -> 올라가 상자 -> 놓기 -> 관측 자세"""
-    bx, by = BOX[spec["box"]]
-    dx, dy = BOX_SLOTS[slot % len(BOX_SLOTS)]
-    bx, by = bx + dx, by + dy
+    if spec.get("target_xy"):                           # 상자가 아닌 지점(매트 칸 등, 로봇 좌표)에 놓기 (vla_agent 칸으로 옮기기, 2026-12-07)
+        bx, by = spec["target_xy"]
+    else:
+        bx, by = BOX[spec["box"]]
+        dx, dy = BOX_SLOTS[slot % len(BOX_SLOTS)]
+        bx, by = bx + dx, by + dy
     gp = grasp_point(x, y, spec)
     if gp is None:
         raise RuntimeError("팔이 닿지 않는 위치 (반지름 %.0f mm, 각도 %.0f도). 작업 가능 영역: 1번 축에서 약 160~300 mm, 정면 ±75도"

@@ -82,6 +82,25 @@ UNSURE_RE = re.compile(r"(뒤|앞|옆|아래|밑|사이|근처|가장|제일|큰
 JOSA_RE = re.compile(r"(?<=[가-힣0-9a-z])(이랑|으로|에다가|에다|에서|에는|에게|까지|부터|처럼|들|을|를|은|는|이|가|의|만|도|에|로|와|과|랑|야|요)(?=\s|$|[,.!?])")
 HOME_WORDS = ["기본 자세", "원위치", "홈으로", "관측 자세", "집으로"]
 CELL_RE = re.compile(r"(?<![a-z])p\s*-?\s*([1-9])(?![0-9])|([1-9])\s*번\s*(?:칸|구역|자리)")   # "P3", "p 3", "3번 칸"
+# 목적지로 쓰인 칸 (2026-12-07 '칸으로 옮기기'): "P4 로", "P4 에 놓아", "3번 칸에". "P3 에 있는 거"(에 + 있/놓/둔), "P2 에서"(출발) 는 목적지가 아니다
+DEST_CELL_RE = re.compile(r"((?<![a-z])p\s*-?\s*([1-9])(?![0-9])|([1-9])\s*번\s*(?:칸|구역|자리))\s*(?:칸|자리|구역)?\s*(?:으로|로|에다가|에다|에는|에)(?!서|\s*(?:있|놓여|놓인|둔|뭐|무엇|몇|보이|어떤))")
+
+
+def is_cell(dest):
+    return bool(dest) and str(dest)[:1] in ("P", "p") and dest not in BOXES
+
+
+def dest_ko(dest):
+    """목적지 이름: left → 왼쪽 상자, right → 오른쪽 상자, P4 → P4 칸"""
+    if dest == "left":
+        return "왼쪽 상자"
+    if dest == "right":
+        return "오른쪽 상자"
+    return "%s 칸" % dest
+
+
+def place_step(dest):
+    return {"skill": "place", "cell": dest} if is_cell(dest) else {"skill": "place", "box": dest}
 
 
 def josa(word, with_batchim, without):
@@ -160,12 +179,14 @@ SYSTEM = """너는 DOFBOT 로봇팔 분류 작업의 계획기다. 한국어 명
 순서: 먼저·그다음·마지막에 순서를 지키고, 그 외에는 명령에 적힌 순서대로 steps 를 만든다. 같은 말에 든 여러 물체는 가까운 줄(P1~P3, mat Y 가 작은 것)부터.
 조건: "~가 있으면" 은 장면에 있을 때만, "~만" 은 그것만, "~만 빼고" 는 그것을 제외한다.
 칸: 물체의 cell(P1~P6)은 작업대 칸 이름이다. "P3 의 물체"·"P1 에 있는 거" 처럼 칸을 말하면 그 칸의 물체를 고른다.
+칸으로 옮기기: "P4 로 옮겨"·"3번 칸에 놓아" 처럼 칸이 목적지면 place 에 box 대신 "cell":"P4". 칸 하나에는 물체 하나만, 다른 물체가 있는 칸이나
+이미 그 칸에 있는 물체는 refuse. 쌓기는 아직 못 한다.
 대화: 앞선 응답이 clarify 였고 사용자가 답하면(예: "왼쪽") 원래 명령과 답을 합쳐 계획한다. 답이 여전히 모자라면 다시 clarify.
 
 출력 스키마:
 {"status": "ok"|"clarify"|"refuse",
  "understanding": "<명령을 어떻게 이해했는지 한 문장 (항상)>",
- "steps": [{"skill":"pick","object_id":"<id>"},{"skill":"place","box":"left"|"right"}, ...],
+ "steps": [{"skill":"pick","object_id":"<id>"},{"skill":"place","box":"left"|"right"} 또는 {"skill":"place","cell":"P1".."P6"}, ...],
  "question": "<clarify 일 때 되묻는 한 문장>", "reason": "<refuse 일 때 이유 한 문장>",
  "report": "<ok 일 때 무엇을 어디로 옮기는지 한 문장>"}
 규칙: pick 뒤에는 반드시 place. 한 물체는 한 번만. 단계는 12개 이하(물체 6개). 장면에 없는 물체나 모자라는 개수, 할 수 없는 동작(쌓기·던지기·상자 밖 위치 등)은
@@ -209,6 +230,10 @@ FEWSHOT = [
     ("병 3개를 왼쪽에",
      {"objects": [{"id": "vita500_1", "class": "vita500", "status": "normal"}, {"id": "vita500_2", "class": "vita500", "status": "defect", "defect": "defect_label"}]},
      {"status": "refuse", "understanding": "병 3개를 왼쪽 상자에 넣는다", "steps": [], "reason": "병은 2개뿐이라 3개를 옮길 수 없습니다"}),
+    ("P1 건전지를 P4 로 옮겨",
+     {"objects": [{"id": "battery_1", "class": "battery", "status": "normal", "cell": "P1"}, {"id": "eraser_1", "class": "eraser", "status": "normal", "cell": "P2"}]},
+     {"status": "ok", "understanding": "P1 칸의 건전지를 P4 칸으로 옮긴다", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "cell": "P4"}],
+      "report": "건전지를 P4 칸으로 옮깁니다"}),
     ("그거 저쪽에 둬",
      {"objects": [{"id": "wood_cube_1", "class": "wood_cube", "status": "normal"}]},
      {"status": "clarify", "understanding": "무엇을 어디에 둘지 정해지지 않았다", "steps": [], "question": "어떤 물체를 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?"}),
@@ -442,6 +467,13 @@ def _split_clauses(text):
             cur = ""
             i += len(bw)
             continue
+        m = DEST_CELL_RE.match(low.lower(), i)               # "P5 에"·"3번 칸으로" 뒤에서도 나눈다 ("건전지 P5 에 두고 종이컵은 오른쪽에")
+        if m and (i == 0 or not low[i - 1].isalnum()):
+            cur += low[i:m.end()]
+            parts.append(cur)
+            cur = ""
+            i = m.end()
+            continue
         cur += low[i]
         i += 1
     if cur.strip():
@@ -487,7 +519,7 @@ def normalize(text):
 def is_question(text):
     """장면을 묻는 말인가 (옮기라는 말·상자 낱말이 없고 물음 꼴)"""
     low = (text or "").lower()
-    if parse_box(low) is not None or any(w in low for w in MOVE_WORDS if len(w) >= 2):
+    if parse_dest(low) is not None or any(w in low for w in MOVE_WORDS if len(w) >= 2):
         return False
     return bool(QUESTION_RE.search(low))
 
@@ -525,8 +557,8 @@ def parse_targets(clause):
 
 
 def parse_target(clause):
-    """절 → Target (대상 낱말이 없으면 classes/status/defects 가 모두 빔)"""
-    low = normalize(clause).lower()
+    """절 → Target (대상 낱말이 없으면 classes/status/defects 가 모두 빔). 목적지 칸("P4 로")은 대상에서 뺀다."""
+    low = DEST_CELL_RE.sub(" ", normalize(clause).lower())
     exclude = None
     for w in EXCLUDE_WORDS:
         i = low.find(w)
@@ -585,6 +617,15 @@ def parse_box(clause):
     return w[-1][2] if w else None
 
 
+def parse_dest(clause):
+    """절의 목적지: "left" / "right" / "P4" / None. 상자 낱말이 있으면 상자, 없으면 "P4 로"·"3번 칸에" 같은 칸."""
+    b = parse_box(clause)
+    if b is not None:
+        return b
+    m = DEST_CELL_RE.search(normalize(clause).lower())
+    return ("P%s" % (m.group(2) or m.group(3))) if m else None
+
+
 class RulePlanner(object):
     """LLM 없이 L3 문형을 읽는 계획기. plan(command, scene) → 출력 스키마 dict (understanding 포함)."""
     name = "rules"
@@ -614,7 +655,7 @@ class RulePlanner(object):
         box_ahead = None        # 상자가 대상보다 먼저 나온 절 ("왼쪽에 건전지 넣어"): 다음 대상에 붙인다
         last_t = None           # 바로 앞 대상: 개수만 있는 절("하나는 오른쪽에")이 물려받는다
         for cl in clauses:
-            box = parse_box(cl)
+            box = parse_dest(cl)                         # "left" / "right" / "P4"(칸으로 옮기기)
             ts = parse_targets(cl)
             if len(ts) == 1 and ts[0].mode in ("n", "only") and not (ts[0].classes or ts[0].status or ts[0].defects or ts[0].cells) and last_t is not None:
                 t0 = ts[0]
@@ -640,7 +681,7 @@ class RulePlanner(object):
             pending, box_ahead = [], None
             last_box = box
         if box_ahead is not None and not steps and not pending:
-            return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s 상자에 넣을까요?" % ("왼쪽" if box_ahead == "left" else "오른쪽")}
+            return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s에 넣을까요?" % dest_ko(box_ahead)}
         if pending:
             if last_box is None:
                 has = any(t.classes or t.status or t.defects or t.cells for t, _ in pending)
@@ -649,7 +690,7 @@ class RulePlanner(object):
                     if missing and len(missing) == sum(1 for t, _ in pending if t.classes or t.status or t.defects or t.cells):
                         return {"status": "refuse", "steps": [], "reason": "작업대에 %s 없습니다" % josa(self._name(missing[0]), "이", "가")}
                 what = self._what(pending[0][0]) if has else "어떤 물체를"
-                return {"status": "clarify", "steps": [], "question": "%s 왼쪽 상자와 오른쪽 상자 중 어디에 넣을까요?" % what}
+                return {"status": "clarify", "steps": [], "question": "%s 어느 상자(왼쪽/오른쪽)나 칸(P1~P6)에 넣을까요?" % what}
             for t2, cl2 in pending:
                 r = self._apply(t2, last_box, objs, used, steps, cl2)
                 if r is not None:
@@ -658,7 +699,7 @@ class RulePlanner(object):
         if not steps:
             if has_pronoun(low):
                 return {"status": "clarify", "steps": [], "question": "'그거' 가 어느 물체인지 모릅니다. 물체 이름이나 칸(P1~P6)으로 말해 주세요."}
-            return {"status": "clarify", "steps": [], "question": "어떤 물체를 어느 상자(왼쪽/오른쪽)에 넣을까요?"}
+            return {"status": "clarify", "steps": [], "question": "어떤 물체를 어느 상자(왼쪽/오른쪽)나 칸(P1~P6)에 넣을까요?"}
         if len(steps) > MAX_STEPS:
             return {"status": "refuse", "steps": [], "reason": "한 번에 %d개까지만 옮길 수 있습니다 (요청 %d개)" % (MAX_STEPS // 2, len(steps) // 2)}
         said = ", ".join(r for r in report if r)
@@ -687,7 +728,7 @@ class RulePlanner(object):
         if t.mode == "rest" and not (t.classes or t.status or t.defects or t.cells):
             cand = [o for o in objs if o["id"] not in used]
         if not (t.classes or t.status or t.defects or t.cells) and t.mode not in ("all", "rest"):
-            return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s 상자에 넣을까요?" % ("왼쪽" if box == "left" else "오른쪽")}
+            return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s에 넣을까요?" % dest_ko(box)}
         if not cand:
             if cond:
                 return None
@@ -706,14 +747,28 @@ class RulePlanner(object):
             return {"status": "clarify", "steps": [],
                     "question": "%s 칸에 물체가 %d개(%s) 있습니다. 전부 옮길까요, 아니면 어느 것을 옮길까요?"
                     % ("·".join(sorted(t.cells)), len(cand), ", ".join(KO_NAME.get(o["class"], o["class"]) for o in cand))}
+        if is_cell(box):                                     # 칸으로 옮기기: 칸 하나에 물체 하나, 빈 칸에만, 이미 그 칸이면 거부
+            if n > 1 and t.count is None and t.mode == "default":
+                where = [o["cell"] for o in cand if o.get("cell")]
+                return {"status": "clarify", "steps": [],
+                        "question": "%s %d개 중 어느 것을 %s 칸에 놓을까요? 칸 하나에는 하나만 놓습니다%s"
+                        % (self._name(t), len(cand), box, (" (칸으로 답해 주세요: %s)" % ", ".join(where)) if where else "")}
+            if n > 1:
+                return {"status": "refuse", "steps": [], "reason": "%s 칸에는 물체 하나만 놓을 수 있습니다 (요청 %d개)" % (box, n)}
+            o = cand[0]
+            if (o.get("cell") or "").upper() == box:
+                return {"status": "refuse", "steps": [], "reason": "%s 이미 %s 칸에 있습니다" % (josa(KO_NAME.get(o["class"], o["class"]), "은", "는"), box)}
+            occ = [p for p in objs if p["id"] not in used and p is not o and (p.get("cell") or "").upper() == box]
+            if occ:
+                return {"status": "refuse", "steps": [], "reason": "%s 칸에 %s 있어 놓을 수 없습니다" % (box, josa(KO_NAME.get(occ[0]["class"], occ[0]["class"]), "이", "가"))}
         for o in cand[:n]:
             steps.append({"skill": "pick", "object_id": o["id"]})
-            steps.append({"skill": "place", "box": box})
+            steps.append(place_step(box))
             used.add(o["id"])
         return None
 
     def _say(self, t, box, objs, used):
-        return "%s %s 상자에" % (josa(self._name(t) or "물체", "을", "를"), "왼쪽" if box == "left" else "오른쪽")
+        return "%s %s에" % (josa(self._name(t) or "물체", "을", "를"), dest_ko(box))
 
 
 def mentioned_ids(command, scene):
@@ -763,7 +818,7 @@ def combine_answer(prev, answer):
     - 답이 대상만("건전지", "전부", "두 개"): 앞 명령의 칸·상자를 붙여 답을 명령으로 (앞 명령의 대상은 답이 대신한다).
     - 답에 대상과 상자가 다 있으면 답을 명령으로 보되 앞 명령의 칸을 물려받는다."""
     prev, answer = normalize(prev).strip(), normalize(answer).strip()
-    a_box = parse_box(answer)
+    a_box = parse_dest(answer)
     a_ts = parse_targets(answer)
     a_has = any(t.classes or t.status or t.defects or t.cells or t.mode in ("all", "rest", "n", "only") for t in a_ts)
     if not a_has:
@@ -772,7 +827,7 @@ def combine_answer(prev, answer):
     for cl in _split_clauses(prev):
         for t in parse_targets(cl):
             p_cells |= t.cells
-        b = parse_box(cl)
+        b = parse_dest(cl)
         if b is not None:
             p_box = b
     if not any(t.classes or t.status or t.defects or t.cells for t in a_ts):     # 개수·전부·나머지만: 앞 명령의 상자 낱말 앞에 끼운다
@@ -785,7 +840,7 @@ def combine_answer(prev, answer):
     for t in a_ts:
         a_cells |= t.cells
     head = (" ".join(sorted(p_cells)) + " ") if (p_cells and not a_cells) else ""
-    tail = (" %s에" % ("왼쪽" if p_box == "left" else "오른쪽")) if (a_box is None and p_box is not None) else ""
+    tail = (" %s에" % dest_ko(p_box)) if (a_box is None and p_box is not None) else ""
     return (head + answer + tail).strip()
 
 
