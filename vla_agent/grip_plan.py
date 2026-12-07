@@ -138,8 +138,8 @@ def choose_open(it, others, spec, cfg=None):
         if limit >= need:
             w = min(limit, float(g["open_max_mm"]))
             return deg_for(w, cfg), roll, None, "옆 %s 때문에 %.0f mm 만 열기(서보6 %d%s)" % (who, w, deg_for(w, cfg), "" if roll == spec["roll"] else ", 손목 %d°" % (90 + roll))
-        tried.append("%s(%.0f mm)" % (who, max(0.0, limit)))
-    return None, None, "옆 %s 가 가까워 집게를 열 공간이 없음 (필요 %.0f mm)" % (", ".join(tried), need), ""
+        tried.append("손목 %d°: %s %.0f mm" % (90 + roll, who, max(0.0, limit)))
+    return None, None, "옆 물체가 가까워 집게를 열 공간이 없음 (필요 %.0f mm; %s)" % (need, ", ".join(tried)), ""
 
 
 def _leg_safe(it, p0, p1, items, cfg):

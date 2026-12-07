@@ -63,10 +63,12 @@ ORDER_SPLIT = ["먼저", "그다음에", "그 다음에", "그다음", "그 다�
                "그 후에", "그후에", "이어서", ",", ".", "。"]
 NUM_WORDS = {"한": 1, "하나": 1, "한개": 1, "두": 2, "둘": 2, "세": 3, "셋": 3, "네": 4, "넷": 4, "다섯": 5, "여섯": 6}
 ALL_WORDS = ["전부", "모두", "모든", "다 ", "다,", "싹", "전체", "다른 것도", "다른것도", "통째로", "몽땅", "죄다"]
-REST_WORDS = ["나머지", "남은", "남아 있는", "남아있는"]
+REST_WORDS = ["나머지", "남은", "남아 있는", "남아있는", "그 밖의", "그밖의", "그 밖에", "그밖에", "그 외의", "그 외", "그외", "다른 것들", "다른 것은", "다른 건", "다른 거"]
+# "나머지는 그대로 둬": 그 절의 대상은 옮기지 않는다 (2026-12-08, 안내문 R4 예시 4)
+KEEP_RE = re.compile(r"(그대로|가만히|놔\s*둬|놔둬|놓아\s*둬|두어라|냅둬|내버려|건드리지|손대지|손\s*대지)")
 ONLY_WORDS = ["하나만", "한 개만", "한개만", "1개만"]
 EXCLUDE_WORDS = ["빼고", "제외하고", "제외한", "말고", "빼놓고", "제외"]
-MOVE_WORDS = ["넣어", "넣고", "옮겨", "옮기", "놓아", "놓고", "놔", "치워", "치우", "정리", "버려", "버리", "모아", "분류", "담아", "담고", "보내", "이동",
+MOVE_WORDS = ["넣어", "넣고", "옮겨", "옮기", "놓아", "놓고", "놔", "치워", "치우", "정리", "버려", "버리", "모아", "모으", "분류", "담아", "담고", "보내", "이동",
               "집어", "주워", "가져", "가져다", "두고", "둬", "두어", "처리", "꺼내", "빼서", "빼내", "넣", "옮", "놓", "집"]
 CONJ_WORDS = ["와", "과", "랑", "이랑", "하고", "및", "또", "그리고", "도"]
 # 규칙 파서가 '안다' 고 보는 그 밖의 낱말 (뜻을 바꾸지 않는 조사·높임·채움말). sure() 가 남은 글을 셀 때 지운다
@@ -434,7 +436,7 @@ def _find_words(text, table):
 
 
 def _count(clause):
-    low = clause.lower()
+    low = re.sub(r"비타\s*500", "비타", clause.lower())    # "비타500" 의 500 은 개수가 아님 (2026-12-08: "비타500과 공을" → 500개로 읽음)
     for w in ONLY_WORDS:
         if w in low:
             return 1, "only"
@@ -666,7 +668,20 @@ class RulePlanner(object):
         # "X 가 없으면 <나머지>" (안내문 '조건'): X 가 작업대에 있으면 아무것도 하지 않고(info), 없으면 나머지를 한다 (2026-12-08)
         m = ABSENT_RE.search(text)
         if m:
-            cond_ts = [t for t in parse_targets(m.group(1)) if t.classes or t.status or t.defects or t.cells]
+            head = m.group(1)
+            m2 = re.search(r"^(.*?)(?:이|가|은|는)?\s*(?:있으면|있다면|보이면)\s*,?\s*(.*)$", head)
+            if m2 and m2.group(2).strip():
+                # "X 가 있으면 A, 없으면 B" (안내문 R4 예시 6): X 가 있으면 "X 를 A", 없으면 B
+                cond_ts = [t for t in parse_targets(m2.group(1)) if t.classes or t.status or t.defects or t.cells]
+                if cond_ts and any(t.match(o) for o in objs for t in cond_ts):
+                    text = (m2.group(1) + " " + m2.group(2)).strip()          # X 가 있음: "X 를 A" 만 (없으면 절은 버림)
+                else:
+                    text = text[m.end():].strip()                           # X 가 없음: B 만
+                low = text.lower()
+                m = None
+            else:
+                cond_ts = [t for t in parse_targets(head) if t.classes or t.status or t.defects or t.cells]
+        if m:
             if cond_ts:
                 present = [t for t in cond_ts if any(t.match(o) for o in objs)]
                 if present:
@@ -685,6 +700,10 @@ class RulePlanner(object):
         box_ahead = None        # 상자가 대상보다 먼저 나온 절 ("왼쪽에 건전지 넣어"): 다음 대상에 붙인다
         last_t = None           # 바로 앞 대상: 개수만 있는 절("하나는 오른쪽에")이 물려받는다
         for cl in clauses:
+            if KEEP_RE.search(cl):                       # "나머지는 그대로 둬": 이 절의 물체는 옮기지 않는다
+                keep_ts = parse_targets(cl)
+                if any(t.classes or t.status or t.defects or t.cells or t.mode in ("all", "rest") for t in keep_ts):
+                    continue
             box = parse_dest(cl)                         # "left" / "right" / "P4"(칸으로 옮기기)
             ts = parse_targets(cl)
             if len(ts) == 1 and ts[0].mode in ("n", "only") and not (ts[0].classes or ts[0].status or ts[0].defects or ts[0].cells) and last_t is not None:
@@ -807,7 +826,8 @@ class RulePlanner(object):
         return None
 
     def _say(self, t, box, objs, used):
-        return "%s %s에" % (josa(self._name(t) or "물체", "을", "를"), dest_ko(box))
+        name = self._name(t) or ("나머지" if t.mode == "rest" else "전부" if t.mode == "all" else "물체")
+        return "%s %s에" % (josa(name, "을", "를"), dest_ko(box))
 
 
 def mentioned_ids(command, scene):
@@ -839,7 +859,7 @@ def sure(command):
     for tbl in (ALIAS_CLASS, ALIAS_DEFECT, STATUS_WORDS, BOX_WORDS):
         words += [w for w, _ in tbl]
     for lst in (BOX_NOUNS, ORDER_SPLIT, list(NUM_WORDS.keys()), ALL_WORDS, REST_WORDS, ONLY_WORDS, EXCLUDE_WORDS, MOVE_WORDS, HOME_WORDS,
-                PRONOUN_WORDS, CONJ_WORDS, FILLER_WORDS, ["하나", "둘", "셋", "넷"]):
+                PRONOUN_WORDS, CONJ_WORDS, FILLER_WORDS, ["하나", "둘", "셋", "넷", "그대로", "가만히", "놔둬", "놔 둬", "냅둬", "내버려", "건드리지", "손대지", "두어라"]):
         words += list(lst)
     table = [(w, 1) for w in set(words) if len(w.strip()) >= 2]      # 한 글자 낱말은 다른 낱말 속 글자를 지울 수 있어 빼고, 조사는 JOSA_RE 로
     for i, w, _ in sorted(_find_words(low, table), key=lambda t: -t[0]):
