@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-07
+- 변경(모델): 새 YOLOv5n v2 모델(250 epoch, `~/Downloads/dofbot_v2_results_250.zip`, mAP50 0.981)을 `dataset_v2/install_model.py` 로 `~/dofbot_ai/yolo_v5n_v2_20261207_e250/` 에 설치하고 FP16 엔진을 만들었다(클래스 11종·입력 416 은 이전과 동일). `sort_core.default_model()` 이 이름순 마지막 엔진을 고르므로 vla_agent·l2_sort 가 자동으로 이 모델을 쓴다. 저장 사진 S25·S58·S59(73장, 박스 265개)에서 이전 모델(20261124b) TP 180·클래스 오류 51·미검출 34 → 새 모델 TP 262·클래스 오류 3·미검출 0 (S25·S59 는 새 모델의 검증 세트라 일부 학습 포함). 실제 카메라로 `agent.py --no-llm` 관측 시 엔진 로드·추론 정상(작업대가 비어 검출 0개).
 - 추가: `vla_agent/grip_plan.py` (미시험, 시뮬레이션만). ① `clearance`: "옆에 키 큰 물체 - 그것부터" 로 미루는 규칙을 vla_agent 에서 뺌(길 위의 물체·벽은 이동 높이에 반영, `sort_core` 는 그대로). ② `choose_open`: 집게가 열리는 축 위의 이웃(손가락 끝보다 높은 것)을 건드리지 않는 열림 폭을 정하고, 모자라면 회전 대칭 물체는 손목 90° 회전, 안 되면 건너뜀. ③ `place_height`: 물체 바닥이 상자 바닥(+쌓인 높이+floor_clear)에 오도록 집은 높이(z)만큼 내려 놓고, 놓을 때는 물체 폭+여유만 열었다가 벽 위에서 끝까지 연다. 손가락이 벽에 닿는 자리는 벽 위에서 놓는다.
 - 변경: `calib/homography/pick_yolo.py` `plan_path` 가 `spec["open"]`(집을 때 열림)·`spec["release"]`(놓을 때 열림)를 받고, release 가 끝까지가 아니면 상자 위에서 "그리퍼 열기" 단계를 추가. 기본값은 전과 같음.
 - 변경: `vla_agent/agent.py` `plan_pick` 이 `grip_plan` 을 쓰고(열림·손목·놓기 높이 기록), 같은 상자에 앞 물체가 들어간 뒤에는 집기 직전에 자리·놓기 높이를 다시 정함. 재관측 뒤 자기 자신의 새 검출을 이웃으로 보던 문제는 `same_object` 로 제외. 결과 기록에 `slot`·`drop` 추가. 설정 `grip`·`place` 를 `agent_config.json` 에 추가.
