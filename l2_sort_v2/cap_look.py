@@ -170,7 +170,11 @@ def judge(frame, boxes, top_uv, s=None):
         return dict(verdict="unknown", reason="확인 자세: %s (%s)" % (res.get("reason") or "끝을 못 찾음", src))
     up = min(ends, key=lambda e: e["tip"][1])                      # 선 병: 화면에서 위쪽 끝이 꼭대기
     dist = math.hypot(up["tip"][0] - tu, up["tip"][1] - tv)
-    if not up["visible"] or dist > float(s["match_px"]):
+    mp = float(s["match_px"])
+    dx, dy = abs(up["tip"][0] - tu), up["tip"][1] - tv                  # dy > 0: 예상보다 화면 아래(= 실제 꼭대기가 낮음)
+    # 예상 꼭대기는 병 높이 140 기준이다. 뚜껑 없는 병은 그만큼 낮아 끝이 아래로 벗어나므로(2026-12-08 실물: 82 px, 허용 80), 아래쪽은 2배까지 허용한다
+    near = dist <= mp or (dx <= 0.75 * mp and -0.5 * mp <= dy <= 2.0 * mp)
+    if not up["visible"] or not near:
         return dict(verdict="unknown", reason="확인 자세: 위쪽 끝이 화면 밖이거나 예상과 %.0f px 다름 (%s)" % (dist, src))
     if up["n"] < 30:
         return dict(verdict="unknown", reason="확인 자세: 끝 전경 부족 (%d px, %s)" % (up["n"], src))

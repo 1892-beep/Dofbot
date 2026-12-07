@@ -1013,6 +1013,7 @@ class Agent(object):
         rec = dict(t=time.strftime("%Y-%m-%d %H:%M:%S"), mode=self.mode, command=command, objects=None, plan=None, errors=[], latency_s={},
                    stereo=None, result=None, sentence=None)
         rec["_t0"] = t_all                                   # 밑줄 항목은 저장하지 않는다
+        rec["_history"], rec["_rules_command"] = history, rules_command
         self.stop.clear()
         banner("명령: %s" % command)
         plan, phys = None, {}
@@ -1073,6 +1074,7 @@ class Agent(object):
             try:
                 t0 = time.time()
                 results = self.execute(plan, phys, deadline)
+                results += self.hidden_pass(rec, plan, results, deadline)
                 rec["latency_s"]["execute"] = round(time.time() - t0, 1)
                 rec["sentence"] = self.sentence(plan, results)
             except C.Stopped as e:
@@ -1094,6 +1096,52 @@ class Agent(object):
         self._save(rec)
         self.records.append(rec)
         return rec
+
+    HIDDEN_ROUNDS = 2
+
+    def hidden_pass(self, rec, plan, results, deadline):
+        """실행이 끝난 뒤 다시 관측해, 처음 관측 때 다른 물체(키 큰 병·컵) 뒤에 가려 보이지 않던 물체가 새로 보이면 같은 명령을 그 물체들에만 적용해 이어서 처리한다
+        (2026-12-08 실물: 비타500 뒤의 찌그러진 종이컵이 검출되지 않아 작업에서 빠졌다). 새 물체 = 처음 장면의 어느 물체와도 같은 자리·같은 품목이 아닌 것.
+        최대 HIDDEN_ROUNDS 번. 명령이 새 물체에 해당하지 않으면(거부·질문) 그냥 끝낸다."""
+        if self.mode == "dry" or plan is None or plan["status"] != "ok" or self.stop.is_set():
+            return []
+        if any(r.get("result") not in ("ok", "dry") for r in results if not r.get("temp") and r.get("skill") != "go_home"):
+            return []                                        # 실패한 물체가 있으면 그 물체가 '새 물체' 로 다시 잡힐 수 있어 하지 않는다
+        out, seen = [], list(self.scene_items)
+        command, history, rules_command = rec["command"], rec.get("_history"), rec.get("_rules_command")
+        for rnd in range(self.HIDDEN_ROUNDS):
+            try:
+                self.observe(stereo=False)
+            except RuntimeError as e:
+                self.log("[숨은 물체] 다시 관측 실패: %s" % e)
+                break
+            new = [it for it in self.scene_items if it.get("id") and it["cls"] not in ("obstacle",)
+                   and not any(C.same_object(it, o) for o in seen if o.get("xy") is not None)]
+            if not new:
+                if rnd == 0:
+                    self.log("[숨은 물체] 다시 관측: 새로 보인 물체 없음")
+                break
+            self.log("[숨은 물체] 다시 관측: 새로 보인 물체 %d개 (%s) → 같은 명령을 적용" % (len(new), ", ".join("%s %s" % (it["id"], C.KO.get(it["cls"], it["cls"])) for it in new)))
+            seen += list(self.scene_items)
+            full = self.scene
+            ids = set(it["id"] for it in new)
+            self.scene = dict(full, objects=[o for o in full["objects"] if o["id"] in ids])
+            self.scene["summary"] = PL.summary(self.scene["objects"]) if hasattr(PL, "summary") else full.get("summary")
+            try:
+                raw, info = self.plan(command, history=history, rules_command=rules_command)
+                plan2, err, phys2 = self.validate(raw, command)
+            finally:
+                self.scene = full
+            if err or plan2 is None or plan2["status"] != "ok":
+                self.log("[숨은 물체] 새 물체에는 명령이 해당하지 않음: %s" % (err or (plan2 or {}).get("reason") or (plan2 or {}).get("question") or (plan2 or {}).get("status")))
+                break
+            self.log("[숨은 물체] 계획(%s): %s" % (info["source"], json.dumps(plan2, ensure_ascii=False)))
+            self.emit("plan", dict(plan2, source=info["source"], scene=self.scene))
+            res2 = self.execute(plan2, phys2, deadline)
+            out += res2
+            if any(r.get("result") not in ("ok", "dry") for r in res2 if not r.get("temp")):
+                break
+        return out
 
     def cancel(self, rec, plan, why="사용자가 취소"):
         """prepare 뒤 구동하지 않기로 했을 때: 기록만 남긴다."""

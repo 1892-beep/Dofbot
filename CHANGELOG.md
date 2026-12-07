@@ -1,6 +1,9 @@
 # Changelog
 
 ## 2026-12-08
+- 추가: `vla_agent/agent.py` `hidden_pass` — 실행이 끝나면 다시 관측해, 처음에 키 큰 물체 뒤에 가려 보이지 않던 물체가 새로 보이면 같은 명령을 그 물체들에만 적용해 이어서 처리한다(최대 2번). 실물 B 배치 R5 에서 비타500 뒤 찌그러진 종이컵이 검출되지 않아 작업에서 빠졌다. 가상 장면(컵이 뒤에 나타남)에서 컵까지 왼쪽 상자로 옮김. 실물 미시험.
+- 수정(버그): `l2_sort_v2/cap_look.py` 뚜껑 확인 자세 판정에서 예상 꼭대기(병 높이 140 기준)보다 끝이 화면 아래로 벗어난 경우를 2배(160 px)까지 허용. 뚜껑 없는 병은 그만큼 낮아 82 px 어긋나 '여전히 모름' 이 되고 정상(비타500)으로 처리됐다. 실물 미시험.
+- 변경: `calib/homography/pick_yolo.py` 건전지 반경 보정 +5 mm(0/+10 → +5/+15). 실물에서 덜 뻗어 첫 집기 실패. selftest 119/119.
 - 변경: `multiview/laptop/server.py` `/measure` 응답의 물체마다 세움 보정 결과 `upright` 추가(요청 옵션 `upright`: vertical 기본 / arm / off), `multiview/agent/back_view.py` 출력에 표시. 기존 측정값은 그대로. Jetson 안의 모델 없는 서버(`--no-model`, 저장된 모델 출력)로 통신 경로 시험 통과, 노트북 서버에서는 미시험.
 - 제거·사용 중단: 손목을 90° 돌린 대체 자세를 모든 물체에서 끔(`vla_agent/grip_plan.py`·`calib/homography/pick_yolo.py` `WRIST_ALT = False`). 큐브 외에 비타500(원기둥)에 남아 있었다. 물체마다 정한 손목(sort_config roll)만 쓰고, 옆 물체가 막으면 치우거나 거부한다. 1번 축 가까이(r≈155)에서 손목 90° 로 안 풀리는 점은 이제 '갈 수 없는 위치' 로 거부된다. selftest 기대 2건 고침, 119/119.
 - 추가: `multiview/laptop/depth_geom.py` `upright()`·`wall_lean()` 점군의 물체 면 세움 보정(면의 기울기를 재어 점을 시선 방향으로 옮김, 측정값은 그대로), `depth_probe.py --upright vertical|arm`. 저장된 장면 3개: 보정 전 꼭대기 밀림 7~31 mm(약 10~13°) → vertical 은 2 mm 안, arm(팔 카메라 검출 자리에 맞춤)은 큐브 5.3·컵 3.2 mm 남음. 깊이 점 높이는 컵 79~82 → 74~76(실제 71), 세운 지우개 53 → 58(60). 웹 뷰어에 세움 보정 장면 3개 추가. 팔은 움직이지 않음.
