@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-07
+- 변경: `pick_yolo.py` 건전지·지우개에 큐브와 같은 실제 팔 보정(+15 mm, 20 mm 아래, floor_mm -15). `grasp_point` 가 회전 대칭 물체(원기둥·공·정육면체)에서 spec roll 로 닿지 않으면 손목 90° 를 시도해 spec roll 을 바꿈. 원인: 매트 Y≈157(1번 축에서 155 mm)은 손목 0° 로는 IK 가 안 풀리고 90° 로만 풀려 "갈 수 없는 위치 (155, 2, 80)" 가 났다(P1~P3 앞쪽 가장자리가 팔의 최소 거리 한계).
 - 변경: `servo_ui/servo_ui.py` HOME_POSE 를 관측 자세 `[90, 130, 38, -39, 90]` 로 맞춤(이전 `[87, 94, 19, 0, 89]`, `dofbot_arm.LOOK`·`calib/home_pose.json` 과 같은 값). 실물 미시험.
 - 추가: `tune_accel.py` 가속도 탐색 도구(2026-11-26 작성, 미커밋 상태였음). 2번 서보 유격 떨림이 안 보이는 가속도를 눈 또는 손목 카메라 흔들림(`--measure`·`--auto`)으로 찾아 `sort_config.json` motion.ramp 로 옮기기 위한 것. 기록은 l2_sort_v2/runs 에 남긴다.
 - 변경: `pick_yolo.py` 원목큐브 실측 반영(가까운 줄): 15 mm 더 뻗고 20 mm 더 아래(`dr_by_r` +15, `z_by_r` -2). 모델 높이로는 바닥 아래가 되므로 새 `floor_mm`(-15)과 `floor_push/floor_pop` 으로 그 물체를 계획하는 동안만 바닥 검사 하한(Z_FLOOR·작업 영역 z)을 낮춘다. `vla_agent/agent.py` plan_pick·다시 잡기, `grasp_tune.py` 팔 작업이 이를 감싼다. 실제 팔일 때만. 병·컵·큐브가 모두 "모델보다 높음" 이라 본래는 `dofbot_arm.CORR_Z` 재보정(터치 시험)이 맞으며 그때 공통 보정으로 옮길 것.

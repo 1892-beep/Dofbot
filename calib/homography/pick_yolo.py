@@ -67,9 +67,12 @@ OBJ = {
                           dr_by_r=[[195.0, 15.0], [265.0, 15.0]], z_by_r=[[195.0, -2.0], [265.0, -2.0]], floor_mm=-15.0),
     # 건전지 (AA Ø14, 몸체 48 + 극 1): **세워 둔다** (2026-12-04 실물 영상·스테레오 높이 48). 세운 원기둥 단면으로 맞춘다.
     #   2026-12-04 한때 누운 모델(ref="lying", 아래 fit_lying)로 뒀다가 실물이 세워져 있어 되돌렸다. 눕혀 쓰려면 ref="lying", r=7, len=49 로.
+    #   battery·eraser: 큐브와 같은 실제 팔 보정 (2026-12-07 사용자 지정) - 15 mm 더 뻗고 20 mm 더 아래, floor_mm -15.
     "battery":       dict(h=49, z=24, close=168, box="left", roll=0, safe=80, drop=95, ref="fit", r=7.0, r_top=2.5,
-                          profile=[(0, 7.0), (48, 7.0), (48, 2.5), (49, 2.5)]),
-    "eraser":        dict(h=11, z=15, close=168, box="left", roll=0, safe=80, drop=95, ref="box", L=60.0, W=19.5),
+                          profile=[(0, 7.0), (48, 7.0), (48, 2.5), (49, 2.5)],
+                          dr_by_r=[[195.0, 15.0], [265.0, 15.0]], z_by_r=[[195.0, 4.0], [265.0, 4.0]], floor_mm=-15.0),
+    "eraser":        dict(h=11, z=15, close=168, box="left", roll=0, safe=80, drop=95, ref="box", L=60.0, W=19.5,
+                          dr_by_r=[[195.0, 15.0], [265.0, 15.0]], z_by_r=[[195.0, -5.0], [265.0, -5.0]], floor_mm=-15.0),
     "pingpong_ball": dict(h=39, z=20, close=122, box="left", roll=0, safe=80, drop=95, ref="fit", r=19.5, r_top=19.5,
                           profile=[(z, math.sqrt(max(0.0, 19.5 ** 2 - (z - 19.5) ** 2))) for z in range(0, 40, 3)] + [(39, 0.0)]),
     # 비타500 (141 mm, 103 g): 병목(Ø26, 뚜껑 턱 바로 아래)을 잡는다. 몸통(Ø45)은 고무 패드와 곡면의 접촉이 작아 불안정했음 (2026-11-23).
@@ -713,12 +716,21 @@ def grasp_point(x, y, spec):
         if r:
             d = math.hypot(x, y)
             cands = [(x - r * x / d, y - r * y / d, "로봇 쪽 윗테두리"), (x + r * x / d, y + r * y / d, "먼 쪽 윗테두리")]
-        for gx, gy, label in cands:
-            if reachable(gx, gy, spec["z"], spec["safe"], spec["roll"]):
-                if frac < 1.0:
-                    print("   [주의] %s 팔 보정을 %.0f%% 만 적용 (전부 적용하면 작업 영역 밖)" % (spec.get("name", ""), frac * 100))
-                    label += " (보정 %.0f%%)" % (frac * 100)
-                return gx, gy, label
+        # 회전 대칭인 물체(원기둥·공·정육면체)는 손목을 90° 돌린 자세도 본다: 1번 축 가까이(r≈155~160)에서는 roll 0 으로는 IK 가 안 풀리고
+        # roll 90 으로는 풀린다 (2026-12-07 실물: 매트 Y≈157 의 물체가 "갈 수 없는 위치 (155, 2, 80)"). 찾으면 spec["roll"] 을 그 값으로 바꾼다
+        symmetric = not r and not spec.get("lying") and (spec.get("ref") != "box" or abs(float(spec.get("L", 0)) - float(spec.get("W", 1))) < 1e-6)
+        rolls = [spec["roll"]] + ([90 if int(spec["roll"]) % 180 == 0 else 0] if symmetric else [])
+        for roll in rolls:
+            for gx, gy, label in cands:
+                if reachable(gx, gy, spec["z"], spec["safe"], roll):
+                    if frac < 1.0:
+                        print("   [주의] %s 팔 보정을 %.0f%% 만 적용 (전부 적용하면 작업 영역 밖)" % (spec.get("name", ""), frac * 100))
+                        label += " (보정 %.0f%%)" % (frac * 100)
+                    if roll != spec["roll"]:
+                        print("   [주의] %s 손목 %d° 로는 닿지 않아 %d° 로 집음" % (spec.get("name", ""), 90 + spec["roll"], 90 + roll))
+                        spec["roll"] = roll
+                        label += " (손목 %d°)" % (90 + roll)
+                    return gx, gy, label
     return None
 
 
