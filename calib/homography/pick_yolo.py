@@ -210,6 +210,13 @@ def spec_for(spec, x, y):
     z = interp_by_r(tab, r) if tab else float(spec["z"]) + interp_by_r(dtab, r)
     out = dict(spec)
     out["z"] = round(z, 1)
+    # 집는 높이를 내린 만큼 이동 높이도 내린다 (물체가 그만큼 덜 매달리므로 바닥·상자 벽 위 여유는 같다. 하한: z + 벽 60 + 여유 15).
+    # 높은 이동 높이는 먼 자리에서 팔을 한계 자세로 몰아 관절이 크게 흔들리므로(종이컵 safe 135, 2026-12-07) 필요 이상 올리지 않는다. 길 위 장애물은 plan_carry 가 다시 올린다
+    dz = float(spec["z"]) - z
+    if dz > 0 and spec.get("safe") is not None:
+        out["safe"] = round(max(float(spec["safe"]) - dz, z + 75.0), 1)
+        if spec.get("drop") is not None:
+            out["drop"] = round(max(float(spec["drop"]) - dz, z + 5.0), 1)
     out["z_base"] = spec["z"]
     return out
 JOINT_STEP = 8.0       # 관절 보간 경유점의 최대 관절 변화 (deg)
@@ -236,8 +243,11 @@ GRASP_BACK = 10.0
 
 
 # ------------------------------------------------------------------ 계획
-def ik_fixed(x, y, z, pitch, roll=0.0):
-    """dofbot_arm 과 같은 처짐 보정·작업영역·여유로, 기울기 pitch 하나로 푼 서보 [s1..s5]. 안 되면 None"""
+ELBOW_PREF = None      # segment 가 고른 팔꿈치 방향(+1/-1)을 ik_fixed 가 먼저 시도하게 하는 임시 값 (sort_core.keep_fine 의 래퍼를 거치기 위해)
+
+
+def _ik_target(x, y, z, pitch):
+    """쥐는 면 가운데 (x, y, z) 와 기울기 → 처짐 보정까지 넣은 그리퍼 끝 명령 위치 (작업 영역 밖이면 None)"""
     if GRASP_BACK:
         r, a = math.hypot(x, y), math.radians(pitch)
         if r > 1e-6:
@@ -249,11 +259,45 @@ def ik_fixed(x, y, z, pitch, roll=0.0):
         lo, hi = arm.WORKSPACE[k]
         if not (lo <= val <= hi):
             return None
+    return xc, yc, zc
+
+
+def ik_fixed(x, y, z, pitch, roll=0.0):
+    """dofbot_arm 과 같은 처짐 보정·작업영역·여유로, 기울기 pitch 하나로 푼 서보 [s1..s5]. 안 되면 None.
+    팔꿈치 방향은 ELBOW_PREF 가 있으면 그것부터, 없으면 +1 부터 본다."""
+    t = _ik_target(x, y, z, pitch)
+    if t is None:
+        return None
+    global _LAST_ELBOW
+    xc, yc, zc = t
+    pref = ELBOW_PREF if ELBOW_PREF in (1, -1) else _LAST_ELBOW
+    order = (pref, -pref) if pref in (1, -1) else (+1, -1)              # 직전 해의 팔꿈치 방향을 먼저 (pitch_ramp 등 다른 호출에서도 뒤집히지 않게)
+    for elbow in order:
+        q = K.ik(xc, yc, zc, pitch, elbow, roll)
+        if q is not None and K.in_limits(q, arm.MARGIN):
+            _LAST_ELBOW = elbow
+            s5f = [float(v) for v in K.q_to_servo(q + [float(roll)])][:5]
+            _LAST_SOL[:] = s5f
+            return [int(round(v)) for v in s5f]
+    return None
+
+
+_LAST_ELBOW = None     # ik_fixed 가 마지막으로 쓴 팔꿈치 방향
+_LAST_SOL = []         # ik_fixed 의 마지막 해(반올림 전). segment 가 앞 구간의 끝 자세로 쓴다
+
+
+def ik_options(x, y, z, pitch, roll=0.0):
+    """같은 점·기울기에서 가능한 (팔꿈치 방향, 서보 5개) 목록 (반올림 전 소수). 경유점 사이의 연속성 판단용"""
+    t = _ik_target(x, y, z, pitch)
+    if t is None:
+        return []
+    xc, yc, zc = t
+    out = []
     for elbow in (+1, -1):
         q = K.ik(xc, yc, zc, pitch, elbow, roll)
         if q is not None and K.in_limits(q, arm.MARGIN):
-            return [int(round(v)) for v in K.q_to_servo(q + [float(roll)])]
-    return None
+            out.append((elbow, [float(v) for v in K.q_to_servo(q + [float(roll)])][:5]))
+    return out
 
 
 def segment(p0, p1, step=None, pitch0=None, roll=0.0):
@@ -271,17 +315,40 @@ def segment(p0, p1, step=None, pitch0=None, roll=0.0):
         t = k / float(n)
         r, a, z = r0 + (r1 - r0) * t, a0 + (a1 - a0) * t, p0[2] + (p1[2] - p0[2]) * t
         pts.append((r * math.cos(a), r * math.sin(a), z))
+    # 경유점마다 (기울기, 팔꿈치 방향) 후보를 모두 보고, 앞 경유점과 관절 거리(2~4번)가 가장 가까운 것을 고른다 (2026-12-07).
+    # 전에는 기울기만 앞 값에 가깝게 고르고 팔꿈치 방향은 +1 부터 잡아, 기울기가 바뀔 때마다 팔꿈치가 뒤집혀 2~4번이 10~40° 씩 왔다 갔다 했다.
+    # PREFER_VERTICAL(종이컵 내려가기)은 수직에 가까운 기울기에 가산점을 주되 팔꿈치가 뒤집힐 만큼의 관절 거리는 넘지 않게 한다.
+    global ELBOW_PREF
     sol, prev = [], pitch0
+    prev_s5 = None
+    if pitch0 is not None:
+        prev_s5 = list(_LAST_SOL) if _LAST_SOL else None             # 앞 구간의 실제 끝 자세 (plan_path 는 구간을 차례로 풀므로 ik_fixed 의 마지막 해)
+        if prev_s5 is None:
+            opts = ik_options(p0[0], p0[1], p0[2], pitch0, roll)
+            prev_s5 = opts[0][1] if opts else None
     for px, py, pz in pts:
-        order = range(180, 89, -5) if (prev is None or PREFER_VERTICAL) else sorted(range(180, 89, -5), key=lambda q: (abs(q - prev), -q))
-        for pitch in order:
-            s5 = ik_fixed(px, py, pz, pitch, roll)
-            if s5 is not None:
-                break
-        else:
+        best = None
+        for pitch in range(180, 89, -5):
+            for elbow, s5f in ik_options(px, py, pz, pitch, roll):
+                if prev_s5 is None:
+                    cost = (180 - pitch) + (0 if elbow == 1 else 0.5)                 # 첫 점: 수직에 가까운 것부터
+                else:
+                    dist = sum(abs(a - b) for a, b in zip(s5f[1:4], prev_s5[1:4]))      # 2~4번 관절 거리 (deg)
+                    cost = dist + (1.2 * (180 - pitch) if PREFER_VERTICAL else 1.0 * abs(pitch - (prev if prev is not None else pitch)))
+                if best is None or cost < best[0]:
+                    best = (cost, pitch, elbow, s5f)
+        if best is None:
             raise RuntimeError("갈 수 없는 위치: (%.0f, %.0f, %.0f)" % (px, py, pz))
+        _, pitch, elbow, s5f = best
+        ELBOW_PREF = elbow
+        try:
+            s5 = ik_fixed(px, py, pz, pitch, roll)                 # 같은 해를 ik_fixed(래퍼)로 다시 풀어 반올림 전 값도 기억되게 한다
+        finally:
+            ELBOW_PREF = None
+        if s5 is None:
+            s5 = [int(round(v)) for v in s5f]
         sol.append(s5)
-        prev = pitch
+        prev, prev_s5 = pitch, s5f
     return sol, prev
 
 

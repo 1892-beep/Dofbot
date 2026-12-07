@@ -589,6 +589,10 @@ def test_arm_corr(cfg):
     P.ARM_CORR = True
     cz = [P.spec_for(cup, r, 0.0)["z"] for r in (195.0, 265.0)]
     P.ARM_CORR = None
+    P.ARM_CORR = True
+    csafe = [P.spec_for(cup, r, 0.0)["safe"] for r in (195.0, 265.0)]
+    P.ARM_CORR = None
+    check("종이컵 이동 높이: 집는 높이를 내린 만큼 내림 (135 → 95/85, 하한 z+75)", csafe == [95.0, 85.0], csafe)
     check("종이컵 보정: z 20/10 (40 mm 아래), 반경 0/+15, floor_mm, 찌그러진 컵도 같음, 내려가기 수직 우선", cz == [20.0, 10.0] and P.interp_by_r(cup["dr_by_r"], 195) == 0
           and P.interp_by_r(cup["dr_by_r"], 265) == 15 and P.OBJ["defect_crush"]["z_by_r"] == cup["z_by_r"] and cup["floor_mm"] == -15.0 and cup.get("approach_vertical") is True, cz)
     steps = P.plan_path(240.0, 30.0, dict(cup, box="right"), 0)
