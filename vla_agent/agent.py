@@ -87,6 +87,7 @@ class Agent(object):
         self.scene = None
         self.slot_uses = {"left": [0] * len(C.load_pick().BOX_SLOTS), "right": [0] * len(C.load_pick().BOX_SLOTS)}
         self.slot_heights = {"left": [0.0] * len(C.load_pick().BOX_SLOTS), "right": [0.0] * len(C.load_pick().BOX_SLOTS)}   # 자리마다 쌓인 높이 (놓기 높이용)
+        self.moved = {}                                      # 임시로 치운 물체 id → 둔 자리 (매트 mm). 되돌리면 지운다
         self.counts = {"left": 0, "right": 0}
         self.records = []
         self._lines = []
@@ -254,11 +255,9 @@ class Agent(object):
             if it is None:
                 return None, "장면에서 %s 를 찾지 못함" % oid, {}
             why, spec, p = self.plan_pick(it, box)
-            if why:
-                infeasible.append("%s: %s" % (oid, why))
-                phys[oid] = (spec, None, why)
-            else:
-                phys[oid] = (spec, p, None)
+            phys[oid] = (spec, None, why) if why else (spec, p, None)
+        plan, phys = self.add_relocations(plan, phys)
+        infeasible = ["%s: %s" % (k, why) for k, (_, p, why) in phys.items() if p is None]
         if infeasible and not any(p for _, p, _ in phys.values()):
             return None, "; ".join(infeasible), {}
         for line in infeasible:
@@ -266,10 +265,125 @@ class Agent(object):
         return plan, None, phys
 
     def _item(self, oid):
+        """관측 때의 물체. 임시로 치운 물체(self.moved)는 치운 자리에서 가장 가까운 같은 품목을 최신 items 에서 찾는다."""
+        if oid in self.moved:
+            X, Y = self.moved[oid]
+            base = oid.rsplit("_", 1)[0]
+            cand = [o for o in self.items if (o.get("base") or o.get("cls")) == base and o.get("mat") is not None
+                    and math.hypot(o["mat"][0] - X, o["mat"][1] - Y) < 40]
+            if cand:
+                it = min(cand, key=lambda o: math.hypot(o["mat"][0] - X, o["mat"][1] - Y))
+                it["id"] = oid
+                return it
+            return None
         for it in self.scene_items:
             if it.get("id") == oid:
                 return it
         return None
+
+    # ------------------------------------------------------------ 임시로 치우기 (2026-12-07)
+    def blockers_for(self, it, exclude=()):
+        """it 를 집으러 갈 때 팔이 넘어가야 하는 앞줄의 키 큰 물체(relocate.min_h_mm 이상, 가까운 쪽, 통로 폭 안). 관측 때 id 가 있는 것만."""
+        rc = GP.settings(self.cfg, "relocate", GP.RELOCATE)
+        if not rc["enabled"] or it.get("mat") is None:
+            return []
+        tx, ty = it["mat"]
+        out = []
+        for o in self.items:
+            oid = o.get("id")
+            if o is it or not oid or oid in exclude or o.get("mat") is None or o.get("cls") in ("obstacle", "box_wall"):
+                continue
+            if float(o.get("h") or 0) < float(rc["min_h_mm"]) or C.same_object(o, it):
+                continue
+            bx, by = o["mat"]
+            if by < ty - 20 and ty - by < float(rc["row_gap_mm"]) and abs(bx - tx) < float(rc["corridor_mm"]) + SB.object_radius(o):
+                out.append(o)
+        return out
+
+    def parking_cell(self, b, targets, exclude_ids=()):
+        """b 를 잠시 둘 빈 칸: 비어 있고, b 의 칸이 아니고, 팔이 닿고, 남은 대상(targets)의 통로를 막지 않는 칸 중 가장 가까운 것."""
+        P = C.load_pick()
+        cells = {k: v for k, v in (self.cfg.get("cells") or {}).items() if not k.startswith("_")}
+        own = PL.cell_of(cells, b["mat"])
+        taken = set(PL.cell_of(cells, o["mat"]) for o in self.items if o.get("mat") is not None and o is not b and o.get("id") not in exclude_ids)
+        taken |= set(PL.cell_of(cells, t["mat"]) for t in targets if t.get("mat") is not None)
+        from calib_bridge import mat_to_base
+        best = []
+        for name, (x0, y0, x1, y1) in sorted(cells.items()):
+            if name == own or name in taken:
+                continue
+            X, Y = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+            tx, ty = mat_to_base(X, Y)
+            if not P.reachable(tx, ty, b["spec"]["z"], b["spec"]["safe"], b["spec"]["roll"]):
+                continue
+            ghost = dict(b, mat=[X, Y], id=None)
+            if any(ghost in self.blockers_for(t, exclude=()) or self._would_block(ghost, t) for t in targets):
+                continue
+            best.append((math.hypot(X - b["mat"][0], Y - b["mat"][1]), name))
+        return min(best)[1] if best else None
+
+    def _would_block(self, ghost, t):
+        rc = GP.settings(self.cfg, "relocate", GP.RELOCATE)
+        if t.get("mat") is None:
+            return False
+        tx, ty = t["mat"]
+        bx, by = ghost["mat"]
+        return by < ty - 20 and ty - by < float(rc["row_gap_mm"]) and abs(bx - tx) < float(rc["corridor_mm"]) + SB.object_radius(ghost)
+
+    def add_relocations(self, plan, phys):
+        """대상 앞에 키 큰 물체(비타500·종이컵 등)가 있으면 그 물체를 빈 칸에 잠시 치우는 단계(temp)를 앞에 넣고, 끝에 원래 자리로 되돌리는 단계를 붙인다.
+        치울 물체가 계획의 뒷 대상이면 그 대상을 먼저 처리하게 순서를 바꾼다. 바뀐 (plan, phys) 를 돌려준다."""
+        rc = GP.settings(self.cfg, "relocate", GP.RELOCATE)
+        if not rc["enabled"] or plan["status"] != "ok":
+            return plan, phys
+        order = [(oid, dest) for oid, dest in VL.pairs(plan)]
+        steps, new_phys, restore, parked, hops = [], {}, [], set(), 0
+        while order:
+            oid, dest = order.pop(0)
+            if oid is None:
+                steps.append({"skill": "go_home"})
+                continue
+            it = self._item(oid)
+            bl = [b for b in self.blockers_for(it, exclude=parked)] if it is not None else []
+            later = [b for b in bl if any(b["id"] == o for o, _ in order)]
+            if later and hops < 8:                           # 막는 물체가 뒤에 올 대상이면 그것부터
+                hops += 1
+                order.insert(0, (oid, dest))
+                for b in reversed(later):
+                    k = [o for o, _ in order].index(b["id"])
+                    order.insert(0, order.pop(k))
+                self.log("[%s] 앞의 %s 가 계획에 있어 그것부터 옮깁니다" % (oid, ", ".join(b["id"] for b in later)))
+                continue
+            remaining = [self._item(o) for o, _ in order if o] + [it]
+            moved_now = []
+            for b in bl:
+                park = self.parking_cell(b, [t for t in remaining if t is not None], exclude_ids=parked)
+                if park is None:
+                    self.log("[%s] 앞의 %s 를 치울 빈 칸이 없습니다" % (oid, b["id"]))
+                    continue
+                why, spec, p = self.plan_pick(b, park, log=False, ignore=parked)
+                if why:
+                    self.log("[%s] 앞의 %s 를 %s 칸으로 치우지 못함: %s" % (oid, b["id"], park, why))
+                    continue
+                steps += [{"skill": "pick", "object_id": b["id"], "temp": True}, {"skill": "place", "cell": park, "temp": True}]
+                new_phys[b["id"]] = (spec, p, None)
+                restore.append((b["id"], [round(float(b["mat"][0]), 1), round(float(b["mat"][1]), 1)]))
+                parked.add(b["id"])
+                moved_now.append("%s → %s 칸" % (b["id"], park))
+            if moved_now:
+                self.log("[%s] 앞의 키 큰 물체를 잠시 치웁니다: %s (끝나면 원래 자리로)" % (oid, ", ".join(moved_now)))
+                why, spec, p = self.plan_pick(it, dest, ignore=parked)
+                new_phys[oid] = (spec, None, why) if why else (spec, p, None)
+            else:
+                new_phys[oid] = phys.get(oid, (None, None, "계획 없음"))
+            steps.append({"skill": "pick", "object_id": oid})
+            steps.append(PL.place_step(dest) if not PL.parse_at(dest) else {"skill": "place", "at": list(PL.parse_at(dest))})
+        if not restore and steps == plan["steps"]:
+            return plan, phys
+        for bid, mat in restore:
+            steps += [{"skill": "pick", "object_id": bid, "temp": True}, {"skill": "place", "at": mat, "temp": True}]
+            new_phys[bid + "#back"] = (None, "lazy", None)                  # 치운 자리에서 집는 계획은 실행 직전에 세운다
+        return dict(plan, steps=steps), new_phys
 
     def _carry_ids(self, items):
         """재관측한 items 에 관측 시점의 id 를 옮겨 붙인다 (같은 자리의 같은 품목 = same_object)."""
@@ -282,37 +396,51 @@ class Agent(object):
                     break
         return items
 
-    def _others(self, it):
-        """it 를 뺀 작업대 물체 + 상자 벽. 재관측 뒤에는 items 가 새 객체라 자기 자신의 새 검출이 '이웃' 으로 보일 수 있다 → same_object 로 뺀다"""
+    def _others(self, it, ignore=()):
+        """it 를 뺀 작업대 물체 + 상자 벽. 재관측 뒤에는 items 가 새 객체라 자기 자신의 새 검출이 '이웃' 으로 보일 수 있다 → same_object 로 뺀다.
+        ignore 의 id 는 없는 셈 친다(임시로 치울 물체)."""
         c = self.cfg["clearance"]
-        return [o for o in self.items if o is not it and not (o.get("xy") is not None and it.get("xy") is not None and C.same_object(o, it))] \
+        return [o for o in self.items if o is not it and o.get("id") not in ignore
+                and not (o.get("xy") is not None and it.get("xy") is not None and C.same_object(o, it))] \
             + SB.wall_items(self.cfg, it["gp"], c["neighbor_mm"])
 
-    def plan_place_cell(self, it, cell, log=True):
-        """물체 하나를 매트 칸(P1~P6) 가운데에 내려놓는 계획 (2026-12-07). 칸이 비어 있어야 하고 팔이 닿아야 한다. 반환 (막힌 이유 또는 None, spec, plan)."""
-        P = C.load_pick()
-        if not it.get("ok") or it.get("gp") is None:
-            return it.get("note") or "집을 수 없음", None, None
+    def plan_place_cell(self, it, cell, log=True, ignore=()):
+        """물체 하나를 매트 칸(P1~P6) 가운데에 내려놓는 계획 (2026-12-07). 칸이 비어 있어야 하고 팔이 닿아야 한다."""
         cells = {k: v for k, v in (self.cfg.get("cells") or {}).items() if not k.startswith("_")}
         rect = cells.get(cell)
         if not rect:
             return "%s 칸의 좌표가 설정(cells)에 없음" % cell, None, None
-        X, Y = (rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0
-        if PL.cell_of(cells, it["mat"]) == cell:
+        if it.get("mat") is not None and PL.cell_of(cells, it["mat"]) == cell:
             return "이미 %s 칸에 있음" % cell, None, None
-        occ = [o for o in self.items if o is not it and o.get("mat") is not None and not C.same_object(o, it) and PL.cell_of(cells, o["mat"]) == cell]
+        X, Y = (rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0
+        occ = [o for o in self.items if o is not it and o.get("mat") is not None and o.get("id") not in ignore and not C.same_object(o, it)
+               and PL.cell_of(cells, o["mat"]) == cell]
         if occ:
             return "%s 칸에 %s 가 있음" % (cell, C.KO.get(occ[0]["cls"], occ[0]["cls"])), None, None
+        return self.plan_place_point(it, X, Y, "%s 칸" % cell, cell=cell, log=log, ignore=ignore)
+
+    def plan_place_point(self, it, X, Y, label, cell=None, log=True, ignore=()):
+        """물체 하나를 매트 좌표 (X, Y) 에 내려놓는 계획: 칸 가운데(plan_place_cell) 또는 임시로 치운 물체의 원래 자리(at). 반환 (막힌 이유 또는 None, spec, plan)."""
+        P = C.load_pick()
+        if not it.get("ok") or it.get("gp") is None:
+            return it.get("note") or "집을 수 없음", None, None
+        r_me = SB.object_radius(it)
+        for o in self.items:
+            if o is it or o.get("mat") is None or o.get("id") in ignore or C.same_object(o, it):
+                continue
+            if math.hypot(o["mat"][0] - X, o["mat"][1] - Y) < r_me + SB.object_radius(o) + 10:
+                return "%s 자리에 %s 가 있음" % (label, C.KO.get(o["cls"], o["cls"])), None, None
         from calib_bridge import mat_to_base
         tx, ty = mat_to_base(X, Y)
-        spec = dict(it["spec"], box=None, cell=cell, target_xy=(float(tx), float(ty)), target_mat=(X, Y), slot=0)
+        spec = dict(it["spec"], box=None, cell=cell, target_xy=(float(tx), float(ty)), target_mat=(float(X), float(Y)), slot=0)
         me = dict(it, spec=spec)
-        others = self._others(it)
-        why, safe = GP.clearance(me, others + [me], self.cfg)
+        others = self._others(it, ignore)
         open_deg, roll, why, how = GP.choose_open(it, others, spec, self.cfg)
         if why is not None:
             return why, spec, None
         spec["open"], spec["roll"] = open_deg, roll
+        via, safe, route = GP.plan_carry(me, others + [me], self.cfg)
+        spec["via"] = via
         if safe > spec["safe"]:
             spec["safe"] = safe
             if P.grasp_point(it["xy"][0], it["xy"][1], spec) is None:
@@ -322,7 +450,7 @@ class Agent(object):
         spec["drop"] = round(float(p["floor_z"]) + float(g["floor_clear"]) + float(spec["z"]), 1)      # 물체 바닥이 매트 위 floor_clear 에
         spec["release"] = GP.release_deg(it, spec, self.cfg)
         if not P.reachable(tx, ty, spec["drop"], spec["safe"], spec["roll"]):
-            return "%s 칸(X %.0f, Y %.0f)은 팔이 닿지 않음" % (cell, X, Y), spec, None
+            return "%s(X %.0f, Y %.0f)은 팔이 닿지 않음" % (label, X, Y), spec, None
         look = list(P.arm.LOOK) + [P.GRIP_OPEN]
         try:
             plan = P.with_orders(P.plan_path(it["xy"][0], it["xy"][1], spec, 0), look)
@@ -332,30 +460,36 @@ class Agent(object):
         if bad:
             return bad[0], spec, None
         if log:
-            self.log("  %s 칸 (X %.0f, Y %.0f) 에 놓기 %.0f (놓을 때 서보6 %d)%s" % (cell, X, Y, spec["drop"], spec["release"], ("; 집게: " + how) if open_deg != P.GRIP_OPEN else ""))
+            self.log("  %s (X %.0f, Y %.0f) 에 놓기 %.0f (놓을 때 서보6 %d)%s%s" % (label, X, Y, spec["drop"], spec["release"],
+                     ("; 집게: " + how) if open_deg != P.GRIP_OPEN else "", ("; 길: " + route) if (via or "넘는" in route) else ""))
         return None, spec, plan
 
-    def plan_pick(self, it, box, log=True):
+    def plan_pick(self, it, box, log=True, ignore=()):
         """물체 하나를 box 로 옮기는 계획 (sort_core.plan_next 의 한 후보 부분과 같은 호출: clearance → grasp_point → plan_path → with_orders → check_traj).
         상자 벽은 stereo_bridge.wall_items 로 items 에 끼워 clearance 가 보게 하고, 상자 자리는 벽 여유(box_geom.margin)로 거른다.
-        box 가 칸 이름(P1~P6)이면 plan_place_cell. 반환 (막힌 이유 또는 None, spec, plan)."""
+        box 가 칸 이름(P1~P6)이면 plan_place_cell, "at:X,Y" 면 plan_place_point(원래 자리). ignore: 없는 셈 치는 물체 id (임시로 치울 것).
+        반환 (막힌 이유 또는 None, spec, plan)."""
         if PL.is_cell(box):
-            return self.plan_place_cell(it, box, log)
+            return self.plan_place_cell(it, box, log, ignore)
+        at = PL.parse_at(box)
+        if at is not None:
+            return self.plan_place_point(it, at[0], at[1], "원래 자리", log=log, ignore=ignore)
         P = C.load_pick()
         if not it.get("ok") or it.get("gp") is None:
             return it.get("note") or "집을 수 없음", None, None
         spec = dict(it["spec"], box=box)
         me = dict(it, spec=spec)
-        others = self._others(it)
-        why, safe = GP.clearance(me, others + [me], self.cfg)        # 옆의 키 큰 물체로 미루지 않는다(2026-12-07). 길 위의 것은 이동 높이로
-        if why is not None:
-            return why, spec, None
+        others = self._others(it, ignore)
         open_deg, roll, why, how = GP.choose_open(it, others, spec, self.cfg)   # 좌우 이웃을 건드리지 않는 열림 폭·손목
         if why is not None:
             return why, spec, None
         spec["open"], spec["roll"] = open_deg, roll
         if log and open_deg != P.GRIP_OPEN:
             self.log("  집게: %s" % how)
+        via, safe, route = GP.plan_carry(me, others + [me], self.cfg)      # 들고 가는 길: 부풀린 장애물, 닿지 않으면 반지름 우회 (2026-12-07)
+        spec["via"] = via
+        if log and (via or "넘는" in route):
+            self.log("  길: %s" % route)
         if safe > spec["safe"]:
             spec["safe"] = safe
             if P.grasp_point(it["xy"][0], it["xy"][1], spec) is None:
@@ -452,10 +586,11 @@ class Agent(object):
             rec["result"] = "dry"
             return True
         if self.mode == "sim":
-            if PL.is_cell(box):
+            if PL.is_cell(box) or PL.parse_at(box):
                 cells = {k: v for k, v in (self.cfg.get("cells") or {}).items() if not k.startswith("_")}
                 at = self.world.placed_at(rec["sim_id"]) if rec.get("sim_id") is not None else None
-                ok = at is not None and PL.cell_of(cells, at) == box
+                want = PL.parse_at(box)
+                ok = at is not None and ((PL.cell_of(cells, at) == box) if want is None else math.hypot(at[0] - want[0], at[1] - want[1]) < 30)
             else:
                 ok = rec.get("sim_id") is not None and self.world.in_box(rec["sim_id"], box)
             rec["result"] = "ok" if ok else "fail"
@@ -493,14 +628,26 @@ class Agent(object):
         """계획의 step 순서대로 pick+place. 하나 끝날 때마다 재관측(verify). 실패하면 재관측 → 재시도 (최대 MAX_RETRIES)."""
         results = []
         used = set(o for o, _ in VL.pairs(plan) if o)       # 계획에 든 물체는 다른 물체의 재시도 후보가 되지 않는다
+        temp_ids = set(s.get("object_id") for s in plan["steps"] if s.get("temp") and s.get("object_id"))
         for oid, box in VL.pairs(plan):
             if oid is None:
                 self.go_look()
                 results.append(dict(id=None, skill="go_home", result="ok"))
                 continue
+            key = oid + "#back" if PL.parse_at(box) else oid
             it = self._item(oid)
-            spec, p, why = phys[oid]
-            rec = dict(id=oid, cls=it["cls"], name=C.KO.get(it["cls"], it["cls"]), box=box, result=None, tries=0, mat=[round(v) for v in it["mat"]])
+            spec, p, why = phys.get(key) or (None, None, "계획 없음")
+            if p == "lazy":                                    # 임시로 치운 물체를 원래 자리로: 지금 자리에서 계획
+                if it is None:
+                    results.append(dict(id=oid, cls="?", name=oid, box=box, result="skip", why="치운 자리에서 보이지 않음", tries=0, mat=None))
+                    self.log("[%s] 치운 자리에서 보이지 않아 되돌리지 못함" % oid)
+                    continue
+                why, spec, p = self.plan_pick(it, box)
+            if it is None:
+                results.append(dict(id=oid, cls="?", name=oid, box=box, result="skip", why="장면에 없음", tries=0, mat=None))
+                continue
+            rec = dict(id=oid, row=key, cls=it["cls"], name=C.KO.get(it["cls"], it["cls"]), box=box, result=None, tries=0, mat=[round(v) for v in it["mat"]],
+                       temp=oid in temp_ids)
             results.append(rec)
             if p is None:
                 rec.update(result="skip", why=why)
@@ -540,6 +687,11 @@ class Agent(object):
                         self.counts[box] += 1
                         self.slot_uses[box][spec["slot"]] += 1
                         self.slot_heights[box][spec["slot"]] += float(it.get("h") or 0.0)
+                    elif spec.get("target_mat") is not None:
+                        if PL.parse_at(box):
+                            self.moved.pop(oid, None)                   # 원래 자리로 돌아옴
+                        else:
+                            self.moved[oid] = tuple(spec["target_mat"])   # 칸에 잠시 둠: 다음 _item 은 그 자리에서 찾는다
                     self.log("[%s] 확인: 자리 비었음 → %s (%.0f초)" % (oid, PL.dest_ko(box), rec.get("move_s", 0)))
                     break
                 self.log("[%s] 확인 실패: %s" % (oid, rec.get("why")))
@@ -568,9 +720,15 @@ class Agent(object):
             return "거부: " + plan["reason"]
         if plan["status"] == "info":
             return plan["report"]
-        done, failed = {}, []
+        done, failed, temps = {}, [], []
         for r in results:
             if r.get("skill") == "go_home":
+                continue
+            if r.get("temp"):
+                if r["result"] not in ("ok", "dry"):
+                    failed.append("%s 되돌리기(%s)" % (r["name"], r.get("why") or "실패") if PL.parse_at(r["box"]) else "%s 치우기(%s)" % (r["name"], r.get("why") or "실패"))
+                elif PL.parse_at(r["box"]):
+                    temps.append(r["name"])
                 continue
             if r["result"] in ("ok", "dry"):
                 done.setdefault((r["name"], r["box"]), 0)
@@ -580,6 +738,8 @@ class Agent(object):
         parts = ["%s %d개를 %s에" % (n, k, PL.dest_ko(b)) if k > 1 else "%s %s에" % (PL.josa(n, "을", "를"), PL.dest_ko(b))
                  for (n, b), k in sorted(done.items())]
         s = (", ".join(parts) + " 옮겼습니다.") if parts else "옮긴 물체가 없습니다."
+        if temps:
+            s += " (%s 잠시 치웠다가 원래 자리로 되돌림)" % "·".join(temps)
         if failed:
             s += " 실패: " + ", ".join(failed) + "."
         return s

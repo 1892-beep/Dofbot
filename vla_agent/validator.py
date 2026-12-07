@@ -39,7 +39,7 @@ def validate(plan, scene, command=None):
     steps = plan.get("steps")
     if not isinstance(steps, list) or not steps:
         return None, "ok 인데 steps 가 비어 있음"
-    if len(steps) > MAX_STEPS:
+    if len([s for s in steps if not (isinstance(s, dict) and s.get("temp"))]) > MAX_STEPS:    # 임시로 치우는 단계는 상한에 넣지 않는다
         return None, "단계가 %d개로 상한 %d 초과" % (len(steps), MAX_STEPS)
     ids = {o["id"]: o for o in scene["objects"]}
     where = {o["id"]: (o.get("cell") or "").upper() for o in scene["objects"] if o.get("cell")}   # 칸 점유 (옮기면 갱신)
@@ -58,11 +58,21 @@ def validate(plan, scene, command=None):
         oid = s.get("object_id")
         if oid not in ids:
             return None, "%d번째 단계: 장면에 없는 물체 id %r" % (i + 1, oid)
-        if oid in used:
+        if oid in used and not s.get("temp"):
             return None, "%d번째 단계: 물체 %s 를 두 번 옮김" % (i + 1, oid)
         if i + 1 >= len(steps) or not isinstance(steps[i + 1], dict) or steps[i + 1].get("skill") != "place":
             return None, "%d번째 단계: pick 뒤에 place 가 없음" % (i + 1)
-        box, cell = steps[i + 1].get("box"), steps[i + 1].get("cell")
+        box, cell, at = steps[i + 1].get("box"), steps[i + 1].get("cell"), steps[i + 1].get("at")
+        temp = bool(s.get("temp") or steps[i + 1].get("temp"))
+        if box is None and cell is None and at is not None:  # 원래 자리로 복귀 (임시로 치운 물체, agent.add_relocations)
+            if not (isinstance(at, (list, tuple)) and len(at) == 2 and all(isinstance(v, (int, float)) for v in at)):
+                return None, "%d번째 단계: at 이 [X, Y] 가 아님: %r" % (i + 2, at)
+            used.add(oid)
+            where.pop(oid, None)
+            out.append({"skill": "pick", "object_id": oid, "temp": True})
+            out.append({"skill": "place", "at": [float(at[0]), float(at[1])], "temp": True})
+            i += 2
+            continue
         if box is None and cell is not None:                 # 칸으로 옮기기 (2026-12-07)
             cell = str(cell).strip().upper()
             if not re.match(r"^P[1-6]$", cell):
@@ -77,10 +87,10 @@ def validate(plan, scene, command=None):
         if not ids[oid].get("reachable", True):
             return None, "%s 는 팔이 닿지 않는 자리에 있음" % oid
         used.add(oid)
-        out.append({"skill": "pick", "object_id": oid})
+        out.append(dict({"skill": "pick", "object_id": oid}, **({"temp": True} if temp else {})))
         if box is None:
             where[oid] = cell
-            out.append({"skill": "place", "cell": cell})
+            out.append(dict({"skill": "place", "cell": cell}, **({"temp": True} if temp else {})))
         else:
             where.pop(oid, None)
             out.append({"skill": "place", "box": box})
@@ -88,7 +98,8 @@ def validate(plan, scene, command=None):
     if command:
         allowed = PL.mentioned_ids(command, scene)
         if allowed is not None:
-            extra = sorted(used - allowed)
+            temps = set(s.get("object_id") for s in steps if isinstance(s, dict) and s.get("temp") and s.get("object_id"))
+            extra = sorted(used - allowed - temps)
             if extra:
                 return None, "명령이 지목하지 않은 물체를 옮기려 함: %s" % ", ".join(extra)
     rep = plan.get("report")
@@ -104,6 +115,8 @@ def pairs(plan):
             out.append((None, None))
             i += 1
         else:
-            out.append((steps[i]["object_id"], steps[i + 1].get("box") or steps[i + 1].get("cell")))
+            p = steps[i + 1]
+            dest = p.get("box") or p.get("cell") or (("at:%.1f,%.1f" % tuple(p["at"])) if p.get("at") else None)
+            out.append((steps[i]["object_id"], dest))
             i += 2
     return out

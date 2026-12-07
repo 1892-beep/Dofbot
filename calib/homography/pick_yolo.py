@@ -667,7 +667,11 @@ def plan_path(x, y, spec, slot=0):
     last = steps[-1][1][-1]
     steps.append(("집기 (서보6 %d)" % spec["close"], [last[:5] + [spec["close"]]]))
     move("들어올리기", (x, y, spec["z"]), (x, y, zs), spec["close"])
-    move("상자 위로", (x, y, zs), (bx, by, zs), spec["close"])
+    prev = (x, y)
+    for k, (vx, vy) in enumerate(spec.get("via") or [], 1):           # 우회 경유점 (vla_agent/grip_plan.plan_carry)
+        move("상자 위로 (우회 %d)" % k, (prev[0], prev[1], zs), (vx, vy, zs), spec["close"])
+        prev = (vx, vy)
+    move("상자 위로", (prev[0], prev[1], zs), (bx, by, zs), spec["close"])
     move("상자 안으로", (bx, by, zs), (bx, by, zd), spec["close"])
     last = steps[-1][1][-1]
     steps.append(("놓기", [last[:5] + gr]))

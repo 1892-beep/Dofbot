@@ -474,6 +474,41 @@ def test_cell_move(cfg):
         ag.close()
 
 
+def test_relocate(cfg):
+    """앞줄의 키 큰 물체 잠시 치우기 (가상): 건전지(뒷줄) 앞에 비타500 → 병을 빈 칸으로 치우고 건전지를 옮긴 뒤 병을 원래 자리로"""
+    import sim_world
+    import grip_plan as GP
+    scene = [["vita500", 0, 185], ["battery", 0, 250]]
+    scfg = dict(cfg, sim=dict(cfg["sim"], scene=scene, jitter_px=0.0), llm=dict(cfg["llm"], backend="rules"), retries=1)
+    world = sim_world.SimWorld(scfg)
+    ag = A.Agent(scfg, "sim", world, lambda: sim_world.SimDetector(world), lambda t: None, speed=30.0, tscale=8.0, world=world)
+    ag.start(warm=False)
+    try:
+        rec = ag.run_command("건전지를 왼쪽에 넣어", stereo=False)
+        st = rec["plan"]["steps"]
+        temps = [s for s in st if s.get("temp")]
+        res = rec["result"]
+        vid = next((o["id"] for o in world.objs if o["cls"] == "vita500"), None)
+        at = world.placed_at(vid) if vid is not None else None
+        check("잠시 치우기(가상): 병 → 빈 칸 → 건전지 → 병 되돌림 (단계 %d개)" % len(st),
+              len(temps) == 4 and st[1].get("cell") and st[-1].get("at") and [r["result"] for r in res] == ["ok", "ok", "ok"]
+              and at is not None and abs(at[0] - 0) < 30 and abs(at[1] - 185) < 30 and world.in_box(next(o["id"] for o in world.objs if o["cls"] == "battery"), "left"),
+              (st, [(r["id"], r["box"], r["result"], r.get("why")) for r in res], at))
+        check("잠시 치우기: 보고 문장에 건전지·되돌림", "건전지" in rec["sentence"] and "되돌림" in rec["sentence"] and "P6" not in rec["sentence"], rec["sentence"])
+    finally:
+        ag.close()
+    # 들고 가는 길: 곧장 가는 길에 키 큰 병이 있으면 우회로나 높은 이동 높이
+    P = C.load_pick()
+    spec = dict(P.OBJ["wood_cube"], box="left")
+    it = dict(cls="wood_cube", base="wood_cube", xy=(230.0, -60.0), mat=[60, 230], h=30.0, gp=(230.0, -60.0, "중심"), spec=spec)
+    bottle = dict(cls="vita500", base="vita500", xy=(180.0, 60.0), mat=[-60, 180], h=140.0)
+    via, safe, note = GP.plan_carry(it, [it, bottle], cfg)
+    check("들고 가는 길: 길 위의 병을 피하거나 넘음", (via and safe <= 240) or safe >= spec["z"] + 140, (via, safe, note))
+    far = dict(bottle, xy=(290.0, 100.0), mat=[-100, 290])
+    via2, safe2, note2 = GP.plan_carry(it, [it, far], cfg)
+    check("들고 가는 길: 길에서 먼 물체는 곧장", not via2 and safe2 == spec["safe"], (via2, safe2, note2))
+
+
 def test_voice():
     import voice_input as VI
     v = VI.VoiceInput({"stt": "none"}, lambda t: None)
@@ -566,6 +601,7 @@ def main():
     test_grip(cfg)
     test_llm(cfg)
     test_cell_move(cfg)
+    test_relocate(cfg)
     test_voice()
     test_sim_agent(cfg, quick)
     print("\n%d/%d 통과" % (N_OK, N_ALL))

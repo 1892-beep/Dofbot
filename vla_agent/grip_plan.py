@@ -18,6 +18,8 @@ import math
 import sort_core as C
 import stereo_bridge as SB
 
+CARRY = {"radii_mm": [165, 190, 215, 240, 265, 290], "max_safe_mm": 240, "margin_mm": 15}
+RELOCATE = {"enabled": True, "min_h_mm": 60, "corridor_mm": 75, "row_gap_mm": 120}
 GRIP = {"open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 70, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20}
 PLACE = {"low": True, "floor_z": 0.0}
 
@@ -117,20 +119,75 @@ def choose_open(it, others, spec, cfg=None):
     return None, None, "옆 %s 가 가까워 집게를 열 공간이 없음 (필요 %.0f mm)" % (", ".join(tried), need), ""
 
 
-def clearance(it, items, cfg):
-    """sort_core.clearance 에서 '그것부터' 를 뺀 것: (None, 필요한 이동 높이)."""
-    P = C.load_pick()
+def _leg_safe(it, p0, p1, items, cfg):
+    """p0 → p1 (반지름·방향각 보간) 구간을 들고 지날 때 필요한 이동 높이와 걸리는 물체 이름. 들고 가는 물체 반지름 + 장애물 반지름 + 여유로 부풀린다."""
     c, spec = cfg["clearance"], it["spec"]
-    gx, gy = it["gp"][0], it["gp"][1]
-    safe = float(spec["safe"])
-    track = C._track((gx, gy), tuple(spec.get("target_xy") or P.BOX[spec["box"]]))
+    r_me = SB.object_radius(it)
+    safe, hit = float(spec["safe"]), []
+    track = C._track(p0, p1)
     for o in items:
-        if o is it or o.get("xy") is None:
+        if o is it or o.get("xy") is None or (it.get("xy") is not None and o.get("cls") != "box_wall" and C.same_object(o, it)):
             continue
         ox, oy = o["xy"]
-        if min(math.hypot(ox - tx, oy - ty) for tx, ty in track) < c["track_mm"]:
-            safe = max(safe, spec["z"] + o["h"] + c["margin_mm"])
+        r_o = 2.5 if o.get("cls") == "box_wall" else SB.object_radius(o)
+        near = max(float(c["track_mm"]), r_me + r_o + float(c["margin_mm"]))
+        if min(math.hypot(ox - tx, oy - ty) for tx, ty in track) < near:
+            need = spec["z"] + o["h"] + c["margin_mm"]
+            if need > safe:
+                safe = need
+            if o.get("cls") != "box_wall":
+                hit.append(C.KO.get(o.get("cls"), o.get("cls")))
+    return safe, hit
+
+
+def clearance(it, items, cfg):
+    """sort_core.clearance 에서 '그것부터' 를 뺀 것: (None, 필요한 이동 높이). 길 위의 물체는 반지름을 더해(부풀려) 본다."""
+    P = C.load_pick()
+    spec = it["spec"]
+    dst = tuple(spec.get("target_xy") or P.BOX[spec["box"]])
+    safe, _ = _leg_safe(it, (it["gp"][0], it["gp"][1]), dst, items, cfg)
     return None, safe
+
+
+def plan_carry(it, items, cfg):
+    """들고 가는 길 (2026-12-07): 곧장 가는 길에 키 큰 물체가 있어 이동 높이가 닿지 않거나 carry.max_safe_mm 를 넘으면,
+    반지름을 먼저 바꿔(1번 축 기준 r) 그 반지름에서 돌아간 뒤 목적지로 가는 우회로를 찾는다. 반환 (경유점 [(x, y)...], 이동 높이, 설명).
+    우회로가 없으면 곧장 가는 길과 그 높이를 돌려준다 (닿는지는 부르는 쪽이 grasp_point 로 본다)."""
+    P = C.load_pick()
+    spec = it["spec"]
+    k = settings(cfg, "carry", CARRY)
+    start = (it["gp"][0], it["gp"][1])
+    dst = tuple(spec.get("target_xy") or P.BOX[spec["box"]])
+    direct, hit = _leg_safe(it, start, dst, items, cfg)
+    roll = spec["roll"]
+
+    def reach(x, y, z):
+        return P.reachable(x, y, z, z, roll)
+
+    if direct <= float(k["max_safe_mm"]) and reach(start[0], start[1], direct) and reach(dst[0], dst[1], direct):
+        return [], direct, ("곧장 (높이 %.0f, 넘는 물체: %s)" % (direct, ", ".join(hit))) if hit else "곧장"
+    a0, a1 = math.atan2(start[1], start[0]), math.atan2(dst[1], dst[0])
+    best = None
+    for r in [float(v) for v in k["radii_mm"]]:
+        v0 = (r * math.cos(a0), r * math.sin(a0))
+        v1 = (r * math.cos(a1), r * math.sin(a1))
+        legs = [(start, v0), (v0, v1), (v1, dst)]
+        need, names = float(spec["safe"]), []
+        for p, q in legs:
+            s, h = _leg_safe(it, p, q, items, cfg)
+            need = max(need, s)
+            names += h
+        if need > float(k["max_safe_mm"]):
+            continue
+        if not all(reach(x, y, need) for x, y in (start, v0, v1, dst)):
+            continue
+        key = (need, abs(r - math.hypot(*start)))
+        if best is None or key < best[0]:
+            best = (key, [v0, v1], need, names, r)
+    if best is None:
+        return [], direct, "우회로 없음 (곧장 높이 %.0f, 넘는 물체: %s)" % (direct, ", ".join(hit))
+    _, via, need, names, r = best
+    return via, need, "반지름 %.0f 으로 우회 (높이 %.0f%s)" % (r, need, (", 넘는 물체: " + ", ".join(names)) if names else "")
 
 
 def release_deg(it, spec, cfg=None):

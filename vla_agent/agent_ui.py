@@ -637,12 +637,16 @@ class AgentUI(object):
             name = PL.KO_NAME.get(o.get("class"), o.get("class", ""))
             if o.get("defect"):
                 name += "(%s)" % PL.DEFECT_KO.get(o["defect"], o["defect"])
-            dest = steps[i + 1].get("box") or steps[i + 1].get("cell")
-            self.tree.insert("", "end", iid=oid, values=(n, oid, name, {"left": "왼쪽", "right": "오른쪽"}.get(dest, dest), "…", ""), tags=("run",))
+            p = steps[i + 1]
+            dest = p.get("box") or p.get("cell") or ("원래 자리" if p.get("at") else "")
+            if steps[i].get("temp"):
+                name = ("(되돌림) " if p.get("at") else "(잠시 치움) ") + name
+            iid = oid + "#back" if p.get("at") else oid
+            self.tree.insert("", "end", iid=iid, values=(n, oid, name, {"left": "왼쪽", "right": "오른쪽"}.get(dest, dest), "…", ""), tags=("run",))
             i += 2
 
     def show_row(self, rec):
-        iid = rec["id"]
+        iid = rec.get("row") or rec["id"]                     # 되돌리는 단계는 같은 id 가 두 번 나와 "id#back" 행을 쓴다
         if not iid or not self.tree.exists(iid):
             return
         vals = list(self.tree.item(iid, "values"))

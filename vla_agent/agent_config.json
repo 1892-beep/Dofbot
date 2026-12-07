@@ -28,6 +28,14 @@
     "_설명": "집게 열림 계획(grip_plan.choose_open). 기본은 끝까지 열고, 집게 축 방향의 이웃(윗면이 손가락 끝보다 높음)이 있으면 그 앞에서 멈추는 폭으로 줄인다. 폭↔서보6 은 40 mm 122°·30 mm 139° 의 선형 외삽이라 open_max_mm 로 막는다(실측 전 추정). pad_mm 손가락 바깥 두께, finger_w_mm 손가락이 쓸고 가는 띠 폭, release_margin_mm 놓을 때 물체 폭에 더해 여는 폭",
     "open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 70, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20
   },
+  "carry": {
+    "_설명": "들고 가는 길(grip_plan.plan_carry). 곧장 가는 길의 물체는 들고 가는 물체 반지름+장애물 반지름+여유로 부풀려 보고, 필요한 이동 높이가 max_safe_mm 를 넘거나 닿지 않으면 radii_mm 의 반지름(1번 축 기준)으로 먼저 옮겨 돌아가는 우회로를 고른다",
+    "radii_mm": [165, 190, 215, 240, 265, 290], "max_safe_mm": 240
+  },
+  "relocate": {
+    "_설명": "앞줄의 키 큰 물체 잠시 치우기(agent.add_relocations). 대상보다 가까운 쪽(row_gap_mm 안)에 높이 min_h_mm 이상의 물체가 통로 폭(corridor_mm + 반지름) 안에 있으면 빈 칸으로 옮겨 두고 대상을 처리한 뒤 원래 자리로 되돌린다. 치울 물체가 계획의 뒷 대상이면 그것부터 옮긴다",
+    "enabled": true, "min_h_mm": 60, "corridor_mm": 75, "row_gap_mm": 120
+  },
   "place": {
     "_설명": "놓기 높이(grip_plan.place_height). low=true 면 물체 바닥이 상자 바닥(floor_z) + 그 자리에 쌓인 높이 + box_geom.floor_clear 에 오도록 내려 놓는다(집을 때의 z 만큼 매달린 것을 고려). 손가락이 벽에 닿으면 벽 위에서 놓는다. false 면 물체 값 drop 그대로",
     "low": true, "floor_z": 0.0

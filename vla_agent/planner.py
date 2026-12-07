@@ -91,12 +91,26 @@ def is_cell(dest):
 
 
 def dest_ko(dest):
-    """목적지 이름: left → 왼쪽 상자, right → 오른쪽 상자, P4 → P4 칸"""
+    """목적지 이름: left → 왼쪽 상자, right → 오른쪽 상자, P4 → P4 칸, at:X,Y → 원래 자리"""
     if dest == "left":
         return "왼쪽 상자"
     if dest == "right":
         return "오른쪽 상자"
+    if str(dest).startswith("at:"):
+        x, y = parse_at(dest)
+        return "원래 자리 (X %.0f, Y %.0f)" % (x, y)
     return "%s 칸" % dest
+
+
+def parse_at(dest):
+    """"at:X,Y" → (X, Y) 매트 mm. 아니면 None"""
+    try:
+        if str(dest).startswith("at:"):
+            x, y = str(dest)[3:].split(",")
+            return float(x), float(y)
+    except ValueError:
+        pass
+    return None
 
 
 def place_step(dest):
