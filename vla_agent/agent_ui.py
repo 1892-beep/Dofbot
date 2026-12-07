@@ -57,6 +57,80 @@ def prepare_display():
             os.environ["XAUTHORITY"] = auth
 
 
+class ChatView(object):
+    """말풍선 대화 칸 (2026-12-07). LLM 대화창처럼 사용자는 오른쪽(호박색), 로봇(Jetson)은 왼쪽(패널색), 알림은 가운데 작은 글.
+    tk.Canvas 에 둥근 사각형 + 글을 그린다. 폭이 바뀌면 전부 다시 그리고(relayout), 새 글은 끝으로 스크롤한다."""
+    USER_BG, USER_FG = "#5a4a1e", "#ffe6b0"
+    BOT_BG, BOT_FG = "#27374b", TEXT
+    SYS_FG = MUTED
+    RADIUS, PAD, GAP = 12, 10, 8
+    MAX_FRAC = 0.78                     # 말풍선 최대 폭 (칸 폭 대비)
+
+    def __init__(self, parent, font, font_bold, font_small):
+        import tkinter as tk                                 # AgentUI 처럼 화면을 만들 때만 들여온다 (prepare_display 뒤)
+        self.canvas = tk.Canvas(parent, bg=PANEL, highlightthickness=0, bd=0)
+        self.sb = tk.Scrollbar(parent, command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.sb.set)
+        self.sb.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.font, self.font_bold, self.font_small = font, font_bold, font_small
+        self.msgs = []                  # [(role, text, 시각)]
+        self.width = 0
+        self.canvas.bind("<Configure>", self._on_resize)
+        self.canvas.bind("<MouseWheel>", lambda e: self.canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+        self.canvas.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-1, "units"))
+        self.canvas.bind("<Button-5>", lambda e: self.canvas.yview_scroll(1, "units"))
+
+    def add(self, role, text, when=None):
+        self.msgs.append((role, text, when or datetime.datetime.now().strftime("%H:%M:%S")))
+        self.relayout(to_end=True)
+
+    def clear(self):
+        self.msgs = []
+        self.relayout()
+
+    def _on_resize(self, e):
+        if e.width != self.width:
+            self.width = e.width
+            self.relayout(to_end=True)
+
+    def _round_rect(self, x0, y0, x1, y1, r, **kw):
+        r = min(r, (x1 - x0) / 2, (y1 - y0) / 2)
+        pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1, x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
+        return self.canvas.create_polygon(pts, smooth=True, splinesteps=12, **kw)
+
+    def relayout(self, to_end=False):
+        c = self.canvas
+        c.delete("all")
+        W = self.width or c.winfo_width() or 400
+        maxw = max(120, int(W * self.MAX_FRAC))
+        y = self.GAP
+        for role, text, when in self.msgs:
+            if role == "system":
+                t = c.create_text(W / 2, y, text="%s  %s" % (text, when), font=self.font_small, fill=self.SYS_FG, width=W - 2 * self.PAD, anchor="n", justify="center")
+                y = c.bbox(t)[3] + self.GAP
+                continue
+            user = (role == "user")
+            bg, fg = (self.USER_BG, self.USER_FG) if user else (self.BOT_BG, self.BOT_FG)
+            who = "나" if user else "Jetson"
+            # 글을 먼저 그려 크기를 잰 뒤, 말풍선을 그 뒤에 깐다
+            t = c.create_text(0, 0, text=text, font=self.font_bold if user else self.font, fill=fg, width=maxw - 2 * self.PAD, anchor="nw", justify="left")
+            x0_, y0_, x1_, y1_ = c.bbox(t)
+            tw, th = x1_ - x0_, y1_ - y0_
+            bw, bh = tw + 2 * self.PAD, th + 2 * self.PAD
+            x0 = (W - self.GAP - bw) if user else self.GAP
+            label_y = y
+            lab = c.create_text(x0 + bw if user else x0, label_y, text="%s  %s" % (who, when), font=self.font_small, fill=MUTED, anchor="ne" if user else "nw")
+            y = c.bbox(lab)[3] + 2
+            self._round_rect(x0, y, x0 + bw, y + bh, self.RADIUS, fill=bg, outline="")
+            c.coords(t, x0 + self.PAD, y + self.PAD)
+            c.tag_raise(t)
+            y += bh + self.GAP
+        c.configure(scrollregion=(0, 0, W, max(y, c.winfo_height())))
+        if to_end:
+            c.yview_moveto(1.0)
+
+
 class Worker(threading.Thread):
     """Agent 의 느린 일(모델 열기·팔 연결·관측·명령)을 화면 밖 스레드에서 차례로 한다."""
 
@@ -229,16 +303,7 @@ class AgentUI(object):
         tk.Label(row, text="한/영 전환: 한/영 키 · 오른쪽 Alt · Shift+Space", bg=BG, fg=MUTED, font=f(9)).pack(side="right", padx=(0, 4))
         box = tk.Frame(right, bg=PANEL)
         box.pack(fill="both", expand=True, pady=(2, 4))
-        self.chat_text = tk.Text(box, height=9, width=60, bg=PANEL, fg=TEXT, font=f(12), state="disabled", wrap="word", relief="flat",
-                                 padx=8, pady=6, spacing1=2, spacing3=6)
-        sb = tk.Scrollbar(box, command=self.chat_text.yview)
-        self.chat_text.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
-        self.chat_text.pack(side="left", fill="both", expand=True)
-        self.chat_text.tag_configure("user", foreground=AMBER, font=f(13, True), lmargin1=4, lmargin2=4)
-        self.chat_text.tag_configure("assistant", foreground=TEXT, font=f(12), lmargin1=14, lmargin2=14)
-        self.chat_text.tag_configure("system", foreground=MUTED, font=f(10), lmargin1=4, lmargin2=4)
-        self.chat_text.tag_configure("who", foreground=MUTED, font=f(9))
+        self.chat_view = ChatView(box, f(12), f(13, True), f(9))     # 말풍선: 나(오른쪽) / Jetson(왼쪽) / 알림(가운데)
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x")
         self.cmd_var = tk.StringVar(value="")
@@ -266,6 +331,7 @@ class AgentUI(object):
         tk.Checkbutton(row, text="스테레오 스캔(높이 맵, 약 30초 추가)", variable=self.var_stereo, **kw).pack(side="left")
         ch = self.ag.cfg.get("chat") or {}
         self.var_confirm = tk.BooleanVar(value=bool(self.args.confirm or ch.get("confirm")))
+        self.worker.chat.confirm = bool(self.var_confirm.get())      # --confirm 이 체크 칸만 켜고 대화 세션에는 안 들어가던 오류(2026-12-07)
         tk.Checkbutton(row, text="계획 확인 후 실행", variable=self.var_confirm, command=self.on_confirm, **kw).pack(side="left", padx=(8, 0))
         self.var_cells = tk.BooleanVar(value=bool(ch.get("show_cells", True)))
         tk.Checkbutton(row, text="구역(P1~P6) 표시", variable=self.var_cells, **kw).pack(side="left", padx=(8, 0))
@@ -395,12 +461,9 @@ class AgentUI(object):
 
     def show_chat(self, data):
         role, text = data["role"], data["text"]
-        who = {"user": "나", "assistant": "로봇", "system": "알림"}.get(role, role)
-        self.chat_text.configure(state="normal")
-        self.chat_text.insert("end", "%s  %s\n" % (who, datetime.datetime.now().strftime("%H:%M:%S")), ("who",))
-        self.chat_text.insert("end", text + "\n", (role,))
-        self.chat_text.see("end")
-        self.chat_text.configure(state="disabled")
+        if role == "system" and "새로 시작" in text:
+            self.chat_view.clear()
+        self.chat_view.add(role, text)
         if role == "assistant":
             self.result_text.set(CH.one_line(text.split("\n")[-1], 160))
 

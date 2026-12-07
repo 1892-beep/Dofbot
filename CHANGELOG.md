@@ -1,6 +1,8 @@
 # Changelog
 
 ## 2026-12-07
+- 변경: `vla_agent/agent_ui.py` 대화 칸을 말풍선(`ChatView`, Canvas)으로. LLM 대화창처럼 사용자는 오른쪽(호박색), Jetson 은 왼쪽(패널색), 알림은 가운데. 시뮬레이션에서 스크린샷으로 확인.
+- 수정(버그): `vla_agent/agent_ui.py` `--confirm` 이 체크 칸만 켜고 대화 세션(`chat.confirm`)에는 반영되지 않아 바로 구동하던 문제. 시작 때 세션에도 넣는다.
 - 추가: `vla_agent/launch.sh` 바탕화면 바로가기 실행기. `install` 로 `~/Desktop` 에 실제 팔·시뮬레이션 바로가기 두 개를 만들고, 실행 때 카메라·모델 엔진·팔 점유(다른 구동 프로그램, hardware.lock)·I2C·Claude 키·Ollama 터널·녹음 장치를 점검한 뒤 Ollama 모델을 keep_alive 2시간으로 미리 올리고 `agent_ui` 를 연다. 팔은 '팔 연결'을 누르기 전에는 통신하지 않는다.
 - 변경: `vla_agent/agent_ui.py` 시작 때 LLM 예열 뒤 기구학 예열(`Agent.warmup(llm=False)`, 새 인자)도 한다. 전에는 화면판에서 첫 명령 때 기구학이 처음 돌았다. Jetson 바탕화면에서 시뮬레이션 바로가기로 열어 확인(예열 0.2초). 실제 팔 미시험.
 - 변경: `vla_agent/planner.py` `plan()` 을 규칙 우선으로 바꿈. 규칙 파서가 명령의 낱말을 다 알면(`sure()`: 품목·상태·불량·상자·개수·순서·칸·동작·조사·채움말을 지우고 남는 글이 없고 위치·비교 표현이 없음) 그 결과를 쓰고 LLM 을 부르지 않는다. 모르는 말이 남거나 검증 실패 재계획일 때만 LLM. `llm.order`(`rules_first` 기본 / `llm_first`)·`DOFBOT_LLM_ORDER` 로 바꿈. 이유: Ollama qwen2.5:3b 가 호출당 7~55초이고 칸·history 를 못 따라가는데(어제 시험) 시연 영역(품목 6종·칸 P1~P6·상자 둘)은 규칙으로 정확히 풀린다.
