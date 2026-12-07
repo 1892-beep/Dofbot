@@ -6,7 +6,8 @@
 방법: 모델이 주는 값 p 는 상대 역깊이(가까울수록 큼)라 실제 깊이 z 와 1/z = a*p + b 관계로 본다.
       바닥(z=0 평면)에 닿는 화소는 자세에서 실제 깊이를 알므로, 그 화소들로 a, b 를 튼튼하게(벗어난 화소를 버리며) 맞춘다.
       맞춘 뒤 모든 화소를 3차원으로 올려 매트 좌표(mm)로 옮긴다.
-출력(같은 폴더): depth_points.ply(색 점군, 매트 mm), depth_views.png(위에서·옆에서 본 그림), depth_summary.json(바닥 오차·시간)
+출력(같은 폴더, <꼬리표> = small/base/…): depth_points_<꼬리표>.ply(색 점군, 매트 mm), depth_views_<꼬리표>.png(위에서·옆에서 본 그림),
+      depth_summary_<꼬리표>.json(바닥 오차·시간), depth_pred_<꼬리표>.npy(모델 출력: --pred 로 뒤 단계만 다시 계산)
 판정: 바닥 화소의 높이 오차(중앙값·90 %)가 몇 mm 인지가 이 방식이 쓸 만한지의 첫 기준이다.
 
 설치 (Windows PowerShell, Python 3.13):
@@ -92,12 +93,26 @@ def robust_affine(p, y, rounds=6, k=2.5):
 
 
 def write_ply(path, pts, bgr):
+    rec = np.zeros(len(pts), dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("r", "u1"), ("g", "u1"), ("b", "u1")])
+    rec["x"], rec["y"], rec["z"] = pts[:, 0], pts[:, 1], pts[:, 2]
+    rec["r"], rec["g"], rec["b"] = bgr[:, 2], bgr[:, 1], bgr[:, 0]
     with open(path, "wb") as f:
         f.write(("ply\nformat binary_little_endian 1.0\nelement vertex %d\nproperty float x\nproperty float y\nproperty float z\n"
                  "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n" % len(pts)).encode("ascii"))
-        rgb = bgr[:, ::-1].astype(np.uint8)
-        for (x, y, z), (r, g, b) in zip(pts.astype(np.float32), rgb):
-            f.write(struct.pack("<fffBBB", x, y, z, int(r), int(g), int(b)))
+        f.write(rec.tobytes())
+
+
+def edge_mask(z, hh, ww, thr):
+    """깊이가 이웃 화소와 thr(비율) 넘게 차이 나는 화소 = 물체와 배경의 경계(중간 깊이로 번지는 점). True 가 버릴 화소. 한 화소 넓힌다."""
+    g = z.reshape(hh, ww)
+    bad = np.zeros((hh, ww), bool)
+    dx = np.abs(g[:, 1:] - g[:, :-1]) / np.minimum(g[:, 1:], g[:, :-1])
+    dy = np.abs(g[1:, :] - g[:-1, :]) / np.minimum(g[1:, :], g[:-1, :])
+    jx, jy = ~(dx < thr), ~(dy < thr)                                    # NaN 도 경계로
+    bad[:, 1:] |= jx; bad[:, :-1] |= jx
+    bad[1:, :] |= jy; bad[:-1, :] |= jy
+    bad = cv2.dilate(bad.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    return bad.reshape(-1)
 
 
 def draw_views(pts, bgr, vol, scale=2.0):
@@ -131,6 +146,9 @@ def main():
     ap.add_argument("--width", type=int, default=960, help="점군을 만드는 해상도(가로)")
     ap.add_argument("--floor", type=float, nargs=4, default=[-230, 230, 120, 400], metavar=("X0", "X1", "Y0", "Y1"), help="바닥 맞춤에 쓰는 매트 영역 mm")
     ap.add_argument("--volume", type=float, nargs=6, default=[-260, 260, 60, 440, -30, 260], help="점군으로 남기는 범위 X0 X1 Y0 Y1 Z0 Z1 mm")
+    ap.add_argument("--edge", type=float, default=0.02, help="이웃 화소와 깊이가 이 비율 넘게 다르면 경계로 보고 버림 (0 이면 끔)")
+    ap.add_argument("--pred", default=None, help="저장해 둔 모델 출력(depth_pred_*.npy)을 다시 씀: 모델 없이 뒤 단계만 다시 계산")
+    ap.add_argument("--tag", default=None, help="출력 파일 이름에 붙일 꼬리표 (기본: 모델 이름의 Small/Base/Large, fake)")
     ap.add_argument("--fake", action="store_true", help="모델 없이 바닥 평면에서 만든 가짜 깊이로 계산 경로 시험")
     args = ap.parse_args()
     folder = args.folder or (sorted(glob.glob(os.path.join(RUNS, "tablet_*")))[-1] if glob.glob(os.path.join(RUNS, "tablet_*")) else None)
@@ -155,11 +173,17 @@ def main():
     cand = np.isfinite(s) & (hit[:, 0] > x0) & (hit[:, 0] < x1) & (hit[:, 1] > y0) & (hit[:, 1] < y1)
 
     timing = {}
+    tag = args.tag or ("fake" if args.fake else (os.path.basename(args.pred)[len("depth_pred_"):-4] if args.pred else args.model.split("-")[-2].lower()))
     if args.fake:
         p = np.where(np.isfinite(s), 3.0 / np.where(np.isfinite(s), s, 1.0) + 0.002, 0.002).reshape(hh, ww)
         log("가짜 깊이 사용 (--fake)")
+    elif args.pred:
+        pr = np.load(args.pred if os.path.exists(args.pred) else os.path.join(folder, args.pred)).astype(np.float32)
+        p = cv2.resize(pr, (ww, hh), interpolation=cv2.INTER_LINEAR)
+        log("저장된 모델 출력 사용: %s (%dx%d)" % (args.pred, pr.shape[1], pr.shape[0]))
     else:
         pr, timing = predict(img, args.model, log)
+        np.save(os.path.join(folder, "depth_pred_%s.npy" % tag), pr.astype(np.float32))      # 뒤 단계만 다시 돌릴 수 있게 (Jetson 에서도)
         p = cv2.resize(pr.astype(np.float32), (ww, hh), interpolation=cv2.INTER_LINEAR)
     p = p.reshape(-1).astype(np.float64)
 
@@ -187,18 +211,23 @@ def main():
 
     vx0, vx1, vy0, vy1, vz0, vz1 = args.volume
     ok = np.isfinite(pm).all(1) & (pm[:, 0] > vx0) & (pm[:, 0] < vx1) & (pm[:, 1] > vy0) & (pm[:, 1] < vy1) & (pm[:, 2] > vz0) & (pm[:, 2] < vz1)
+    n_before = int(ok.sum())
+    if args.edge > 0:
+        ok &= ~edge_mask(z, hh, ww, args.edge)
+        log("경계 필터(%.3f): %d개 중 %d개 버림" % (args.edge, n_before, n_before - int(ok.sum())))
+    summary["edge"] = {"thr": args.edge, "dropped": n_before - int(ok.sum())}
     small = cv2.resize(img, (ww, hh), interpolation=cv2.INTER_AREA).reshape(-1, 3)
     pts, col = pm[ok], small[ok]
-    write_ply(os.path.join(folder, "depth_points.ply"), pts, col)
-    cv2.imwrite(os.path.join(folder, "depth_views.png"), draw_views(pts, col, args.volume))
+    write_ply(os.path.join(folder, "depth_points_%s.ply" % tag), pts, col)
+    cv2.imwrite(os.path.join(folder, "depth_views_%s.png" % tag), draw_views(pts, col, args.volume))
     above = pts[pts[:, 2] > 10.0]
     summary["points"] = int(len(pts))
     summary["above_10mm"] = int(len(above))
     timing["fit_s"] = round(time.time() - t0, 2)
     timing["total_s"] = round(time.time() - t_all, 2)
     summary["timing"] = timing
-    json.dump(summary, open(os.path.join(folder, "depth_summary.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    log("점 %d개 (바닥 위 10 mm 넘는 점 %d개) → depth_points.ply, depth_views.png, depth_summary.json | 전체 %.1f초" % (len(pts), len(above), timing["total_s"]))
+    json.dump(summary, open(os.path.join(folder, "depth_summary_%s.json" % tag), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    log("점 %d개 (바닥 위 10 mm 넘는 점 %d개) → depth_points_%s.ply, depth_views_%s.png, depth_summary_%s.json | 전체 %.1f초" % (len(pts), len(above), tag, tag, tag, timing["total_s"]))
 
 
 if __name__ == "__main__":
