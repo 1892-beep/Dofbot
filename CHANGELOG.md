@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-08
+- 변경: `multiview/laptop/server.py` 모델 입력 크기 `--size`(짧은 변, 기본 406)와 요청 옵션 `size` 추가, `depth_probe.py --size`. 노트북 측정(`bench_size.py`, CPU 4스레드, 장면 하나): Base 518 4.78초 → 406 2.49초에 치수 동일, 322 부터 가는 물체가 틀림. Small 406 은 0.84초. 서버 재시작 후 왕복 시간은 미측정.
 - 측정·변경: `multiview` 노트북 서버를 실제로 띄워 Jetson → SSH 역터널 → 노트북 왕복 확인(Base·CPU): 왕복 5.2~6.4초(추론 4.6~5.4초), 팔 카메라 검출 5개 + 태블릿 사진으로 물체별 결과 수신, 반복 차이 1 mm 안. 가림 판정이 69~70 % 경계에서 흔들려 `depth_geom.measure` 의 `hide_skip` 을 0.7 → 0.5 로 낮춤. 팔은 움직이지 않음.
 - 추가: `multiview/laptop/server.py`(노트북 서버: 모델 상주, `/measure`·`/health`, http.server), `multiview/laptop/backview_tunnel.ps1`(노트북 8765 → Jetson 127.0.0.1:11436 SSH 역터널), `multiview/agent/back_view.py`(Jetson 클라이언트, 실패하면 `fallback: true`). Jetson 안에서 모델 없는 서버로 통신 경로 시험(저장된 묶음 → depth_probe 와 같은 결과, 서버 오류·꺼진 주소는 폴백). 노트북 실행·터널은 미시험.
 - 변경: `multiview/laptop/depth_geom.py` 가림 처리(검출의 예상 영역을 더 가까운 검출의 윤곽이 70 % 넘게 덮으면 재지 않고 `occluded_by`, 15 % 넘으면 주의), 팔 카메라 검출과 위치가 12 mm 넘게 다르면 `flags`, 지우개 폭·높이의 놓임새별 기준. 실물(팔 카메라 검출 5개 + 태블릿, Base): 좌표 차이 병 1.6·컵 2.4·큐브 4.7 mm, 끝으로 세운 지우개 19.5 mm(팔 카메라 모델이 모르는 놓임새), 병 뒤 건전지는 가림으로 판정. 팔은 움직이지 않음.
