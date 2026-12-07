@@ -1,7 +1,8 @@
 # multiview — 2안: 태블릿 멀티뷰 점군 · 노트북 처리 · 관측 갱신 정책 (2026-12-08, 폴더만)
 
 1안(`vla_agent`, 대회용 Jetson 단독 경로) 옆에 따로 두는 실험 경로다. 근거 문서: `태블릿_멀티뷰_점군_작업지시.md`(2026-12-07).
-코드는 `tablet/` 의 `tablet_cam.py`(수신·자세), `focus_auto.py`(초점), `calib_tablet.py`(내부 파라미터 보정)뿐이다(2026-12-08). 나머지는 폴더 구조와 규칙만 정해 두었다.
+코드는 `tablet/` 의 `tablet_cam.py`(수신·자세), `focus_auto.py`(초점), `calib_tablet.py`(내부 파라미터 보정)와 `laptop/depth_probe.py`(깊이 실험)다(2026-12-08).
+**최종 목표(2026-12-08 사용자 결정): 물체 뒷면 형상 확인.** 나머지는 폴더 구조와 규칙만 정해 두었다.
 
 ## 규칙
 
@@ -42,3 +43,11 @@
   지금 `calib/tablet_calib.yaml` 은 `calib_tablet.py mat <IP>` 로 만든 **임시 값**이다(바닥 마커 24개 한 장, f 1551 px·k1 +0.032, 주점 = 화면 중앙, 재투영 3.4 px·안 쓴 마커에서 4.2 px). 렌즈 왜곡은 작았다.
   평면 한 장이라 초점거리와 카메라 위치 오차가 섞이므로, 높이가 있는 곳에서 어긋나면 체커보드로 다시 한다.
 - 수신: `tablet/tablet_cam.py`(`TabletCam.grab()`·`pose()`). 단독 실행하면 `runs/tablet_<시각>/frame.jpg` + `frame.json`(매트 → 카메라 자세, 보정, 앱 설정)을 남긴다. 태블릿이 꺼져 있으면 2초 안에 실패를 알린다.
+
+## 노트북 깊이 실험 (2026-12-08, 노트북 미실행)
+
+- 노트북: Windows, Python 3.13, torch·Open3D·Depth Anything 없음(2026-12-08 확인). Open3D 는 쓰지 않는다(ICP 는 뺐다. 점군 파일은 직접 쓴다).
+- `laptop/depth_probe.py`: `runs/tablet_*/frame.jpg + frame.json` → Depth Anything V2 → 바닥 평면으로 1/z = a*p + b 맞춤 → 매트 좌표 점군(`depth_points.ply`, `depth_views.png`, `depth_summary.json`).
+  설치·실행 명령은 파일 머리말. Jetson 에서는 `--fake` 로 계산 경로만 확인했다(바닥 오차 0.0 mm).
+- 첫 판정 기준: 바닥 화소의 높이 오차(중앙값·90 %)와 Y 구간별 치우침. 단안 깊이는 상대값이라 바닥에서 맞아도 물체 표면에서 맞는다는 보장이 없으므로,
+  다음에 치수를 아는 물체(큐브 폭, 병 높이)로 확인한다.
