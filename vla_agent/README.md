@@ -22,6 +22,7 @@ LLM 은 "무엇을 어디로 어떤 순서로" 만 정하고(물체 id + left/ri
 | `hangul_ime.py` | tkinter Entry 용 두벌식 한글 조합기(`Composer`, `HangulEntry`). `python3 hangul_ime.py` 로 자체 시험 |
 | `agent_ui.py` | tkinter 화면: 카메라 미리보기(구역 P1~P6, 계획한 상자 색·id·칸), **대화 칸**(나/로봇 말풍선, 큰 글씨, 내장 한글 조합기)·보내기·마이크·예시, 스테레오/계획 확인/구역 표시 체크, LLM 목록, 팔 연결·관측 자세로·관측만·시작·정지, 남은 시간, 계획·결과 표, 결과 문장(큰 글씨). `sort_ui.py` 와 같은 구성 |
 | `launch.sh` | 바탕화면 바로가기용 실행기: 사전 점검·Ollama 모델 미리 올리기 → `agent_ui`. `install` 로 바로가기 생성 |
+| `center_check.py` | 검출 중심 좌표 점검(카메라만): 물체를 마커 중심(`--markers`)이나 칸 가운데에 두고 검출 매트 좌표와의 오차를 품목별로 표로 냄 |
 | `grip_plan.py` | 집게 열림·놓기 높이 계획(2026-12-07): 옆 물체로 미루지 않는 `clearance`, 좌우 이웃을 피하는 열림 폭·손목(`choose_open`), 집은 높이만큼 내려 놓는 `place_height` |
 | `chat.py` | 대화 세션(`ChatSession`): 글 하나마다 `Agent.prepare`(관측·계획·검증) → 이해한 내용·계획을 말하고 구동(`Agent.finish`), 되묻기면 다음 글을 답으로 이어 계획, 확인 모드면 '네' 를 기다림. 화면·CLI 공용 |
 | `voice_input.py` | 음성 입력 준비: `arecord` 녹음 + STT 백엔드 자리(http: OpenAI 호환 `/v1/audio/transcriptions`, cmd: 외부 명령, vosk). `python3 voice_input.py --list` 로 장치·STT 상태 |
