@@ -4,13 +4,14 @@
 #   launch.sh sim        가상 장면·가짜 팔
 #   launch.sh check      사전 점검만 (화면 없이)
 #   launch.sh install    바탕화면에 바로가기 두 개(실제 팔 / 시뮬레이션)를 만든다
-# 사전 점검: 카메라, 검출 모델 엔진, 팔 점유(hardware.lock)·다른 구동 프로그램, LLM(Claude 키 / Ollama 터널), 마이크.
+# 사전 점검: 카메라, 검출 모델 엔진, 팔 점유(hardware.lock)·다른 구동 프로그램, LLM(Claude 키 / Ollama 터널), 클록, 마이크, 네트워크(DOFBOT 접속점·PC·인터넷).
 # 예열: Ollama 가 닿으면 모델을 미리 올려 둔다(keep_alive 2h). YOLO 엔진·LLM 한 번 호출·기구학은 agent_ui 가 시작하면서 한다.
 # 팔은 사람이 화면에서 '팔 연결'을 누르고 확인하기 전에는 통신하지 않는다 (src/CLAUDE.md 안전 규칙).
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MODE="${1:-execute}"
 LOCK="$HOME/dofbot_coordination/hardware.lock"
+AP_CON="DOFBOT-AP"; AP_IF="wlan0"; AP_ADDR="10.42.0.1"    # Jetson 자체 와이파이 접속점 (PC 는 여기 붙는다, 2026-12-08)
 export DISPLAY="${DISPLAY:-:1}"
 [ -z "${XAUTHORITY:-}" ] && [ -e "/run/user/$(id -u)/gdm/Xauthority" ] && export XAUTHORITY="/run/user/$(id -u)/gdm/Xauthority"
 cd "$HERE" || exit 1
@@ -119,6 +120,19 @@ PY
     if [ -n "$gmax" ] && [ "$gcur" = "$gmax" ]; then ok "클록 최대 (GPU $((gcur/1000000)) MHz)"; else warn "GPU 클록 $((${gcur:-0}/1000000)) MHz (최대 $((${gmax:-0}/1000000))). 'sudo jetson_clocks' 또는 jetson_clocks.service 등록"; fi
     # 6) 마이크 (음성 입력은 선택)
     if arecord -l 2>/dev/null | grep -q "^card"; then ok "녹음 장치: $(arecord -l 2>/dev/null | grep '^card' | head -1 | cut -c1-60)"; else warn "녹음 장치 없음 (음성 입력은 쓸 수 없음)"; fi
+    # 7) 네트워크 (2026-12-08): Jetson 이 wlan0 에 DOFBOT 접속점(10.42.0.1)을 띄우고 PC 가 거기 붙는다. 인터넷(Claude)은 wlan1 이 휴대폰 핫스팟·집 공유기로 받는다.
+    if nmcli -t -f NAME,DEVICE,STATE con show --active 2>/dev/null | grep -q "^$AP_CON:$AP_IF:activated"; then
+        ok "접속점 $AP_CON 켜짐 (wlan0 $AP_ADDR)"
+        local peers
+        peers=$(ip -4 neigh show dev "$AP_IF" 2>/dev/null | awk '$NF=="REACHABLE"||$NF=="STALE"||$NF=="DELAY"||$NF=="PROBE"{print $1}' | tr '\n' ' ')
+        if [ -n "$peers" ]; then ok "접속점에 붙은 PC: $peers"; else warn "접속점에 붙은 PC 가 없습니다 (PC 와이파이를 $AP_CON 에 연결: ssh jetson / X: 는 $AP_ADDR)"; fi
+    else
+        fail "접속점 $AP_CON 이 꺼져 있습니다 (sudo nmcli con up $AP_CON). PC 와 연결하려면 필요합니다"
+    fi
+    local up_if
+    up_if=$(nmcli -t -f NAME,DEVICE,STATE con show --active 2>/dev/null | grep ":activated$" | grep -v "^$AP_CON:" | grep -E ":(wlan1|eth0):" | cut -d: -f1,2 | head -1)
+    if [ -n "$up_if" ]; then ok "외부 연결 ${up_if/:/ (}) "; else warn "외부 연결(wlan1 핫스팟/공유기, eth0)이 없습니다. 휴대폰 핫스팟을 켜고 wlan1 이 붙는지 확인"; fi
+    if python3 -c "import socket; socket.create_connection(('api.anthropic.com', 443), timeout=6).close()" 2>/dev/null; then ok "인터넷: api.anthropic.com 닿음"; else warn "인터넷이 안 됩니다 (Claude 못 씀 → 규칙 파서만). 핫스팟·wlan1 확인"; fi
     say "== 점검 끝: 문제 $FAIL, 주의 $WARN =="
 }
 

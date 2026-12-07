@@ -70,6 +70,19 @@ python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 a
 
 - 사전 점검(`launch.sh check` 로 화면 없이도): 카메라 `/dev/video0`, 검출 모델 엔진, 팔을 쓰는 다른 프로그램(servo_ui·sort_ui·pick_yolo 등)과 `hardware.lock`, I2C, Claude 키·Ollama 터널, 녹음 장치.
   문제가 있으면 열지 말지 묻는다.
+- 네트워크 점검(2026-12-08): 접속점 `DOFBOT-AP` 가 wlan0 에 켜져 있는지(없으면 [문제]), 거기 붙은 PC 가 있는지, wlan1·eth0 외부 연결, `api.anthropic.com` 443 접속. 아래 '데모 네트워크' 참고.
+
+### 데모 네트워크: Jetson 접속점 (2026-12-08)
+
+휴대폰 핫스팟은 켤 때마다 대역(10.173.x, 10.191.x …)이 바뀌어 Jetson IP 를 매번 찾아야 했고, mDNS 이름(`ubuntu-desktop.local`)은 통신사 DNS 가 가로채 PC 에서 풀리지 않았다.
+그래서 **Jetson 이 직접 와이파이 접속점을 띄우고 PC 가 거기 붙는다.** Jetson 주소는 항상 `10.42.0.1` 이라 어느 장소든 `ssh jetson` 과 X: 드라이브가 그대로 열린다.
+
+- wlan0(내장): NetworkManager 프로필 `DOFBOT-AP`(SSID `DOFBOT`, 2.4 GHz, `ipv4.method shared`, `10.42.0.1/24`, 자동 연결). PC 인터넷은 Jetson 을 거쳐 wlan1 로 나간다.
+- wlan1(USB 동글): 휴대폰 핫스팟·집 공유기에 자동 연결. Claude API 가 이쪽으로 나간다. 핫스팟은 5 GHz 로 두면 wlan0 과 간섭이 적다.
+- PC: 와이파이 `DOFBOT` 에 연결. `~/.ssh/config` 의 `jetson` 은 `HostName 10.42.0.1`, X: 는 `net use X: \\sshfs\ubuntu@10.42.0.1 /persistent:yes`.
+- 한 번 설정(sudo): `sudo nmcli con add type wifi ifname wlan0 con-name DOFBOT-AP autoconnect yes ssid DOFBOT` → `sudo nmcli con modify DOFBOT-AP 802-11-wireless.mode ap 802-11-wireless.band bg ipv4.method shared ipv4.addresses 10.42.0.1/24 wifi-sec.key-mgmt wpa-psk wifi-sec.psk "<암호>" connection.autoconnect-priority 20` → `sudo nmcli con up DOFBOT-AP`.
+- 접속점이 꺼졌으면 `sudo nmcli con up DOFBOT-AP`. Jetson 전원이 꺼지면 PC 인터넷도 끊긴다(데모 중에는 문제없음).
+- 대안: USB 케이블(Jetson `192.168.55.1`, PC `192.168.55.100`)도 고정 주소라 같은 식으로 쓸 수 있다.
 - 예열: Ollama 가 닿으면 모델을 `keep_alive` 2시간으로 미리 올린다. `agent_ui` 는 시작하면서 YOLO 엔진을 열고 LLM 을 한 번 부르고 기구학 계획을 한 번 돌린다(`Agent.warmup(llm=False)`, 팔 통신 없음).
 - 팔은 사람이 '팔 연결'을 누르고 확인하기 전에는 통신하지 않는다. 바로가기로 켰다고 움직이지 않는다.
 - `agent_ui` 가 오류로 끝나면 터미널을 닫지 않고 Enter 를 기다린다.
@@ -182,7 +195,7 @@ Jetson Nano(RAM 4 GB, CPU 전용, Ollama arm64 배포판 1.7 GB)에서는 YOLO �
    powershell -ExecutionPolicy Bypass -File X:\src\vla_agent\ollama_tunnel.ps1
    ```
    - 손으로 한 번만 열 때: `ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:11435:127.0.0.1:11434 ubuntu@ubuntu-desktop.local`
-   - `~/.ssh/config` 의 `jetson` 별칭도 `HostName ubuntu-desktop.local` 로 바꿔 두면 IP 가 바뀌어도 `ssh jetson` 이 된다(X: 드라이브 연결도 같은 이름을 쓸 수 있다).
+   - 2026-12-08 부터는 PC 가 Jetson 접속점(`DOFBOT`, 10.42.0.1)에 붙으므로 `-Hosts ubuntu-desktop.local,10.42.0.1` 로 띄우면 된다(위 '데모 네트워크').
    - 이름이 안 풀리는 망(일부 핫스팟의 클라이언트 격리)이면 Jetson 에서 `ip -4 addr show wlan1` 로 IP 를 보고 `-Hosts ubuntu-desktop.local,<IP>` 로 띄운다.
 3. Jetson:
    ```bash
