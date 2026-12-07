@@ -111,6 +111,7 @@ def main():
     ap.add_argument("--floor", type=float, nargs=4, default=[-230, 230, 120, 400], metavar=("X0", "X1", "Y0", "Y1"), help="바닥 맞춤에 쓰는 매트 영역 mm")
     ap.add_argument("--volume", type=float, nargs=6, default=[-260, 260, 60, 440, -30, 260], help="점군으로 남기는 범위 X0 X1 Y0 Y1 Z0 Z1 mm")
     ap.add_argument("--objects", type=float, nargs=4, default=[-235, 235, 90, 430], metavar=("X0", "X1", "Y0", "Y1"), help="물체를 찾는 매트 영역 mm")
+    ap.add_argument("--detections", default=None, help="팔 카메라 검출 목록 JSON [{id, cls, mat:[X,Y]}] (기본: 폴더의 detections.json 이 있으면 씀)")
     ap.add_argument("--edge", type=float, default=0.02, help="이웃 화소와 깊이가 이 비율 넘게 다르면 경계로 보고 버림 (0 이면 끔)")
     ap.add_argument("--pred", default=None, help="저장해 둔 모델 출력(depth_pred_*.npy)을 다시 씀: 모델 없이 뒤 단계만 다시 계산")
     ap.add_argument("--tag", default=None, help="출력 파일 이름에 붙일 꼬리표 (기본: 모델 이름의 Small/Base/Large, fake)")
@@ -148,15 +149,26 @@ def main():
         % (fl["pixels"], fl["inlier_ratio"] * 100, fl["inlier_abs_median_mm"], fl["inlier_abs_p90_mm"], fl["all_abs_median_mm"]))
     log("  매트 Y 구간별 높이 치우침(중앙값): %s" % ", ".join("Y %d~%d: %+.1f mm" % (q["Y"][0], q["Y"][1], q["bias_mm"]) for q in fl["bias_by_Y"]))
 
-    objs, _, omask = G.measure(rec3, bounds=args.objects, edge=args.edge if args.edge > 0 else 0.02)
+    dets = None
+    dpath = args.detections or os.path.join(folder, "detections.json")
+    if os.path.exists(dpath):
+        dets = json.load(open(dpath, encoding="utf-8"))
+        dets = dets.get("objects", dets) if isinstance(dets, dict) else dets
+        log("검출 목록 %d개 사용: %s" % (len(dets), dpath))
+    objs, owner, _ = G.measure(rec3, bounds=args.objects, edge=args.edge if args.edge > 0 else 0.02, detections=dets)
     summary["objects"] = objs
     log("물체 %d개 (윤곽으로 잰 값. 높이는 깊이 점 / 윤곽 두 가지):" % len(objs))
     f1 = lambda x: "  -  " if x is None else "%5.1f" % x
     for o in objs:
-        log("  %d: 밑점 매트 (X %4.0f, Y %3.0f) | 높이 %s / %s mm | 폭 아래 %s 가운데 %s 위 %s mm | 깊이 어긋남 %s mm"
+        if "base_xy" not in o:
+            log("  %s: %s" % (o["id"], ", ".join(o["flags"])))
+            continue
+        log("  %s: 밑점 매트 (X %4.0f, Y %3.0f) | 높이 %s / %s mm | 폭 아래 %s 가운데 %s 위 %s mm%s%s"
             % (o["id"], o["base_xy"][0], o["base_xy"][1], f1(o["height_depth_mm"]), f1(o["height_outline_mm"]),
-               f1(o["width_mm"]["low"]), f1(o["width_mm"]["mid"]), f1(o["width_mm"]["top"]), f1(o["depth_offset_mm"])))
-    cv2.imwrite(os.path.join(folder, "depth_objects_%s.png" % tag), G.draw_objects(img, rec3, objs, omask))
+               f1(o["width_mm"]["low"]), f1(o["width_mm"]["mid"]), f1(o["width_mm"]["top"]),
+               (" | 기준 높이 %.0f·폭 %.0f, 보이는 비율 %.2f" % (o["expected"]["height_mm"], o["expected"]["width_low_mm"], o["visible_ratio"])) if o.get("expected") else "",
+               (" | " + "; ".join(o["flags"])) if o.get("flags") else ""))
+    cv2.imwrite(os.path.join(folder, "depth_objects_%s.png" % tag), G.draw_objects(img, rec3, objs, owner))
 
     vx0, vx1, vy0, vy1, vz0, vz1 = args.volume
     ok = np.isfinite(pm).all(1) & (pm[:, 0] > vx0) & (pm[:, 0] < vx1) & (pm[:, 1] > vy0) & (pm[:, 1] < vy1) & (pm[:, 2] > vz0) & (pm[:, 2] < vz1)

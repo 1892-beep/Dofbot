@@ -80,102 +80,192 @@ def reconstruct(size, K, dist, R, t, pred, ww, floor):
                    "inlier_abs_p90_mm": round(float(np.percentile(np.abs(fz[keep]), 90)), 2),
                    "all_abs_median_mm": round(float(np.median(np.abs(fz[np.isfinite(fz)]))), 2), "bias_by_Y": bands}
     return {"ww": ww, "hh": hh, "rays": rays, "C": C, "dm": dm, "z": z, "pm": pm, "fit": {"a": a, "b": b}, "floor": floor_stats,
-            "px_mm_per_mm": float(K[0, 0]) * ww / float(w)}
+            "px_mm_per_mm": float(K[0, 0]) * ww / float(w), "K": K, "dist": dist, "R": R, "t": t, "size": (w, h)}
 
 
-def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, min_h=10.0):
-    """물체 목록 (X 순). 좌표는 매트 mm."""
-    ww, hh, C, dm, pm, z = rec["ww"], rec["hh"], rec["C"], rec["dm"], rec["pm"], rec["z"]
-    f = rec["px_mm_per_mm"]
+# 품목별 겉모양 (바닥 반지름, 윗 반지름, 높이 mm). l2_sort_v2/sort_core.DIM 과 같은 값(실측 2026-12-04). 노트북은 sort_core 를 import 하지 못해 여기 둔다.
+DIMS = {"battery": (7, 2.5, 49), "eraser": (10, 10, 11), "wood_cube": (15, 15, 30), "pingpong_ball": (19.5, 19.5, 39),
+        "vita500": (21.5, 14, 140), "paper_cup": (25.5, 36, 71)}
+REGION_R = {"eraser": 32.0}            # 원기둥으로 보기 어려운 긴 물체가 놓임새와 무관하게 들어가는 반지름 (지우개 60 x 19.5 의 대각선 절반)
+ALT_H = {"eraser": (11.0, 19.5)}       # 놓임새에 따라 달라지는 높이 (눕힘 / 옆으로 세움)
+
+
+def project(rec, pts):
+    """매트 좌표 점들 → 작업 해상도 화소 (u, v)"""
+    w, h = rec["size"]
+    px, _ = cv2.projectPoints(np.asarray(pts, np.float64).reshape(-1, 1, 3), cv2.Rodrigues(rec["R"])[0], rec["t"], rec["K"], rec["dist"])
+    px = px.reshape(-1, 2)
+    return np.stack([(px[:, 0] + 0.5) * rec["ww"] / float(w) - 0.5, (px[:, 1] + 0.5) * rec["hh"] / float(h) - 0.5], 1)
+
+
+def expected_region(rec, xy, dim, margin=6.0, radius=None):
+    """그 자리에 그 크기의 물체(세운 원기둥으로 봄)가 태블릿 화면에서 차지할 영역 (화소 mask). dim = (바닥 반지름, 윗 반지름, 높이).
+    margin 은 검출 좌표(약 3 mm)와 태블릿 자세 오차 몫이다. 크게 잡으면 옆 물체·배경이 딸려 온다."""
+    r, hgt = (radius or max(dim[0], dim[1])) + margin, dim[2] + margin + 4.0
+    ang = np.linspace(0, 2 * math.pi, 24, endpoint=False)
+    ring = np.stack([xy[0] + r * np.cos(ang), xy[1] + r * np.sin(ang)], 1)
+    pts = np.concatenate([np.c_[ring, np.full(len(ang), -2.0)], np.c_[ring, np.full(len(ang), hgt)]])
+    uv = project(rec, pts)
+    m = np.zeros((rec["hh"], rec["ww"]), np.uint8)
+    cv2.fillConvexPoly(m, cv2.convexHull(np.round(uv).astype(np.int32)), 1)
+    return m.reshape(-1) > 0
+
+
+def _measure_pixels(rec, idx, core_ok, h_thr, min_px):
+    """화소 묶음 하나(물체)의 밑점·폭·높이. 잴 수 없으면 None."""
+    ww, C, dm, pm = rec["ww"], rec["C"], rec["dm"], rec["pm"]
+    f, H = rec["px_mm_per_mm"], rec["pm"][:, 2]
+    rows, cols = idx // ww, idx % ww
+    low = np.full(ww, -1, int)
+    np.maximum.at(low, cols, rows)                                   # 열마다 가장 아래 화소
+    cc = np.nonzero(low >= 0)[0]
+    d = dm[low[cc] * ww + cc]
+    okb = d[:, 2] < -1e-6
+    if okb.sum() < 3:
+        return None
+    lam = (h_thr - C[2]) / d[okb, 2]
+    bp = C[None, :] + d[okb] * lam[:, None]                          # 그 시선이 높이 h_thr 평면과 만나는 점
+    hd = np.hypot(bp[:, 0] - C[0], bp[:, 1] - C[1])
+    near = bp[hd <= np.percentile(hd, 25)]                           # 태블릿에 가까운 쪽 = 앞쪽 밑점
+    B = np.array([np.median(near[:, 0]), np.median(near[:, 1]), 0.0])
+    view = B[:2] - C[:2]
+    dist_h = float(np.linalg.norm(view))
+    view /= dist_h
+    perp = np.array([-view[1], view[0]])
+    den = dm[idx, :2].dot(view)
+    lam = dist_h / np.where(np.abs(den) > 1e-9, den, np.nan)
+    hitp = C[None, :] + dm[idx] * lam[:, None]                       # 윤곽을 밑점의 수직 평면에 올림
+    u, hg = (hitp[:, :2] - B[None, :2]).dot(perp), hitp[:, 2]
+    good = np.isfinite(u) & np.isfinite(hg)
+    u, hg = u[good], hg[good]
+    if len(u) < min_px:
+        return None
+    sil_top = float(np.percentile(hg, 99.5))
+    px = dist_h / f
+
+    def width(lo, hi):
+        m = (hg >= lo * sil_top) & (hg < hi * sil_top)
+        if m.sum() < 8:
+            return None
+        return float(np.percentile(u[m], 99) - np.percentile(u[m], 1) + px)
+
+    w_low, w_mid, w_top = width(0.08, 0.35), width(0.35, 0.65), width(0.70, 0.95)
+    ci = idx[core_ok[idx]]
+    h_depth = float(np.percentile(H[ci], 99)) if len(ci) >= 20 else None
+    off = thick = None
+    if len(ci) >= 20:
+        v = (pm[ci, :2] - B[None, :2]).dot(view)
+        lowm = H[ci] < max(h_thr + 6.0, 0.3 * (h_depth or sil_top))
+        off = float(np.median(v[lowm])) if lowm.sum() >= 10 else float(np.median(v))
+        midm = (H[ci] > 0.35 * h_depth) & (H[ci] < 0.65 * h_depth)
+        if midm.sum() >= 10:
+            thick = float(np.percentile(v[midm], 95) - np.percentile(v[midm], 5))
+    D = w_top or w_mid or 0.0                                         # 윤곽 꼭대기는 윗면의 먼 가장자리: 윗면 깊이 = 윗부분 폭으로 보고 고친다
+    h_flat = float(C[2] - (C[2] - sil_top) * (dist_h + D) / dist_h)
+    cx = B[:2] + perp * float(np.median(u)) + view * ((w_mid or w_low or 0.0) / 2.0)
+    r = lambda x: None if x is None else round(float(x), 1)
+    return {"base_xy": [r(B[0]), r(B[1])], "center_xy": [r(cx[0]), r(cx[1])], "dist_mm": r(dist_h), "pixels": int(len(idx)),
+            "height_depth_mm": r(h_depth), "height_outline_mm": r(h_flat), "outline_top_mm": r(sil_top),
+            "width_mm": {"low": r(w_low), "mid": r(w_mid), "top": r(w_top)},
+            "depth_offset_mm": r(off), "thickness_mm": r(thick),
+            "bbox_px": [int(cols.min()), int(rows.min()), int(cols.max()), int(rows.max())]}
+
+
+def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, min_h=12.0, detections=None, dims=None, tol=(8.0, 0.2), depth_slack=45.0):
+    """물체 목록, 화소 → 물체 번호 그림(-1 = 없음), 바닥 위로 솟은 화소 mask. 좌표는 매트 mm.
+
+    detections 가 없으면: 솟은 화소의 이어진 덩어리 하나가 물체 하나 (화면에서 붙어 있으면 한 덩어리가 된다).
+    detections = [{"id", "cls", "mat": [X, Y]}, …] (팔 카메라 검출) 가 있으면: 검출마다 그 자리·그 품목 크기가 화면에서 차지할 영역을 계산해
+      그 안의 솟은 화소를 그 물체로 배정한다(영역이 겹치는 화소는 자기 3차원 점이 더 가까운 검출 쪽). 물체마다 품목 기준 치수와의 차이를 붙이고,
+      어느 검출에도 들지 않은 덩어리는 cls 없는 항목("unassigned": 팔이거나 팔 카메라가 못 본 물체)으로 따로 낸다.
+    tol = (mm, 비율): 폭·높이가 기준에서 max(mm, 비율 x 기준) 넘게 다르면 flags 에 적는다."""
+    ww, hh, pm, z = rec["ww"], rec["hh"], rec["pm"], rec["z"]
     H = pm[:, 2]
     x0, x1, y0, y1 = bounds
     mask = np.isfinite(H) & (H > h_thr) & (pm[:, 0] > x0) & (pm[:, 0] < x1) & (pm[:, 1] > y0) & (pm[:, 1] < y1)
     core_ok = ~edge_mask(z, hh, ww, edge) if edge > 0 else np.ones(len(H), bool)
-    n, lab = cv2.connectedComponents(mask.reshape(hh, ww).astype(np.uint8), connectivity=8)
-    lab = lab.reshape(-1)
+    owner = np.full(len(H), -1, int)
     out = []
+    dims = dims or DIMS
+    if detections:
+        best = np.full(len(H), np.inf)
+        regions = []
+        for k, det in enumerate(detections):
+            dim = dims.get(det.get("cls"), (25.0, 25.0, 80.0))
+            rr = REGION_R.get(det.get("cls")) or max(dim[0], dim[1])
+            hmax = max(ALT_H.get(det.get("cls"), (dim[2],)))
+            # 영역 안의 솟은 화소 중 자기 3차원 점이 검출 자리 둘레(반지름 + depth_slack)에 있는 것만: 물체 뒤로 보이는 배경을 뺀다.
+            # depth_slack 은 단안 깊이의 물체별 오차(실측 최대 약 15 mm)와 경계의 번진 점 몫
+            dxy = np.hypot(pm[:, 0] - det["mat"][0], pm[:, 1] - det["mat"][1])
+            reg = expected_region(rec, det["mat"], (dim[0], dim[1], hmax), radius=rr) & np.isfinite(H) & (H > h_thr) & (dxy < rr + depth_slack)
+            regions.append(reg)
+            dist = dxy / (rr + 10.0)
+            take = reg & (dist < best)
+            owner[take], best[take] = k, dist[take]
+        for k, det in enumerate(detections):
+            dim = dims.get(det.get("cls"))
+            idx = np.nonzero(owner == k)[0]
+            o = _measure_pixels(rec, idx, core_ok, h_thr, 30) if len(idx) >= 30 else None
+            if o is None:
+                o = {"pixels": int(len(idx)), "flags": ["태블릿에서 보이지 않음"]}
+            else:
+                o["flags"] = []
+                o["visible_ratio"] = round(len(idx) / float(max(1, regions[k].sum())), 2)
+                if dim is not None:
+                    hs = [v for v in (o["height_depth_mm"], o["height_outline_mm"]) if v is not None]
+                    alts = ALT_H.get(det.get("cls"), (dim[2],))
+                    # 두 높이 중 기준(놓임새가 여럿이면 그중 하나)에 가까운 쪽. 어느 쪽이 맞는지는 모양에 따라 다르다
+                    pair = min(((v, a) for v in hs for a in alts), key=lambda q: abs(q[0] - q[1])) if hs else None
+                    hbest = pair[0] if pair else None
+                    dim = (dim[0], dim[1], pair[1] if pair else dim[2])
+                    o["expected"] = {"height_mm": dim[2], "width_low_mm": 2 * dim[0], "width_top_mm": 2 * dim[1]}
+                    o["delta"] = {"height_mm": None if hbest is None else round(hbest - dim[2], 1),
+                                  "width_low_mm": None if o["width_mm"]["low"] is None else round(o["width_mm"]["low"] - 2 * dim[0], 1)}
+                    lim = lambda ref: max(tol[0], tol[1] * ref)
+                    if hbest is not None and abs(hbest - dim[2]) > lim(dim[2]):
+                        o["flags"].append("높이가 기준과 다름 (%+.0f mm)" % (hbest - dim[2]))
+                    wl = o["width_mm"]["low"]
+                    if wl is not None and abs(wl - 2 * dim[0]) > lim(2 * dim[0]):
+                        o["flags"].append("폭이 기준과 다름 (%+.0f mm)" % (wl - 2 * dim[0]))
+                    c = o["center_xy"]
+                    o["center_offset_mm"] = round(math.hypot(c[0] - det["mat"][0], c[1] - det["mat"][1]), 1)
+            o.update(id=det.get("id", k), cls=det.get("cls"), det_xy=[round(float(det["mat"][0]), 1), round(float(det["mat"][1]), 1)])
+            out.append(o)
+    # 남은 덩어리 (검출이 없으면 전부)
+    rest = mask & (owner < 0)
+    n, lab = cv2.connectedComponents(rest.reshape(hh, ww).astype(np.uint8), connectivity=8)
+    lab = lab.reshape(-1)
+    extra = []
     for i in range(1, n):
         idx = np.nonzero(lab == i)[0]
         if len(idx) < min_px:
             continue
-        rows, cols = idx // ww, idx % ww
-        # 밑점: 열마다 가장 아래 화소, 그 시선이 높이 h_thr 평면과 만나는 점 중 태블릿에 가까운 쪽
-        low = np.full(ww, -1, int)
-        np.maximum.at(low, cols, rows)
-        cc = np.nonzero(low >= 0)[0]
-        bi = low[cc] * ww + cc
-        d = dm[bi]
-        okb = d[:, 2] < -1e-6
-        if okb.sum() < 3:
+        o = _measure_pixels(rec, idx, core_ok, h_thr, min_px)
+        # 깊이 점 높이로 거른다: 윤곽 높이는 얇은 조각(물체 옆의 번진 화소)에서 크게 부풀 수 있다
+        if o is None or (o["height_depth_mm"] or 0.0) < min_h:
             continue
-        lam = (h_thr - C[2]) / d[okb, 2]
-        bp = C[None, :] + d[okb] * lam[:, None]
-        hd = np.hypot(bp[:, 0] - C[0], bp[:, 1] - C[1])
-        near = bp[hd <= np.percentile(hd, 25)]
-        B = np.array([np.median(near[:, 0]), np.median(near[:, 1]), 0.0])
-        view = B[:2] - C[:2]
-        dist_h = float(np.linalg.norm(view))
-        view /= dist_h
-        perp = np.array([-view[1], view[0]])
-        # 윤곽을 밑점의 수직 평면에 올림
-        den = dm[idx, :2].dot(view)
-        lam = dist_h / np.where(np.abs(den) > 1e-9, den, np.nan)
-        hitp = C[None, :] + dm[idx] * lam[:, None]
-        u, hg = (hitp[:, :2] - B[None, :2]).dot(perp), hitp[:, 2]
-        good = np.isfinite(u) & np.isfinite(hg)
-        u, hg = u[good], hg[good]
-        if len(u) < min_px:
-            continue
-        sil_top = float(np.percentile(hg, 99.5))
-        px = dist_h / f                                              # 화소 하나의 크기 (mm, 밑점 거리에서)
-
-        def width(lo, hi):
-            m = (hg >= lo * sil_top) & (hg < hi * sil_top)
-            if m.sum() < 8:
-                return None
-            return float(np.percentile(u[m], 99) - np.percentile(u[m], 1) + px)
-
-        w_low, w_mid, w_top = width(0.08, 0.35), width(0.35, 0.65), width(0.70, 0.95)
-        # 깊이 점 (경계 화소 제외)
-        ci = idx[core_ok[idx]]
-        h_depth = float(np.percentile(H[ci], 99)) if len(ci) >= 20 else None
-        off = thick = None
-        if len(ci) >= 20:
-            v = (pm[ci, :2] - B[None, :2]).dot(view)
-            lowm = H[ci] < max(h_thr + 6.0, 0.3 * (h_depth or sil_top))
-            off = float(np.median(v[lowm])) if lowm.sum() >= 10 else float(np.median(v))
-            midm = (H[ci] > 0.35 * h_depth) & (H[ci] < 0.65 * h_depth)
-            if midm.sum() >= 10:
-                thick = float(np.percentile(v[midm], 95) - np.percentile(v[midm], 5))
-        # 윤곽 꼭대기는 윗면의 먼 가장자리: 윗면이 평평하고 깊이가 윗부분 폭과 같다고 보고 고친다
-        D = w_top or w_mid or 0.0
-        h_flat = float(C[2] - (C[2] - sil_top) * (dist_h + D) / dist_h)
-        if max(h_depth or 0.0, h_flat) < min_h:
-            continue
-        cx = B[:2] + perp * float(np.median(u)) + view * ((w_mid or w_low or 0.0) / 2.0)
-        r = lambda x: None if x is None else round(x, 1)
-        out.append({"base_xy": [r(B[0]), r(B[1])], "center_xy": [r(cx[0]), r(cx[1])], "dist_mm": r(dist_h), "pixels": int(len(idx)),
-                    "height_depth_mm": r(h_depth), "height_outline_mm": r(h_flat), "outline_top_mm": r(sil_top),
-                    "width_mm": {"low": r(w_low), "mid": r(w_mid), "top": r(w_top)},
-                    "depth_offset_mm": r(off), "thickness_mm": r(thick),
-                    "bbox_px": [int(cols.min()), int(rows.min()), int(cols.max()), int(rows.max())]})
-    out.sort(key=lambda o: o["base_xy"][0])
-    for k, o in enumerate(out):
-        o["id"] = k
-    return out, lab.reshape(hh, ww), mask.reshape(hh, ww)
+        o.update(cls=None, flags=["검출에 없음 (팔이거나 팔 카메라가 못 본 물체)"] if detections else [])
+        owner[idx] = len(detections or []) + len(extra)
+        extra.append(o)
+    extra.sort(key=lambda o: o["base_xy"][0])
+    for k, o in enumerate(extra):
+        o["id"] = ("unassigned_%d" % k) if detections else k
+    return out + extra, owner.reshape(hh, ww), mask.reshape(hh, ww)
 
 
-def draw_objects(img, rec, objs, mask):
-    """원본 사진 위에 윤곽과 번호·치수를 그린 그림 (작업 해상도)."""
+def draw_objects(img, rec, objs, owner):
+    """원본 사진 위에 물체별 윤곽과 이름·치수를 그린 그림 (작업 해상도). owner 는 measure 가 준 화소 → 물체 번호."""
     ww, hh = rec["ww"], rec["hh"]
     vis = cv2.resize(img, (ww, hh), interpolation=cv2.INTER_AREA)
-    found = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    cv2.drawContours(vis, found[-2], -1, (0, 255, 255), 1)
-    for o in objs:
-        x0, y0, x1, y1 = o["bbox_px"]
-        cv2.rectangle(vis, (x0, y0), (x1, y1), (0, 200, 0), 1)
+    for k, o in enumerate(objs):
+        if "bbox_px" not in o:
+            continue
+        col = (0, 255, 255) if o.get("cls") else (255, 0, 255)             # 검출과 맞춘 물체 노랑, 검출에 없는 덩어리 자홍
+        found = cv2.findContours((owner == k).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        cv2.drawContours(vis, found[-2], -1, col, 1)
+        x0, y0 = o["bbox_px"][0], o["bbox_px"][1]
         w = o["width_mm"]["mid"] or o["width_mm"]["low"] or 0
-        txt = "%d: h%.0f/%.0f w%.0f" % (o["id"], o["height_depth_mm"] or 0, o["height_outline_mm"], w)
-        cv2.putText(vis, txt, (x0, max(12, y0 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 3)
-        cv2.putText(vis, txt, (x0, max(12, y0 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+        txt = "%s h%.0f/%.0f w%.0f%s" % (o["id"], o["height_depth_mm"] or 0, o["height_outline_mm"], w, " !" if o.get("flags") and o.get("cls") else "")
+        cv2.putText(vis, txt, (x0, max(12, y0 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 0, 0), 3)
+        cv2.putText(vis, txt, (x0, max(12, y0 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1)
     return vis
