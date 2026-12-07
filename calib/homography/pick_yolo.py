@@ -113,6 +113,8 @@ DEFECT_BOX = "center"
 CAP_EDGE_PX = 3        # (이전 규칙) 병 박스 윗변이 화면 위에서 이 픽셀 안이면 뚜껑 판정 보류. 지금은 cap_check.EDGE_PX 가 대신한다
 for _d, _b in sorted(CONTRACT_DEFECT_BASE.items()):
     OBJ[_d] = dict(OBJ[_b], box=DEFECT_BOX)
+# 찌그러진 탁구공은 2026-12-07 실측에서 가까운 줄 반경 보정 0 / 먼 줄 +15 가 맞았다 (정상 공은 가까운 줄 +15). 높이 보정(-20)은 같다.
+OBJ["defect_dent"]["dr_by_r"] = [[195.0, 0.0], [265.0, 15.0]]
 BOX_SLOTS = [(0, 0), (30, 0), (-30, 0), (0, 25), (30, 25), (-30, 25)]   # 같은 상자에 여러 개 놓을 때 자리 (x, y 오프셋)
 PRIORITY = ["vita500", "defect_cap", "defect_label", "paper_cup", "defect_crush", "pingpong_ball", "defect_dent",
             "wood_cube", "defect_stain", "eraser", "battery"]   # 키 큰 물체 먼저 (들고 지나갈 때 걸림 방지). 불량은 같은 품목 뒤

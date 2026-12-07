@@ -614,8 +614,9 @@ def test_arm_corr(cfg):
     P.ARM_CORR = True
     bz = (P.spec_for(ball, 195.0, 0.0)["z"], P.spec_for(dent, 265.0, 0.0)["z"])
     P.ARM_CORR = None
-    check("탁구공 보정: dz_by_r -20 (정상 20→0, 찌그러진 15→-5), 반경 +15 (두 줄 모두)", bz == (0.0, -5.0) and P.interp_by_r(ball["dr_by_r"], 195) == 15
-          and P.interp_by_r(ball["dr_by_r"], 265) == 15 and ball["floor_mm"] == -15.0, bz)
+    check("탁구공 보정: dz_by_r -20 (정상 20→0, 찌그러진 15→-5), 정상 공 반경 +15/+15, 찌그러진 공 0/+15", bz == (0.0, -5.0) and P.interp_by_r(ball["dr_by_r"], 195) == 15
+          and P.interp_by_r(ball["dr_by_r"], 265) == 15 and ball["floor_mm"] == -15.0 and P.interp_by_r(P.OBJ["defect_dent"]["dr_by_r"], 195) == 0
+          and P.interp_by_r(P.OBJ["defect_dent"]["dr_by_r"], 265) == 15 and P.OBJ["defect_dent"]["dz_by_r"] == ball["dz_by_r"], bz)
     P.ARM_CORR = True
     zs = [P.spec_for(spec, r, 0.0)["z"] for r in (190.0, 195.0, 230.0, 265.0, 300.0)]
     P.ARM_CORR = None
