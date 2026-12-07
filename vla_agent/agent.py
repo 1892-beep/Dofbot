@@ -200,6 +200,9 @@ class Agent(object):
         time.sleep(P.SETTLE_S / self.tscale)
         items, frame = self.vision.snapshot(3)
         self._pump()
+        for it in items:                                   # 실제 팔 보정: 거리에 따른 집는 높이(z_by_r, 비타500). 가상·가짜 팔에서는 그대로
+            if it.get("spec") and it.get("xy") is not None:
+                it["spec"] = P.spec_for(it["spec"], it["xy"][0], it["xy"][1])
         return items
 
     def confirm_caps(self, items):

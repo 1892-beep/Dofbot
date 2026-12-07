@@ -114,6 +114,8 @@ def item_rows(items):
     P = C.load_pick()
     rows = []
     for it in items:
+        if it.get("spec") and it.get("xy") is not None:
+            it["spec"] = P.spec_for(it["spec"], it["xy"][0], it["xy"][1])     # 실제 팔: 거리에 따른 집는 높이 (비타500)
         spec = it.get("spec") or {}
         if it.get("gp") is None and it.get("xy") is not None and spec.get("z") is not None and not (it.get("note") or "").startswith("닿지"):
             try:

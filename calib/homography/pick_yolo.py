@@ -77,10 +77,12 @@ OBJ = {
     #   반듯한 원기둥(r 22.5 x 141)은 가까운 병에서 병목 부분이 실물보다 넓어 박스 좌우가 20~25 px 씩 어긋났다 (실제 영상).
     #   reach (2026-12-07 실물, grasp_tune 로 마커 18·19 의 병목 측정, 잠정): off 18 을 더한 자리가 먼 줄(r≈280)에서 병목보다 15~18 mm **더 뻗었다**
     #   (가까운 자리 (26,215) 에서 맞춘 off 18 이 먼 줄에서는 과함). 실제 팔일 때만(grasp_point, ARM_CORR) 반경을 r0 밖에서 k 배만큼 덜 뻗는다:
-    #   첫 값 -0.33(r 280 에서 -21)은 8 mm 과하게 당겨져 -0.21(r 280 에서 -13)로 조정(2026-12-07 2차 실측). 1번 축 방향각은 양쪽 병 모두 병 중심보다 안쪽(회전이 모자람)으로 2~3° → 방향각을 1.22 배(11° 에서 +2.5°).
+    #   첫 값 -0.33(r 280 에서 -21)은 8 mm 과하게 당겨져 -0.21(r 280 에서 -13)로 조정(2026-12-07 2차 실측).
+    #   3차 실측(가까운 줄 P1~P3, r≈195): 18 mm 뒤쪽(로봇 쪽)·15 mm 아래를 잡아야 함 → off 를 0 으로, 먼 줄에서 맞던 +5 는 reach +0.08 로,
+    #   집는 높이는 z_by_r 로 거리에 따라 97(r 195) ~ 112(r 280) 보간 (실제 팔일 때만, spec_for). 1번 축 방향각은 양쪽 병 모두 병 중심보다 안쪽(회전이 모자람)으로 2~3° → 방향각을 1.22 배(11° 에서 +2.5°).
     #   큐브(낮은 집기) 측정이 모이면 dofbot_arm.CORR_R 같은 공통 보정으로 옮길 것.
     "vita500":       dict(h=140, z=112, close=156, box="right", roll=0, safe=185, drop=160, ref="fit", r=21.5, r_top=14.0,
-                          off=(0, 18), reach=(217.0, -0.21), theta_gain=0.22,
+                          off=(0, 0), reach=(217.0, 0.08), theta_gain=0.22, z_by_r=[[195.0, 97.0], [280.0, 112.0]],
                           profile=[(0, 21.5), (78, 21.5), (93, 12.75), (125, 12.75), (125, 14.0), (140, 14.0)]),
     # 종이컵 (데모): 컵 중심에서 로봇 쪽으로 rim_r 만큼 간 윗테두리 벽을 손가락 하나는 안, 하나는 밖으로 집는다
     #   (림 Ø70 은 집게 최대 간격보다 넓음).  팀 contract 의 rim180: 서보5 180 (손가락이 팔 방향으로 닫힘), 서보6 180
@@ -138,6 +140,29 @@ ARM_CORR = None        # 물체별 reach / theta_gain 보정 적용 여부. None
 
 def arm_corr_on():
     return bool(getattr(arm, "_arm", None) is not None) if ARM_CORR is None else bool(ARM_CORR)
+
+
+def spec_for(spec, x, y):
+    """실제 팔 보정이 켜져 있고 spec 에 z_by_r([[r, z], ...]) 이 있으면 1번 축 거리 r 에 따라 집는 높이 z 를 보간한 spec 사본을 돌려준다. 아니면 spec 그대로."""
+    tab = spec.get("z_by_r")
+    if not tab or not arm_corr_on():
+        return spec
+    r = math.hypot(x, y)
+    pts = sorted((float(a), float(b)) for a, b in tab)
+    if r <= pts[0][0]:
+        z = pts[0][1]
+    elif r >= pts[-1][0]:
+        z = pts[-1][1]
+    else:
+        z = pts[0][1]
+        for (r0, z0), (r1, z1) in zip(pts, pts[1:]):
+            if r0 <= r <= r1:
+                z = z0 + (z1 - z0) * (r - r0) / (r1 - r0)
+                break
+    out = dict(spec)
+    out["z"] = round(z, 1)
+    out["z_base"] = spec["z"]
+    return out
 JOINT_STEP = 8.0       # 관절 보간 경유점의 최대 관절 변화 (deg)
 SEG_STEP = 8.0         # 직교 구간 경유점 간격 (mm)
 SPEED = 20.0           # deg/s (servo_ui 기본 20, 상한 30)
