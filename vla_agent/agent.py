@@ -130,10 +130,11 @@ class Agent(object):
         self.vision.shutdown()
         self.vision.join(5)
 
-    def warmup(self):
-        """명령 공개 전 예열: LLM 한 번, 기구학 계획 한 번 (모델은 VisionThread 가 이미 열었다)."""
+    def warmup(self, llm=True):
+        """명령 공개 전 예열: LLM 한 번(llm=True), 기구학 계획 한 번 (모델은 VisionThread 가 이미 열었다)."""
         t0 = time.time()
-        PL.warmup(self.cfg, self.log)
+        if llm:
+            PL.warmup(self.cfg, self.log)
         P = C.load_pick()
         try:
             spec = dict(P.OBJ["wood_cube"], box="left")

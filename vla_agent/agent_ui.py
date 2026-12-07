@@ -105,6 +105,7 @@ class Worker(threading.Thread):
         if self.ag.vision.error:
             raise RuntimeError("검출 모델: %s" % self.ag.vision.error)
         self.do_llm()
+        self.ag.warmup(llm=False)                            # 기구학(plan_path·check_traj) 한 번: 첫 명령의 계획 시간을 줄인다. 팔 통신 없음
         self.ag.log("준비 끝. '팔 연결'을 누르세요.")
 
     def do_llm(self):

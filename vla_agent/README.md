@@ -21,6 +21,7 @@ LLM 은 "무엇을 어디로 어떤 순서로" 만 정하고(물체 id + left/ri
 | `llm_setup.py` | agent_ui 의 LLM 자동 연결·설정 저장(`probe`/`choose`/`apply`, `~/.config/dofbot/llm.json`) |
 | `hangul_ime.py` | tkinter Entry 용 두벌식 한글 조합기(`Composer`, `HangulEntry`). `python3 hangul_ime.py` 로 자체 시험 |
 | `agent_ui.py` | tkinter 화면: 카메라 미리보기(구역 P1~P6, 계획한 상자 색·id·칸), **대화 칸**(나/로봇 말풍선, 큰 글씨, 내장 한글 조합기)·보내기·마이크·예시, 스테레오/계획 확인/구역 표시 체크, LLM 목록, 팔 연결·관측 자세로·관측만·시작·정지, 남은 시간, 계획·결과 표, 결과 문장(큰 글씨). `sort_ui.py` 와 같은 구성 |
+| `launch.sh` | 바탕화면 바로가기용 실행기: 사전 점검·Ollama 모델 미리 올리기 → `agent_ui`. `install` 로 바로가기 생성 |
 | `chat.py` | 대화 세션(`ChatSession`): 글 하나마다 `Agent.prepare`(관측·계획·검증) → 이해한 내용·계획을 말하고 구동(`Agent.finish`), 되묻기면 다음 글을 답으로 이어 계획, 확인 모드면 '네' 를 기다림. 화면·CLI 공용 |
 | `voice_input.py` | 음성 입력 준비: `arecord` 녹음 + STT 백엔드 자리(http: OpenAI 호환 `/v1/audio/transcriptions`, cmd: 외부 명령, vosk). `python3 voice_input.py --list` 로 장치·STT 상태 |
 | `planner.py` | 장면 JSON(`scene_from_items`, 칸 이름 `cell`), 시스템 프롬프트·few-shot(대화·칸 예 포함), OpenAI 호환/Claude LLM 호출(앞 turn `history`), 규칙 파서(`RulePlanner`, P1~P6 칸 지목), 명령 지목 집합(`mentioned_ids`). 출력에 `understanding`(이해한 내용) |
@@ -48,6 +49,17 @@ python3 agent_ui.py --sim                      # 화면. --execute / 옵션은 a
 #   --no-llm 이면 규칙 파서로 못 박는다. 선택한 LLM 이 예열에 실패하면 규칙 파서로 두고 기록에 알린다.
 ```
 - 실제 팔은 `--execute` 가 있어야 움직이고, 처음에 확인을 받는다. 관측 자세가 아니면 첫 명령 때 관측 자세로 먼저 간다(팔 주변을 비운다).
+
+### 바탕화면 바로가기와 사전 점검 (2026-12-07)
+
+`launch.sh install` 이 바탕화면에 두 개를 만든다: **DOFBOT VLA 에이전트**(실제 팔, `launch.sh execute`)와 **(시뮬레이션)**(`launch.sh sim`). 둘 다 터미널 창에서 열리고
+사전 점검 → 예열 → `agent_ui` 순서다. 바로가기 파일은 `~/Desktop/dofbot-vla-agent*.desktop`(저장소 밖)이고 `launch.sh` 가 다시 만들 수 있다.
+
+- 사전 점검(`launch.sh check` 로 화면 없이도): 카메라 `/dev/video0`, 검출 모델 엔진, 팔을 쓰는 다른 프로그램(servo_ui·sort_ui·pick_yolo 등)과 `hardware.lock`, I2C, Claude 키·Ollama 터널, 녹음 장치.
+  문제가 있으면 열지 말지 묻는다.
+- 예열: Ollama 가 닿으면 모델을 `keep_alive` 2시간으로 미리 올린다. `agent_ui` 는 시작하면서 YOLO 엔진을 열고 LLM 을 한 번 부르고 기구학 계획을 한 번 돌린다(`Agent.warmup(llm=False)`, 팔 통신 없음).
+- 팔은 사람이 '팔 연결'을 누르고 확인하기 전에는 통신하지 않는다. 바로가기로 켰다고 움직이지 않는다.
+- `agent_ui` 가 오류로 끝나면 터미널을 닫지 않고 Enter 를 기다린다.
 
 ### 대화형 명령 (2026-12-06)
 
