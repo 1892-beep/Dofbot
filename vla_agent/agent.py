@@ -528,15 +528,19 @@ class Agent(object):
             raw, info = self.plan(command, history=history, rules_command=rules_command)
             plan, err, phys = self.validate(raw, command)
             rec["plan_source"] = info["source"]
-            if err:
+            if err and info["source"] == "rules":
+                # 규칙 파서의 계획이 물리 검증(옆에 키 큰 물체, 닿지 않음 등)에 걸린 것: LLM 에 다시 물어도 물리는 달라지지 않는다.
+                # 2026-12-07 실물에서 Ollama 재계획을 60초 기다린 끝에 같은 이유로 거부됐으므로 바로 거부한다.
+                self.log("검증 실패: %s → 규칙 파서 계획이라 재계획 없이 거부" % err)
+            elif err:
                 rec["errors"].append(err)
                 self.log("검증 실패: %s → 이유를 붙여 재계획 1회" % err)
                 raw, info2 = self.plan(command, feedback=err, history=history, rules_command=rules_command)
                 plan, err, phys = self.validate(raw, command)
-                if err:
-                    rec["errors"].append(err)
-                    plan = {"status": "refuse", "steps": [], "reason": "계획을 검증하지 못했습니다: %s" % err,
-                            "understanding": (raw or {}).get("understanding", "") if isinstance(raw, dict) else ""}
+            if err:
+                rec["errors"].append(err)
+                plan = {"status": "refuse", "steps": [], "reason": "계획을 검증하지 못했습니다: %s" % err,
+                        "understanding": (raw or {}).get("understanding", "") if isinstance(raw, dict) else ""}
             rec["plan"] = plan
             rec["raw_plan"] = raw if isinstance(raw, dict) else None
             rec["latency_s"]["plan"] = round(time.time() - t0, 1)
