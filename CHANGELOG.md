@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-08
+- 수정(버그): `vla_agent/planner.py` 절 구분자에 `/`·`;` 와 동사 끝(`줘 `·`주세요 `·`주라 `) 추가. 실물에서 "오른쪽 상자에 비타500을 놓아줘 / 건전지는 좌측으로" 가 한 절로 읽혀 비타500도 왼쪽으로 갔다(두 번째 상자 낱말이 절 전체에 적용). `selftest_agent.py` 전체 모드의 `plan_pick` 패치가 `ignore` 인자를 못 받던 것도 고침. selftest 122/122, sim_l3·l4·l5 규칙 단계 모두 통과.
 - 추가: `multiview/web/make_scene.py`(태블릿 점군·측정 요약·사진을 웹용 장면 JSON 으로 묶음), `multiview/web/index.html`(WebGL 점군 뷰어: 시점 4개, 사진 색/높이 색, 바닥 숨기기, 물체별 치수 표). 장면 3개를 아티팩트에 게시, Jetson 의 chromium 헤드리스로 화면 1회 확인. `web/data/` 는 git 제외.
 - 수정(버그): `vla_agent/hangul_ime.py` 쌍자음(ㅃㅉㄸㄲㅆㅒㅖ)을 글자의 대소문자가 아니라 Shift 키 상태로 정함. Jetson 키보드의 Caps Lock 이 켜져 있으면 '지우개' 가 '찌우꺠' 로 들어갔다. 실물 화면 미시험(규칙만 확인).
 - 추가: 데모 네트워크를 Jetson 접속점 방식으로 정함(wlan0 `DOFBOT-AP` 10.42.0.1, PC 가 붙음, wlan1 은 핫스팟·공유기로 인터넷). `vla_agent/launch.sh` 사전 점검에 접속점 켜짐·붙은 PC·외부 연결·`api.anthropic.com` 접속 항목 추가(curl 이 없어 python socket 으로). 집 공유기 환경에서 `launch.sh check` 모두 통과. README 에 설정 절차.

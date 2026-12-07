@@ -722,10 +722,10 @@ def test_sim_agent(cfg, quick=False):
             # 물리 검사 실패 단계는 건너뛰고 나머지는 실행: 큐브의 계획만 실패하게 만든다
             orig = ag.plan_pick
 
-            def patched(it, box, log=True):
+            def patched(it, box, log=True, **kw):
                 if it.get("id") == "wood_cube_1":
                     return "시험용: 경로 검사 실패", None, None
-                return orig(it, box, log)
+                return orig(it, box, log, **kw)
             ag.plan_pick = patched
             rec = ag.run_command("찌그러진 공을 왼쪽에 버리고 큐브는 오른쪽에", stereo=False)
             ag.plan_pick = orig
