@@ -29,6 +29,8 @@ def main():
     p.add_argument("--out", default=None, help="출력 상위 폴더 (기본 root)")
     p.add_argument("--copy", action="store_true", help="링크 대신 복사")
     p.add_argument("--include-review", action="store_true")
+    p.add_argument("--exclude-session", action="append", default=[],
+                   help="이 세션은 ok 장면도 모두 뺀다 (예: --exclude-session S41). 여러 번 가능")
     p.add_argument("--extra", action="append", default=[],
                    help="보조 자료 폴더 (import_photos.py 출력: images/{train,val}, labels/{train,val}, 11클래스 라벨). 여러 번 가능")
     args = p.parse_args()
@@ -45,6 +47,9 @@ def main():
     excluded = Counter()
     for scene, info in scenes_of(store.load_plan()):
         c = caps.get(scene)
+        if info["session"] in args.exclude_session:
+            excluded["세션 제외"] += 1
+            continue
         if not c or c.get("label_status") == "skipped" or not c.get("file"):
             excluded["안 찍음/건너뜀"] += 1
             continue
