@@ -456,13 +456,27 @@ def _count(clause):
     return None, "default"
 
 
+KEEP_SPLIT = ["놔두고 ", "놔 두고 ", "둔 채 ", "둔채 ", "두고 "]   # "탁구공은 그대로 두고 나머지는 …": 여기서 절을 나누고 앞 절을 '그대로' 절로 표시 (2026-12-08 실물: 한 절로 읽혀 되묻기 루프)
+
+
 def _split_clauses(text):
-    """순서 낱말(먼저·그다음·쉼표…)에서 나누고, 상자 낱말(왼쪽·오른쪽…) 뒤에서도 나눈다 ("A 는 오른쪽에 넣고 B 는 왼쪽에")."""
+    """순서 낱말(먼저·그다음·쉼표…)에서 나누고, 상자 낱말(왼쪽·오른쪽…) 뒤에서도 나눈다 ("A 는 오른쪽에 넣고 B 는 왼쪽에").
+    '두고'(그대로 두고·놔두고·둔 채) 뒤에서도 나누며 그 앞 절에는 '그대로' 를 붙여 KEEP 절로 만든다."""
     low = text
     parts, cur, i = [], "", 0
     boxes = sorted((w for w, _ in BOX_WORDS), key=len, reverse=True)
     while i < len(low):
         hit = None
+        for w in KEEP_SPLIT:
+            if low.startswith(w, i):
+                hit = w
+                break
+        if hit:
+            if cur.strip():
+                parts.append(cur + " 그대로")
+            cur = ""
+            i += len(hit)
+            continue
         for w in sorted(ORDER_SPLIT, key=len, reverse=True):
             if low.startswith(w, i):
                 hit = w
@@ -704,6 +718,7 @@ class RulePlanner(object):
         clauses = _split_clauses(text)
         steps, used, report = [], set(), []
         self._cond_missing, self._missing = [], []
+        self._keep = []                                  # '그대로 두고' 절의 대상: 다른 절(나머지·전부)에서 뺀다
         last_box = None
         pending = []            # 상자 낱말이 없는 절은 뒤 절의 상자를 따른다 ("A 와 B 를 왼쪽에")
         box_ahead = None        # 상자가 대상보다 먼저 나온 절 ("왼쪽에 건전지 넣어"): 다음 대상에 붙인다
@@ -712,6 +727,7 @@ class RulePlanner(object):
             if KEEP_RE.search(cl):                       # "나머지는 그대로 둬": 이 절의 물체는 옮기지 않는다
                 keep_ts = parse_targets(cl)
                 if any(t.classes or t.status or t.defects or t.cells or t.mode in ("all", "rest") for t in keep_ts):
+                    self._keep += [t for t in keep_ts if t.classes or t.status or t.defects or t.cells]
                     continue
             box = parse_dest(cl)                         # "left" / "right" / "P4"(칸으로 옮기기)
             ts = parse_targets(cl)
@@ -759,6 +775,9 @@ class RulePlanner(object):
                 if len(self._cond_missing) + len(self._missing) == n_miss or len(steps) > n_steps:
                     report.append(self._say(t2, last_box, objs, used))
         if not steps:
+            if self._keep and not pending and not self._missing:   # "탁구공은 그대로 둬": 옮길 것 없음
+                nm = "·".join(self._name(k) or "그 물체" for k in self._keep)
+                return {"status": "info", "steps": [], "report": "%s 그대로 둡니다. 옮길 물체는 없습니다" % josa(nm, "은", "는"), "understanding": "%s 그대로 둔다" % josa(nm, "은", "는")}
             if self._missing:
                 return {"status": "refuse", "steps": [], "reason": "작업대에 %s 없습니다" % josa("·".join(self._missing), "이", "가")}
             if self._cond_missing:                           # "X 가 있으면 ..." 인데 X 가 없음: 조건이 안 맞아 아무것도 하지 않는다
@@ -793,9 +812,9 @@ class RulePlanner(object):
 
     def _apply(self, t, box, objs, used, steps, clause):
         cond = re.search(r"(있으면|있다면|보이면)", clause)
-        cand = [o for o in objs if o["id"] not in used and t.match(o)]
+        cand = [o for o in objs if o["id"] not in used and t.match(o) and not any(k.match(o) for k in self._keep)]
         if t.mode == "rest" and not (t.classes or t.status or t.defects or t.cells):
-            cand = [o for o in objs if o["id"] not in used]
+            cand = [o for o in objs if o["id"] not in used and not any(k.match(o) for k in self._keep)]
         if not (t.classes or t.status or t.defects or t.cells) and t.mode not in ("all", "rest"):
             return {"status": "clarify", "steps": [], "question": "어떤 물체를 %s에 넣을까요?" % dest_ko(box)}
         if not cand:
@@ -983,7 +1002,13 @@ def plan(command, scene, cfg=None, log=None, feedback=None, history=None, rules_
             info.update(source="rules", model="rules", latency_s=time.time() - t0)
             if log:
                 log("규칙 파서(확실): %s" % json.dumps(out, ensure_ascii=False)[:200])
-            return clarify_options(out, scene, command), info
+            prev_q = (history[-1][1] or {}).get("question") if history and isinstance(history[-1][1], dict) else None
+            if out.get("status") == "clarify" and prev_q and out.get("question") == prev_q:
+                # 답을 받았는데 규칙 파서가 같은 질문을 되풀이한다: 답을 반영하지 못한 것이므로 LLM 에 대화째로 넘긴다 (2026-12-08 실물: 되묻기 루프)
+                if log:
+                    log("규칙 파서가 같은 질문을 반복 → LLM 에 대화를 넘긴다")
+            else:
+                return clarify_options(out, scene, command), info
         if log:
             log("규칙 파서가 모르는 말 %r → LLM 에 묻는다" % rest)
     if use_llm and backend(cfg) is not None:
