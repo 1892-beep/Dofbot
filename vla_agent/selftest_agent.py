@@ -155,6 +155,15 @@ def test_rules():
     out = rp.plan("건전지 왼쪽에 넣고 지우개가 있으면 오른쪽에", SCENE)
     check("규칙 파서: 안 맞은 '있으면' 절은 보고 문장에서 뺌", pairs(out) == [("battery_1", "left"), ("battery_2", "left")] and "지우개" not in out["report"], out)
     check("규칙 파서: '없으면' 을 아는 낱말로 봄 (LLM 에 안 넘김)", PL.sure("큐브가 없으면 공을 오른쪽에")[0])
+    # 되묻기 답 후보 (2026-12-08): 질문 종류에 맞는 짧은 답. 답을 앞 명령과 합치면 계획이 나와야 한다
+    out, _ = PL.plan("건전지를 박스에 넣어", SCENE, {"llm": {"backend": "rules"}})
+    v, err = VL.validate(out, SCENE)
+    check("되묻기 답 후보: 상자 질문 → 왼쪽/오른쪽 상자", v["status"] == "clarify" and v.get("options", [])[:2] == ["왼쪽 상자에", "오른쪽 상자에"], v.get("options"))
+    out2 = rp.plan(PL.combine_answer("건전지를 박스에 넣어", v["options"][0]), SCENE)
+    check("되묻기 답 후보: 후보로 답하면 계획이 나옴", pairs(out2) == [("battery_1", "left"), ("battery_2", "left")], pairs(out2))
+    out, _ = PL.plan("왼쪽에", SCENE, {"llm": {"backend": "rules"}})
+    check("되묻기 답 후보: 물체 질문 → 장면 물체 이름(같은 종류는 칸 이름 붙임)·전부", out["status"] == "clarify" and "P1 칸의 건전지" not in out["options"]
+          and any("건전지" in o for o in out["options"]) and "전부" in out["options"], out.get("options"))
     out = rp.plan("작업대에 뭐가 있어?", cs)
     check("규칙 파서: 장면 질문 → info 요약", out["status"] == "info" and "건전지 2개" in out["report"] and "P1" in out["report"], out)
     v, err = VL.validate(out, cs)

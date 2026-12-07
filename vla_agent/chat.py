@@ -94,11 +94,12 @@ class ChatSession(object):
         self.pending = None             # confirm 상태에서 기다리는 (rec, plan, phys)
         self.log = []                   # 전체 대화 기록 [(role, text)]
 
-    def say(self, role, text):
+    def say(self, role, text, options=None):
+        """options: 되묻기 답 후보 (화면은 단추로 보이고, 콘솔은 글로 붙인다)"""
         self.log.append((role, text))
-        self.say_cb(role, text)
+        self.say_cb(role, text + (("\n답 후보: " + " / ".join(options)) if options else ""))
         try:
-            self.ag.emit("chat", dict(role=role, text=text))
+            self.ag.emit("chat", dict(role=role, text=text, options=list(options or [])))
         except Exception:
             pass
 
@@ -157,7 +158,7 @@ class ChatSession(object):
         raw = rec.get("raw_plan") or plan
         if plan["status"] == "clarify":
             self.turns.append((text, raw))
-            self.say("assistant", describe(plan, self.ag.scene))
+            self.say("assistant", describe(plan, self.ag.scene), options=plan.get("options"))
             rec = self.ag.finish(rec, plan, {})
             if len(self.turns) >= MAX_TURNS:
                 self.say("system", "되묻기가 %d번 이어져 대화를 닫습니다. 명령을 처음부터 다시 말해 주세요." % MAX_TURNS)

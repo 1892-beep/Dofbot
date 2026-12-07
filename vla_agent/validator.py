@@ -27,7 +27,11 @@ def validate(plan, scene, command=None):
     if status == "clarify":
         if not _text(plan.get("question")):
             return None, "clarify 인데 question 이 없음"
-        return {"status": "clarify", "steps": [], "question": plan["question"].strip(), "understanding": und}, None
+        out = {"status": "clarify", "steps": [], "question": plan["question"].strip(), "understanding": und}
+        opts = [str(o).strip() for o in (plan.get("options") or []) if isinstance(o, (str, int, float)) and str(o).strip()] if isinstance(plan.get("options"), list) else []
+        if opts:
+            out["options"] = opts[:6]                     # 되묻기 답 후보 (planner.clarify_options)
+        return out, None
     if status == "info":                                      # 장면을 묻는 말에 대한 답 (규칙 파서). 팔은 움직이지 않는다
         if not _text(plan.get("report")):
             return None, "info 인데 report 가 없음"

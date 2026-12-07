@@ -204,7 +204,7 @@ SYSTEM = """너는 DOFBOT 로봇팔 분류 작업의 계획기다. 한국어 명
 {"status": "ok"|"clarify"|"refuse",
  "understanding": "<명령을 어떻게 이해했는지 한 문장 (항상)>",
  "steps": [{"skill":"pick","object_id":"<id>"},{"skill":"place","box":"left"|"right"} 또는 {"skill":"place","cell":"P1".."P6"}, ...],
- "question": "<clarify 일 때 되묻는 한 문장>", "reason": "<refuse 일 때 이유 한 문장>",
+ "question": "<clarify 일 때 되묻는 한 문장>", "options": ["<clarify 일 때 사용자가 고를 수 있는 짧은 답 2~5개. 예: '왼쪽 상자에', '건전지'>"], "reason": "<refuse 일 때 이유 한 문장>",
  "report": "<ok 일 때 무엇을 어디로 옮기는지 한 문장>"}
 규칙: pick 뒤에는 반드시 place. 한 물체는 한 번만. 단계는 12개 이하(물체 6개). 장면에 없는 물체나 모자라는 개수, 할 수 없는 동작(쌓기·던지기·상자 밖 위치 등)은
 refuse 와 이유. 대상이나 상자가 빠졌거나 어느 것을 말하는지 확실하지 않으면 clarify 와 질문. 확실하지 않으면 clarify 를 고른다.
@@ -749,7 +749,7 @@ class RulePlanner(object):
                     missing = [t for t, _ in pending if (t.classes or t.status or t.defects or t.cells) and not any(o["id"] not in used and t.match(o) for o in objs)]
                     if missing and len(missing) == sum(1 for t, _ in pending if t.classes or t.status or t.defects or t.cells):
                         return {"status": "refuse", "steps": [], "reason": "작업대에 %s 없습니다" % josa(self._name(missing[0]), "이", "가")}
-                what = self._what(pending[0][0]) if has else "어떤 물체를"
+                what = self._what(pending[0][0]) if has else ("전부" if any(t.mode == "all" for t, _ in pending) else "나머지를" if any(t.mode == "rest" for t, _ in pending) else "어떤 물체를")
                 return {"status": "clarify", "steps": [], "question": "%s 어느 상자(왼쪽/오른쪽)나 칸(P1~P6)에 넣을까요?" % what}
             for t2, cl2 in pending:
                 n_miss = len(self._cond_missing) + len(self._missing)
@@ -919,6 +919,46 @@ def combine_answer(prev, answer):
 
 
 # ------------------------------------------------------------------ 계획 (규칙 → LLM, 2026-12-07 순서 바꿈)
+def clarify_options(out, scene, command=""):
+    """되묻기(clarify)에 사용자가 고를 답 후보를 붙인다 (2026-12-08). 질문의 종류로 정한다: 상자를 묻는 질문 → 왼쪽/오른쪽 상자·빈 칸,
+    물체를 묻는 질문 → 장면의 물체 이름(같은 종류가 여럿이면 칸 이름을 붙임), 여럿 중 어느 것 → 그 칸들·전부. 답은 규칙 파서가 읽을 수 있는 짧은 말.
+    LLM 이 options 를 이미 주었으면 그대로 둔다(빈 것·문자열 아닌 것은 지운다)."""
+    if out.get("status") != "clarify":
+        out.pop("options", None)
+        return out
+    given = [str(o).strip() for o in (out.get("options") or []) if isinstance(o, (str, int, float)) and str(o).strip()]
+    if given:
+        out["options"] = given[:6]
+        return out
+    q = out.get("question") or ""
+    objs = (scene or {}).get("objects") or []
+    by_cls = {}
+    for o in objs:
+        by_cls.setdefault(o.get("class"), []).append(o)
+    names = []
+    for o in objs:
+        nm = KO_NAME.get(o.get("class"), o.get("class"))
+        if len(by_cls.get(o.get("class"), [])) > 1 and o.get("cell"):
+            nm = "%s 칸의 %s" % (o["cell"], nm)
+        if nm not in names:
+            names.append(nm)
+    opts = []
+    if "어느 것을" in q and "칸에 놓을까요" in q:                        # "건전지 2개 중 어느 것을 P4 칸에"
+        m = re.findall(r"P[1-6]", q.split("칸으로 답해")[-1]) if "칸으로 답해" in q else []
+        opts = ["%s 거" % c for c in m] or names
+    elif "전부 옮길까요" in q:                                          # "P3 칸에 물체가 2개(…) 있습니다. 전부 옮길까요, 어느 것을"
+        m = re.search(r"\((.*?)\)", q)
+        opts = ["전부"] + ([w.strip() for w in m.group(1).split(",")] if m else names)
+    elif "어떤 물체" in q or "그거" in q or "어느 물체" in q:             # 물체부터 (상자도 빠졌으면 다음 되묻기에서 상자를 고른다)
+        opts = names + (["전부"] if len(objs) > 1 else [])
+    elif "어느 상자" in q or "어디에" in q:
+        opts = ["왼쪽 상자에", "오른쪽 상자에"]
+        used = set(o.get("cell") for o in objs if o.get("cell"))
+        opts += ["%s 칸에" % c for c in ("P1", "P2", "P3", "P4", "P5", "P6") if c not in used][:2]
+    out["options"] = opts[:6]
+    return out
+
+
 def plan(command, scene, cfg=None, log=None, feedback=None, history=None, rules_command=None):
     """계획 한 번. 반환 (출력 dict, 정보 dict: source, model, latency_s, error).
     history: 이번 대화의 앞 turn [(사용자 글, 응답 dict)] (LLM 에 그대로). rules_command: 규칙 파서가 읽을 글(앞 명령 + 답을 이은 것, 없으면 command).
@@ -937,7 +977,7 @@ def plan(command, scene, cfg=None, log=None, feedback=None, history=None, rules_
             info.update(source="rules", model="rules", latency_s=time.time() - t0)
             if log:
                 log("규칙 파서(확실): %s" % json.dumps(out, ensure_ascii=False)[:200])
-            return out, info
+            return clarify_options(out, scene, command), info
         if log:
             log("규칙 파서가 모르는 말 %r → LLM 에 묻는다" % rest)
     if use_llm and backend(cfg) is not None:
@@ -949,7 +989,7 @@ def plan(command, scene, cfg=None, log=None, feedback=None, history=None, rules_
             info.update(source="llm", model=model, latency_s=dt)
             if log:
                 log("LLM %s %.1f초: %s" % (model, dt, json.dumps(out, ensure_ascii=False)[:300]))
-            return out, info
+            return clarify_options(out, scene, command), info
         except Exception as e:
             info["error"] = str(e)
             if log:
@@ -959,4 +999,4 @@ def plan(command, scene, cfg=None, log=None, feedback=None, history=None, rules_
     t0 = time.time()
     out = RulePlanner().plan(rules_command or command, scene)
     info.update(source="rules", model="rules", latency_s=time.time() - t0)
-    return out, info
+    return clarify_options(out, scene, command), info

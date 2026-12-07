@@ -66,8 +66,10 @@ class ChatView(object):
     RADIUS, PAD, GAP = 12, 10, 8
     MAX_FRAC = 0.78                     # 말풍선 최대 폭 (칸 폭 대비)
 
-    def __init__(self, parent, font, font_bold, font_small):
+    def __init__(self, parent, font, font_bold, font_small, on_option=None):
         import tkinter as tk                                 # AgentUI 처럼 화면을 만들 때만 들여온다 (prepare_display 뒤)
+        self.tk = tk
+        self.on_option = on_option          # 되묻기 답 후보 단추를 눌렀을 때 (글을 받는다)
         self.canvas = tk.Canvas(parent, bg=PANEL, highlightthickness=0, bd=0)
         self.sb = tk.Scrollbar(parent, command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=self.sb.set)
@@ -81,8 +83,9 @@ class ChatView(object):
         self.canvas.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-1, "units"))
         self.canvas.bind("<Button-5>", lambda e: self.canvas.yview_scroll(1, "units"))
 
-    def add(self, role, text, when=None):
-        self.msgs.append((role, text, when or datetime.datetime.now().strftime("%H:%M:%S")))
+    def add(self, role, text, when=None, options=None):
+        """options: 로봇 말풍선 아래에 답 후보 단추를 단다 (마지막 말풍선에만 살아 있고, 다음 글이 오면 단추는 사라진다)"""
+        self.msgs.append((role, text, when or datetime.datetime.now().strftime("%H:%M:%S"), list(options or [])))
         self.relayout(to_end=True)
 
     def clear(self):
@@ -101,11 +104,14 @@ class ChatView(object):
 
     def relayout(self, to_end=False):
         c = self.canvas
+        for w in list(c.winfo_children()):                  # 앞서 만든 답 후보 단추를 지운다 (delete("all") 은 창만 떼고 위젯은 남긴다)
+            w.destroy()
         c.delete("all")
         W = self.width or c.winfo_width() or 400
         maxw = max(120, int(W * self.MAX_FRAC))
         y = self.GAP
-        for role, text, when in self.msgs:
+        last = len(self.msgs) - 1
+        for k, (role, text, when, options) in enumerate(self.msgs):
             if role == "system":
                 t = c.create_text(W / 2, y, text="%s  %s" % (text, when), font=self.font_small, fill=self.SYS_FG, width=W - 2 * self.PAD, anchor="n", justify="center")
                 y = c.bbox(t)[3] + self.GAP
@@ -126,6 +132,23 @@ class ChatView(object):
             c.coords(t, x0 + self.PAD, y + self.PAD)
             c.tag_raise(t)
             y += bh + self.GAP
+            if options and k == last and not user and self.on_option is not None:
+                # 답 후보 단추: 누르면 그 글을 보낸다 (안내문 '되묻기에 대해 화면에 준비된 답 문장을 입력하는 것' 허용)
+                x = x0
+                row_h = 0
+                for opt in options:
+                    b = self.tk.Button(c, text=opt, font=self.font, bg="#3b5068", fg=TEXT, activebackground="#4d6684", activeforeground=TEXT,
+                                       relief="flat", padx=8, pady=3, cursor="hand2", command=lambda o=opt: self.on_option(o))
+                    w = c.create_window(x, y, window=b, anchor="nw")
+                    bx0, by0, bx1, by1 = c.bbox(w)
+                    if bx1 > W - self.GAP and x > x0:                  # 줄 바꿈
+                        y += row_h + 4
+                        x = x0
+                        c.coords(w, x, y)
+                        bx0, by0, bx1, by1 = c.bbox(w)
+                    row_h = max(row_h, by1 - by0)
+                    x = bx1 + 6
+                y += row_h + self.GAP
         c.configure(scrollregion=(0, 0, W, max(y, c.winfo_height())))
         if to_end:
             c.yview_moveto(1.0)
@@ -304,7 +327,7 @@ class AgentUI(object):
         tk.Label(row, text="한/영 전환: 한/영 키 · 오른쪽 Alt · Shift+Space", bg=BG, fg=MUTED, font=f(9)).pack(side="right", padx=(0, 4))
         box = tk.Frame(right, bg=PANEL)
         box.pack(fill="both", expand=True, pady=(2, 4))
-        self.chat_view = ChatView(box, f(12), f(13, True), f(9))     # 말풍선: 나(오른쪽) / Jetson(왼쪽) / 알림(가운데)
+        self.chat_view = ChatView(box, f(12), f(13, True), f(9), on_option=self.pick_option)     # 말풍선: 나(오른쪽) / Jetson(왼쪽) / 알림(가운데)
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x")
         self.cmd_var = tk.StringVar(value="")
@@ -429,6 +452,13 @@ class AgentUI(object):
         if self.confirm("관측", "관측 자세가 아니면 관측 자세로 갑니다.%s\n팔 주변이 비어 있습니까?" % ("\n스테레오 스캔으로 1번 관절이 ±26° 돕니다." if st else "")):
             self.worker.request("observe", st)
 
+    def pick_option(self, text):
+        """되묻기 답 후보 단추: 그 글을 입력 칸에 넣고 보낸다"""
+        if self.busy():
+            return
+        self.cmd_var.set(text)
+        self.start()
+
     def start(self):
         if self.busy():
             return
@@ -469,7 +499,7 @@ class AgentUI(object):
         role, text = data["role"], data["text"]
         if role == "system" and "새로 시작" in text:
             self.chat_view.clear()
-        self.chat_view.add(role, text)
+        self.chat_view.add(role, text, options=data.get("options"))
         if role == "assistant":
             self.result_text.set(CH.one_line(text.split("\n")[-1], 160))
 
