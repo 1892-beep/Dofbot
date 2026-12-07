@@ -31,6 +31,7 @@ from __future__ import print_function
 import argparse
 import csv
 import datetime
+import json
 import math
 import os
 import sys
@@ -70,12 +71,57 @@ def to_px(X, Y, z):
     return lying._to_px(P._mapper(), X, Y, z)
 
 
+def load_cells():
+    """vla_agent/agent_config.json 의 칸(P1~P6) 사각형 [X0, Y0, X1, Y1] (매트 mm). 없으면 {}."""
+    path = os.path.join(os.path.dirname(HERE), "vla_agent", "agent_config.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            cells = json.load(f).get("cells") or {}
+        return {k: v for k, v in cells.items() if not k.startswith("_")}
+    except Exception:
+        return {}
+
+
+def draw_cells(vis, cells):
+    """칸을 지면(z=0)에서 영상에 투영해 초록 사각형과 이름으로 그린다 (vla_agent 화면판과 같은 표시)."""
+    if not cells:
+        return
+    import cv2
+    import numpy as np
+    P = C.load_pick()
+    try:
+        m = P._mapper()
+    except Exception:
+        return
+    h, w = vis.shape[:2]
+    for name, (x0, y0, x1, y1) in sorted(cells.items()):
+        pts = np.array([[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0], [(x0 + x1) / 2.0, (y0 + y1) / 2.0, 0]], float).reshape(-1, 1, 3)
+        uv, _ = cv2.projectPoints(pts, m.rvec, m.tvec, m.K, m.dist)
+        uv = uv.reshape(-1, 2)
+        poly = uv[:4].astype(np.int32)
+        cv2.polylines(vis, [poly.reshape(-1, 1, 2)], True, (120, 230, 120), 1, cv2.LINE_AA)
+        cu, cv_ = int(uv[4][0]), int(uv[4][1])
+        cv2.drawMarker(vis, (cu, cv_), (120, 230, 120), cv2.MARKER_CROSS, 10, 1)
+        if 0 <= cu < w and 0 <= cv_ < h:
+            cv2.putText(vis, name, (cu + 6, cv_ - 6), 0, 0.55, (0, 0, 0), 3, cv2.LINE_AA)
+            cv2.putText(vis, name, (cu + 6, cv_ - 6), 0, 0.55, (120, 230, 120), 1, cv2.LINE_AA)
+
+
 def item_rows(items):
-    """analyse 결과 -> 표에 보이는 값. 좌표는 모두 매트 (X 오른쪽, Y 정면) mm."""
+    """analyse 결과 -> 표에 보이는 값. 좌표는 모두 매트 (X 오른쪽, Y 정면) mm.
+    집는 점이 없는 물체(규칙상 상자가 없거나 판정 보류)도 좌표가 있으면 집는 점을 계산해 시험할 수 있게 한다 (2026-12-07)."""
     from calib_bridge import base_to_mat
+    P = C.load_pick()
     rows = []
     for it in items:
         spec = it.get("spec") or {}
+        if it.get("gp") is None and it.get("xy") is not None and spec.get("z") is not None and not (it.get("note") or "").startswith("닿지"):
+            try:
+                it["gp"] = P.grasp_point(it["xy"][0], it["xy"][1], spec)
+                if it["gp"] is None:
+                    it["note"] = "닿지 않음 (%.0f mm)" % math.hypot(*it["xy"])
+            except Exception:
+                pass
         r = dict(cls=it["cls"], base=it.get("base") or it["cls"], box=[int(v) for v in it["box"]], status=it["status"],
                  center=None, grasp=None, where="", off=tuple(spec.get("off", (0, 0))), z=spec.get("z"), note=it.get("note", ""),
                  lying=bool(it.get("lying")), item=it)
@@ -364,6 +410,7 @@ class ArmWorker(threading.Thread):
 # ------------------------------------------------------------------ 화면
 class TuneUI(object):
     def __init__(self, root, args, cfg, camera, vision, arm, events, mode):
+        self.cells = load_cells()                                  # P1~P6 칸 표시 (vla_agent/agent_config.json)
         import tkinter as tk
         self.tk = tk
         self.root, self.args, self.cfg, self.camera, self.vision, self.arm, self.events, self.mode = \
@@ -525,6 +572,7 @@ class TuneUI(object):
     def overlay(self, frame):
         import cv2
         vis = frame.copy()
+        draw_cells(vis, self.cells)                                # P1~P6 칸 (실제 물체를 두는 자리)
         if not self.vision.live:
             cv2.putText(vis, "ARM MOVING - detection paused", (8, 470), 0, 0.5, (0, 200, 255), 1)
         rows = self.frozen if self.frozen is not None else self.rows

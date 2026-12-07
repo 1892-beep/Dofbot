@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-07
+- 변경: `l2_sort_v2/grasp_tune.py` 영상에 P1~P6 칸(`vla_agent/agent_config.json` cells)을 초록 사각형·가운데 십자로 표시하고, 규칙상 집는 점이 없던 물체도 좌표가 있으면 집는 점을 계산해 모든 검출 물체를 시험할 수 있게 함. 가상 장면에서 표시 확인.
 - 변경: `pick_yolo.py` vita500 `reach` 계수 -0.33 → -0.21. 2차 실측에서 마커 18·19 모두 8 mm 덜 뻗은 상태라 먼 줄 당김을 21 → 13 mm 로 줄임.
 - 변경: `vla_agent/agent_ui.py` 실제 팔 확인 창(연결·관측·보내기·실행의 "팔 주변을 확인했습니까?")을 `chat.ask_arm`(기본 true)·`--no-ask` 로 끌 수 있게 함. 끄면 로그에 "확인 창 생략" 만 남기고 진행. 사용자 요청으로 `agent_config.json` `chat.ask_arm` 을 false 로 둠(음성 명령을 바로 진행하기 위해). 시험: `--sim --autotest` 종료 0, selftest 101/101. 실물 미시험.
 - 변경: `pick_yolo.py` vita500 `theta_gain=0.22`. 마커 18·19 모두 그리퍼가 병 중심보다 안쪽(1번 축 회전 부족) 2~3° 로 확인돼 방향각을 1.22 배 한다.
