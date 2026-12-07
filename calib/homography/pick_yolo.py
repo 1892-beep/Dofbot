@@ -75,8 +75,12 @@ OBJ = {
     #   off (0, 18): 실측 2026-11-23 - 매트 (26, 215) 에 둔 병목을 잡을 때 정면으로 18 mm 못 미침 (원인 미확정, 아래 설명)
     #   profile: 실측 단면 [(높이, 반지름)] - 몸통 Ø43 (둘레 136) 을 78 까지, 어깨 78~93, 목 Ø25.5, 뚜껑 Ø28 (높이 125~140). 실측 2026-12-04.
     #   반듯한 원기둥(r 22.5 x 141)은 가까운 병에서 병목 부분이 실물보다 넓어 박스 좌우가 20~25 px 씩 어긋났다 (실제 영상).
+    #   reach / theta_gain (2026-12-07 실물, grasp_tune 로 마커 18·19 의 병목 측정, 잠정): off 18 을 더하고도 먼 줄(r≈265)에서 반경 방향 15~18 mm 모자라고
+    #   1번 축 회전이 병 중심보다 2~3° 안쪽(양쪽 모두)이었다. 높은 집기(z 112)에서는 바닥에서 맞춘 처짐 보정(dofbot_arm.CORR_R)이 모자라는 것으로 보고
+    #   실제 팔일 때만(grasp_point, ARM_CORR) 반경을 r0 밖에서 k 배만큼 더 뻗고 방향각을 (1+theta_gain) 배 한다. 큐브(낮은 집기) 측정이 모이면 공통 보정으로 옮길 것.
     "vita500":       dict(h=140, z=112, close=156, box="right", roll=0, safe=185, drop=160, ref="fit", r=21.5, r_top=14.0,
-                          off=(0, 18), profile=[(0, 21.5), (78, 21.5), (93, 12.75), (125, 12.75), (125, 14.0), (140, 14.0)]),
+                          off=(0, 18), reach=(217.0, 0.33), theta_gain=0.22,
+                          profile=[(0, 21.5), (78, 21.5), (93, 12.75), (125, 12.75), (125, 14.0), (140, 14.0)]),
     # 종이컵 (데모): 컵 중심에서 로봇 쪽으로 rim_r 만큼 간 윗테두리 벽을 손가락 하나는 안, 하나는 밖으로 집는다
     #   (림 Ø70 은 집게 최대 간격보다 넓음).  팀 contract 의 rim180: 서보5 180 (손가락이 팔 방향으로 닫힘), 서보6 180
     #   z 60 = 그리퍼 끝이 림(71 mm)보다 11 mm 아래 -> 쥐는 면이 벽 윗부분에 걸림.  컵이 끝 아래로 약 60 mm 매달리므로 safe 135
@@ -128,6 +132,11 @@ def apply_learned(path):
                                         "" if rr is None else "%.0f%% -> %.0f%%" % (rr * 100, sr * 100)))
     return [r[0] for r in rows]
 GRIP_OPEN = 4          # 집게 열림 (demo/wood_cube_demo 의 열림 4°, 6번은 0~180 전 구간 걸림 없음 확인됨)
+ARM_CORR = None        # 물체별 reach / theta_gain 보정 적용 여부. None = 실제 팔(Arm_Lib 연결)일 때만, True/False 로 강제 (가상 장면은 이상적인 팔이라 끈다)
+
+
+def arm_corr_on():
+    return bool(getattr(arm, "_arm", None) is not None) if ARM_CORR is None else bool(ARM_CORR)
 JOINT_STEP = 8.0       # 관절 보간 경유점의 최대 관절 변화 (deg)
 SEG_STEP = 8.0         # 직교 구간 경유점 간격 (mm)
 SPEED = 20.0           # deg/s (servo_ui 기본 20, 상한 30)
@@ -626,14 +635,30 @@ def grasp_point(x, y, spec):
     ox, oy = ox + OFFSET[0], oy + OFFSET[1]
     if ox or oy:
         x, y = x + oy, y - ox                                   # 매트 (X 오른쪽, Y 정면) -> 로봇 (x 정면, y 왼쪽)
-    r = spec.get("rim_r")
-    cands = [(x, y, "중심")]
-    if r:
-        d = math.hypot(x, y)
-        cands = [(x - r * x / d, y - r * y / d, "로봇 쪽 윗테두리"), (x + r * x / d, y + r * y / d, "먼 쪽 윗테두리")]
-    for gx, gy, label in cands:
-        if reachable(gx, gy, spec["z"], spec["safe"], spec["roll"]):
-            return gx, gy, label
+    fracs = [1.0]
+    if arm_corr_on() and (spec.get("reach") or spec.get("theta_gain")):     # 실제 팔의 높은 집기 보정 (2026-12-07, vita500 참고)
+        fracs = [1.0, 0.8, 0.6, 0.4, 0.2, 0.0]                              # 보정한 점이 작업 영역 밖이면 보정을 줄여 가며 닿는 점을 쓴다
+    x0, y0 = x, y
+    for frac in fracs:
+        x, y = x0, y0
+        if frac > 0 and fracs != [1.0]:
+            rr, th = math.hypot(x, y), math.atan2(y, x)
+            rk = spec.get("reach")
+            if rk:
+                rr += frac * max(0.0, float(rk[1]) * (rr - float(rk[0])))
+            th *= 1.0 + frac * float(spec.get("theta_gain") or 0.0)
+            x, y = rr * math.cos(th), rr * math.sin(th)
+        r = spec.get("rim_r")
+        cands = [(x, y, "중심")]
+        if r:
+            d = math.hypot(x, y)
+            cands = [(x - r * x / d, y - r * y / d, "로봇 쪽 윗테두리"), (x + r * x / d, y + r * y / d, "먼 쪽 윗테두리")]
+        for gx, gy, label in cands:
+            if reachable(gx, gy, spec["z"], spec["safe"], spec["roll"]):
+                if frac < 1.0:
+                    print("   [주의] %s 팔 보정을 %.0f%% 만 적용 (전부 적용하면 작업 영역 밖)" % (spec.get("name", ""), frac * 100))
+                    label += " (보정 %.0f%%)" % (frac * 100)
+                return gx, gy, label
     return None
 
 

@@ -563,6 +563,24 @@ def test_voice():
         check("음성: 녹음 중이 아닐 때 stop 은 VoiceError", True)
 
 
+def test_arm_corr(cfg):
+    """실제 팔 높은 집기 보정(pick_yolo ARM_CORR): 가상(끔)에서는 그대로, 켜면 비타500 집는 점이 먼 줄에서 바깥·옆으로 간다"""
+    P = C.load_pick()
+    spec = dict(P.OBJ["vita500"])
+    import math
+    x, y = 225.0, 45.0                                        # 먼 줄 안쪽 (마커 18 자리 r≈282 는 보정하면 작업 영역 300 을 넘어 None 이 된다)
+    P.ARM_CORR = False
+    g0 = P.grasp_point(x, y, spec)
+    P.ARM_CORR = True
+    g1 = P.grasp_point(x, y, spec)
+    P.ARM_CORR = None
+    r0, r1 = math.hypot(g0[0], g0[1]), math.hypot(g1[0], g1[1])
+    t0, t1 = math.degrees(math.atan2(g0[1], g0[0])), math.degrees(math.atan2(g1[1], g1[0]))
+    check("팔 보정: 끄면 off 만, 켜면 반경 +%.0f mm·방향각 x1.22" % (0.33 * (r0 - 217)), g0 and g1 and abs((r1 - r0) - 0.33 * (r0 - 217)) < 0.5 and abs(t1 / t0 - 1.22) < 0.01,
+          (r0, r1, t0, t1))
+    check("팔 보정: 가상 장면(Arm_Lib 없음)에서는 자동으로 꺼짐", P.arm_corr_on() is False)
+
+
 def test_grip_check(cfg):
     """집은 폭 검사 → 다시 잡기 (가상: 허용을 음수로 두어 첫 집기에서 반드시 다시 잡게 함) + 병 전용 놓침 판정 하한"""
     import sim_world
@@ -670,6 +688,7 @@ def main():
     test_relocate(cfg)
     test_drop_retry(cfg)
     test_grip_check(cfg)
+    test_arm_corr(cfg)
     test_voice()
     test_sim_agent(cfg, quick)
     print("\n%d/%d 통과" % (N_OK, N_ALL))

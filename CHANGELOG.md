@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-07
+- 추가(잠정): `calib/homography/pick_yolo.py` 실제 팔일 때만 쓰는 높은 집기 보정 `ARM_CORR`(물체별 `reach`·`theta_gain`). grasp_tune 실측(마커 18·19 의 비타500): off 18 을 더하고도 반경 15~18 mm 모자라고 1번 축 방향이 양쪽 모두 2~3° 안쪽 → vita500 에 `reach=(217, 0.33)`(r 217 밖에서 33 % 더 뻗음), `theta_gain=0.22`. 보정한 점이 작업 영역 밖이면 20 % 씩 줄여 닿는 점을 쓴다(마커 19 는 80 %). 가상 장면(Arm_Lib 없음)은 자동으로 끔. 큐브(낮은 집기) 측정이 모이면 공통 처짐 보정으로 옮길 것. selftest 98/98.
 - 추가: 음성 명령 받은편지함. `vla_agent/voice_input.py` `Inbox`(runs/voice_inbox.txt 의 새 줄을 base64/평문으로 읽음, 시작 때 파일 끝부터)·`--send`, `agent_ui.py` 가 1초마다 읽어 대화 칸에 넣음(`voice.auto_send` 면 바로 보냄, 팔이 바쁘면 다음에), `agent_config.json` `voice.inbox`·`inbox_path`. Windows 쪽 `voice_send.ps1`·`Start_VoiceSend.cmd`: 받아쓰기(Win + H)한 글을 ssh 로 base64 한 줄 붙임. 팀 배포본 DOFBOT_VoicePreview_Windows(v02 preview 용)의 "Windows 받아쓰기 → SSH" 구조만 가져와 Jetson 에 STT 없이 음성 명령을 받는다. 시험: Inbox 단위 시험 통과, `agent_ui --sim` 에서 `--send` 한 글이 대화 칸에 들어감, ssh 가 실행할 붙이기 명령을 로컬에서 모의. Windows 창·받아쓰기·실제 ssh 전송은 미시험.
 - 측정: `center_check.py --markers` 로 검출 중심 정확도 확인. 큐브를 마커 12·13, 비타500 을 18·19 가운데에 두고 프레임 5장 합침: 오차 큐브 (-0.1,-0.3)·(-0.7,-1.8), 병 (+0.6,-0.8)·(+0.3,-3.1) mm, 전체 평균 (0.0,-1.5). 검출 좌표는 3 mm 안으로 맞다. 앞서 본 병 +8/+9 mm 는 병을 마커 중심에서 벗어나 둔 것이 원인으로 보임(윗부분 잘림 잔차 23 px 경고도 같이 났음). 집는 점 오차는 팔 쪽(처짐·GRASP_BACK·기울기)에서 찾아야 한다.
 - 추가: `vla_agent/center_check.py` 검출 중심 좌표 점검 도구(카메라만). 에이전트와 같은 계산으로 얻은 매트 좌표를 칸 가운데·마커 중심(`--markers`, 정확히 아는 좌표)·지정 좌표(`--truth`)와 비교해 품목별·전체 오차를 낸다. 첫 측정(병 3개, 먼 줄): 칸 가운데 기준 dY 약 -10 mm 로 일정, dX -4~-19 mm. 실제 둔 자리가 불확실해 마커 중심에 두고 다시 재기로 함.
