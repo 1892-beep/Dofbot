@@ -102,6 +102,11 @@ def save_scene(store, classes, scene, session, boxes, plan_info=None, method_tag
                    scene_type=(plan_info or {}).get("scene_type", ""), file=os.path.relpath(store.image(session, scene), store.root),
                    label_file=os.path.relpath(store.label(session, scene), store.root),
                    captured_at="", blur="", planned_classes11="", label_method="", note="")
+    # 건너뛴(skipped) 뒤 다시 찍은 장면은 행의 file·label_file 이 비어 내보내기에서 빠진다 (S63_sc20, 2026-12-07). 비어 있으면 채운다
+    if not row.get("file"):
+        row["file"] = os.path.relpath(store.image(session, scene), store.root)
+    if not row.get("label_file"):
+        row["label_file"] = os.path.relpath(store.label(session, scene), store.root)
     row["n_boxes"] = str(len(clean))
     row["label_status"] = "ok"
     method = row.get("label_method", "") or ""
