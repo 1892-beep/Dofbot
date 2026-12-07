@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-08
+- 추가: `multiview/tablet/tablet_cam.py` 태블릿 정지 사진 수신(`/shot.jpg`, 요청당 1초 x 2번)과 바닥 마커로 매트 → 카메라 자세. 실물 태블릿: 수신 0.4초, 마커 24개·재투영 3.35 px, 없는 주소는 2.0초에 실패. `calib_tablet.py mat` 추가(체커보드 없이 바닥 마커 한 장으로 f·k1 추정)하고 그 결과를 `multiview/calib/tablet_calib.yaml` 에 임시 보정으로 저장(f 1551 px, k1 +0.032, 안 쓴 마커에서 4.2 px). 팔은 쓰지 않음.
 - 추가: `multiview/tablet/calib_tablet.py` 태블릿 카메라 내부 파라미터 보정(체커보드 9x6, `capture` 가 `/shot.jpg` 를 받아 멈춤·선명도·자리 차이를 보고 자동 저장, `solve` 가 `multiview/calib/tablet_calib.yaml` 저장). `solve` 는 팔 카메라의 기존 사진 32장으로 `camera_calib.yaml` 과 같은 값(fx 962.5, RMS 0.239 px)이 나오는 것을 확인. 태블릿 촬영은 미시험(체커보드 없이 연결·미검출 경로만 확인).
 - 추가: `multiview/tablet/focus_auto.py` 태블릿(IP Webcam) 초점을 바닥 마커로 잰 거리에 맞춤(초점 값 = 1000 / 거리 mm, `--set` 이 있어야 설정 변경, `--sweep` 선명도 훑기). 실물 태블릿으로 확인: 거리 400 mm → 2.5, 전체 화면 선명도 최적 2.4~2.8 과 일치. 팔은 쓰지 않음. `multiview/README.md` 에 태블릿 연결 확인 결과 기록.
 - 추가: `vla_agent/sim_l4.py` L4 다단계 명령(R3·R4) 상황 시뮬레이션. 장면 3~6개(같은 종류 둘까지)에 짝·개수·묶음·먼저/그다음·~만 빼고·있으면/없으면·하나만+나머지 그대로·전부·그 밖의 것 문형을 만들어 규칙 파서 → 검증기(400/400, 안내문 예시 8문장 두 장면 13/13)와 가상 팔 실행(8건 중 7건, 1건은 생성기가 컵·건전지를 4 mm 간격으로 붙여 놓아 집게 열 공간 없음으로 건너뛴 정상 판단).

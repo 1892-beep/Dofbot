@@ -11,6 +11,9 @@
        저장 폴더: multiview/runs/tablet_calib/<시각>/ (git 제외)
   2) 계산:  python3 calib_tablet.py solve [폴더] --square_x 19.4 --square_y 19.1
        결과: multiview/calib/tablet_calib.yaml (calib/camera_calib.yaml 과 같은 형식 + 초점 값)
+  임시) 체커보드 없이:  python3 calib_tablet.py mat 192.168.219.103
+       지금 보이는 바닥 마커(매트 좌표를 아는 것) 한 장으로 초점거리와 왜곡 1항만 추정한다(주점 = 화면 중앙, 가로·세로 초점거리 같음).
+       평면 한 장이라 초점거리와 카메라 위치 오차가 섞인다. 바닥에서는 맞아도 높이가 있는 곳에서 어긋날 수 있으므로 임시로만 쓴다.
   3) 확인:  python3 focus_auto.py 192.168.219.103 --calib ../calib/tablet_calib.yaml   (매트 마커 재투영 오차)
 """
 from __future__ import print_function
@@ -180,9 +183,61 @@ def cmd_solve(args):
     fs = cv2.FileStorage(out, cv2.FILE_STORAGE_WRITE)
     fs.write("width", w); fs.write("height", h); fs.write("K", K); fs.write("dist", dist)
     fs.write("rms_px", rms); fs.write("n_images", len(used)); fs.write("square_x_mm", sx); fs.write("square_y_mm", sy)
+    fs.write("method", "checkerboard 9x6")
     fs.write("focus_distance", str(st.get("focus_distance", ""))); fs.write("date", time.strftime("%Y-%m-%d"))
     fs.release()
     print("저장: %s (초점 값 %s 에서 유효)" % (out, st.get("focus_distance", "?")))
+
+
+def cmd_mat(args):
+    sys.path.insert(0, os.path.join(os.path.dirname(ROOT), "motion_stereo"))
+    import jetson_adapter as JA
+    import motion_stereo as ms
+    base = "http://%s:%d" % (args.ip, args.port)
+    get = lambda p: urllib.request.urlopen(base + p, timeout=5).read()
+    cur = json.loads(get("/status.json").decode())["curvals"]
+    _, mm = JA.load_defaults()
+    get("/shot.jpg"); time.sleep(0.2)
+    img = cv2.imdecode(np.frombuffer(get("/shot.jpg"), np.uint8), cv2.IMREAD_COLOR)
+    h, w = img.shape[:2]
+    corners, ids = ms.detect_markers(img)
+    use = [(int(i), np.asarray(c, np.float32).reshape(4, 2)) for c, i in zip(corners, np.asarray(ids).ravel()) if int(i) in mm]
+    print("태블릿: 해상도 %dx%d, 초점 모드 %s, 초점 값 %s | 지도에 있는 마커 %d개" % (w, h, cur.get("focusmode"), cur.get("focus_distance"), len(use)))
+    if len(use) < args.min_markers:
+        sys.exit("마커가 %d개 미만입니다. 한 장으로 추정하기에 모자랍니다." % args.min_markers)
+
+    def pack(sel):
+        return (np.concatenate([np.asarray(mm[i], np.float32).reshape(4, 3) for i, _ in sel]).astype(np.float32),
+                np.concatenate([c for _, c in sel]).astype(np.float32))
+
+    K0 = np.array([[1500.0 * w / 1920.0, 0, w / 2.0], [0, 1500.0 * w / 1920.0, h / 2.0], [0, 0, 1]])
+    flags = (cv2.CALIB_USE_INTRINSIC_GUESS | cv2.CALIB_FIX_ASPECT_RATIO | cv2.CALIB_FIX_PRINCIPAL_POINT | cv2.CALIB_ZERO_TANGENT_DIST
+             | cv2.CALIB_FIX_K2 | cv2.CALIB_FIX_K3)
+    o, p = pack(use)
+    rms, K, dist, rv, tv = cv2.calibrateCamera([o], [p], (w, h), K0.copy(), np.zeros(5), flags=flags)
+    e = np.linalg.norm(cv2.projectPoints(o, rv[0], tv[0], K, dist)[0].reshape(-1, 2) - p, axis=1)
+    held = []
+    for par in (0, 1):                                       # 마커 절반으로 맞추고 나머지에서 오차
+        tr, te = [u for k, u in enumerate(use) if k % 2 == par], [u for k, u in enumerate(use) if k % 2 != par]
+        ot, pt = pack(tr); oe, pe = pack(te)
+        _, K2, d2, r2, t2 = cv2.calibrateCamera([ot], [pt], (w, h), K0.copy(), np.zeros(5), flags=flags)
+        held.append(float(np.linalg.norm(cv2.projectPoints(oe, r2[0], t2[0], K2, d2)[0].reshape(-1, 2) - pe, axis=1).mean()))
+    C = -cv2.Rodrigues(rv[0])[0].T.dot(tv[0]).ravel()
+    print("  f=%.1f px, k1=%+.4f | 재투영 평균 %.2f 최대 %.2f px | 안 쓴 마커에서 %.2f px | 카메라 위치 매트 X %.0f, Y %.0f, 높이 %.0f mm"
+          % (K[0, 0], dist.ravel()[0], e.mean(), e.max(), np.mean(held), C[0], C[1], C[2]))
+    if args.dry:
+        print("--dry: 저장하지 않음")
+        return
+    out = args.out or OUT_YAML
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    fs = cv2.FileStorage(out, cv2.FILE_STORAGE_WRITE)
+    fs.write("width", w); fs.write("height", h); fs.write("K", K); fs.write("dist", dist)
+    fs.write("rms_px", float(e.mean())); fs.write("n_images", 1)
+    fs.write("method", "provisional: one frame of floor markers, f + k1 only, principal point = image center")
+    fs.write("n_markers", len(use)); fs.write("held_out_px", float(np.mean(held)))
+    fs.write("focus_distance", str(cur.get("focus_distance", ""))); fs.write("date", time.strftime("%Y-%m-%d"))
+    fs.release()
+    print("저장(임시): %s" % out)
 
 
 def main():
@@ -199,8 +254,13 @@ def main():
     p.add_argument("dir", nargs="?", default=None)
     p.add_argument("--square", type=float, default=25.0); p.add_argument("--square_x", type=float, default=None); p.add_argument("--square_y", type=float, default=None)
     p.add_argument("--k3", action="store_true"); p.add_argument("--out", default=None); p.add_argument("--dry", action="store_true")
+    p = sub.add_parser("mat")
+    p.add_argument("ip"); p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--min_markers", type=int, default=8); p.add_argument("--out", default=None); p.add_argument("--dry", action="store_true")
     args = ap.parse_args()
-    if args.cmd == "capture":
+    if args.cmd == "mat":
+        cmd_mat(args)
+    elif args.cmd == "capture":
         cmd_capture(args)
     elif args.cmd == "solve":
         cmd_solve(args)

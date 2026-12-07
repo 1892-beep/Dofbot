@@ -1,0 +1,22 @@
+%YAML:1.0
+---
+width: 1920
+height: 1080
+K: !!opencv-matrix
+   rows: 3
+   cols: 3
+   dt: d
+   data: [ 1.5513565055715442e+03, 0., 960., 0., 1.5513565055715442e+03,
+       540., 0., 0., 1. ]
+dist: !!opencv-matrix
+   rows: 5
+   cols: 1
+   dt: d
+   data: [ 3.1968704625858289e-02, 0., 0., 0., 0. ]
+rms_px: 3.3534004688262939e+00
+n_images: 1
+method: "provisional: one frame of floor markers, f + k1 only, principal point = image center"
+n_markers: 24
+held_out_px: 4.1801030635833740e+00
+focus_distance: "2.50"
+date: "2026-12-08"

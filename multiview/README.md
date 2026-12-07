@@ -1,7 +1,7 @@
 # multiview — 2안: 태블릿 멀티뷰 점군 · 노트북 처리 · 관측 갱신 정책 (2026-12-08, 폴더만)
 
 1안(`vla_agent`, 대회용 Jetson 단독 경로) 옆에 따로 두는 실험 경로다. 근거 문서: `태블릿_멀티뷰_점군_작업지시.md`(2026-12-07).
-코드는 `tablet/focus_auto.py`(초점), `tablet/calib_tablet.py`(내부 파라미터 보정)뿐이다(2026-12-08). 나머지는 폴더 구조와 규칙만 정해 두었다.
+코드는 `tablet/` 의 `tablet_cam.py`(수신·자세), `focus_auto.py`(초점), `calib_tablet.py`(내부 파라미터 보정)뿐이다(2026-12-08). 나머지는 폴더 구조와 규칙만 정해 두었다.
 
 ## 규칙
 
@@ -38,4 +38,7 @@
 - 거치: 매트 뒤(실측 추정 X 9, Y 578, 높이 197 mm, 작업 영역 가운데까지 400 mm)에서 마커 24개가 보였다(보정 전 근사 재투영 3.8 px).
   매트에 바짝 붙이면(Y 350) 마커가 3~5개로 줄어든다.
 - Jetson 에는 curl 이 없다. 확인은 Python urllib 로 한다.
-- 내부 파라미터 보정: `tablet/calib_tablet.py capture <IP>` → `solve` → `calib/tablet_calib.yaml`(사용법은 파일 머리말). 초점 값이 바뀌면 다시 한다. **아직 촬영하지 않았다.**
+- 내부 파라미터 보정: `tablet/calib_tablet.py capture <IP>` → `solve` → `calib/tablet_calib.yaml`(사용법은 파일 머리말). 초점 값이 바뀌면 다시 한다. **체커보드 촬영은 아직 하지 않았다.**
+  지금 `calib/tablet_calib.yaml` 은 `calib_tablet.py mat <IP>` 로 만든 **임시 값**이다(바닥 마커 24개 한 장, f 1551 px·k1 +0.032, 주점 = 화면 중앙, 재투영 3.4 px·안 쓴 마커에서 4.2 px). 렌즈 왜곡은 작았다.
+  평면 한 장이라 초점거리와 카메라 위치 오차가 섞이므로, 높이가 있는 곳에서 어긋나면 체커보드로 다시 한다.
+- 수신: `tablet/tablet_cam.py`(`TabletCam.grab()`·`pose()`). 단독 실행하면 `runs/tablet_<시각>/frame.jpg` + `frame.json`(매트 → 카메라 자세, 보정, 앱 설정)을 남긴다. 태블릿이 꺼져 있으면 2초 안에 실패를 알린다.
