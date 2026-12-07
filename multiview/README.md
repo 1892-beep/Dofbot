@@ -89,3 +89,10 @@
   Small 518: 1.52초 / Small 406: 0.84초(이 장면에서는 치수 유지) / Small 322: 0.46초 / 266: 사용 불가.
   서버 기본을 Base·406 으로 정했다(`server.py --size`). Small 은 다른 장면에서 병 윤곽이 부푼 적이 있어 빠른 대안으로만 둔다.
   서버를 Base·406 으로 다시 띄운 뒤 실측(같은 묶음, 3회): 왕복 3.2~3.5초(추론 2.6~2.8초, 서버 전체 3.1~3.3초). 병 뒤 건전지는 3회 모두 가림으로 판정, 나머지 치수는 518 때와 1 mm 안.
+
+## 웹 뷰어 (점군을 눈으로 확인)
+
+- `web/make_scene.py <결과 폴더…> --label "…"`: `depth_points_<꼬리표>.ply`·`depth_summary`·`frame.json`·사진을 `web/data/`(git 제외)의 `scene_<key>.json` + `index.json` 으로 묶는다. Jetson 에서 실행(Python 3.6).
+- `web/index.html`: WebGL 점군 뷰어. 장면 선택, 시점(팔 쪽·태블릿 쪽·위·옆), 사진 색/높이 색, 바닥 숨기기, 물체별 치수 표. 작업 영역·팔 카메라 검출 위치·태블릿 위치·매트 마커를 함께 그린다.
+- 게시는 Claude 가 `index.html` 과 `data/` 를 아티팩트에 올린다(자동 아님). 페이지: https://claude.ai/artifact/25FqGakDbhTyWJfvwCBhd6 (2026-12-08, 장면 3개: tablet_034622, tablet_040802, pair_042726 의 base 점군).
+- 점군은 태블릿 한 장의 깊이라 태블릿이 본 면(팔 카메라 기준 뒷면)만 있다. `pair_043439` 는 모델 출력(npy)을 저장하지 않아 점군이 없다.

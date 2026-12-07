@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOFBOT 태블릿 점군 뷰어</title>
+<meta name="claude:search" content="로봇팔 작업 매트를 태블릿 한 장으로 찍어 만든 3차원 점군을 돌려 보는 뷰어. 장면을 고르고, 끌어서 회전하고, 팔 쪽·태블릿 쪽·위·옆 시점으로 바꿔 물체의 뒷면 형상과 잰 치수를 확인한다. 점군 뷰어, point cloud viewer, 단안 깊이, 매트 좌표 mm.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* 배치: 왼쪽 큰 3D 화면(위에 조작 줄) + 오른쪽 정보 열. 좁으면 한 열로 쌓는다. */
+:root{
+  --bg:#eef0f3; --panel:#fbfcfd; --stage:#dfe3e8; --fg:#182028; --muted:#5a6673; --line:#cdd3da;
+  --accent:#1f5fbf; --accent-soft:#dbe7f8; --warn:#a8530a; --warn-soft:#f8e8d4;
+  --grid:#b4bcc6; --work:#1f5fbf; --det:#c2410c; --cam:#0f766e; --marker:#39424d;
+  --font:"IBM Plex Sans KR",system-ui,"Segoe UI","Noto Sans KR",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#12161b; --panel:#1a2027; --stage:#0d1014; --fg:#e4e8ed; --muted:#93a0ae; --line:#2e3742;
+  --accent:#7fb0f5; --accent-soft:#1d3050; --warn:#f0a35a; --warn-soft:#3a2a17;
+  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#12161b; --panel:#1a2027; --stage:#0d1014; --fg:#e4e8ed; --muted:#93a0ae; --line:#2e3742;
+  --accent:#7fb0f5; --accent-soft:#1d3050; --warn:#f0a35a; --warn-soft:#3a2a17;
+  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; color-scheme:dark }
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:15px;line-height:1.5;padding:16px}
+header{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;margin-bottom:12px}
+h1{font-size:1.2rem;font-weight:600;margin:0;text-wrap:balance}
+.sub{color:var(--muted);font-size:.88rem;margin:0}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}
+@media (max-width:920px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.stage{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);font-size:.86rem}
+.bar label{color:var(--muted);display:flex;align-items:center;gap:6px}
+select,button{font:inherit}
+select{padding:5px 8px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--fg);max-width:100%}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.seg button{font-size:.86rem;padding:5px 10px;border:1px solid var(--line);background:transparent;color:var(--fg);border-radius:4px;cursor:pointer}
+.seg button:hover{border-color:var(--accent)}
+.seg button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type=range]{width:110px;accent-color:var(--accent)}
+input[type=checkbox]{accent-color:var(--accent)}
+.box{position:relative;background:var(--stage)}
+.box canvas{display:block;width:100%;height:100%;position:absolute;left:0;top:0}
+#gl{touch-action:none;cursor:grab}
+#ov{pointer-events:none}
+.msg{position:absolute;left:12px;top:10px;font-size:.85rem;color:var(--muted);background:var(--panel);padding:4px 8px;border-radius:4px;border:1px solid var(--line)}
+.hint{font-size:.8rem;color:var(--muted);padding:8px 12px;border-top:1px solid var(--line);margin:0}
+.keys{display:flex;flex-wrap:wrap;gap:4px 14px;padding:8px 12px;font-size:.8rem;color:var(--muted);border-top:1px solid var(--line)}
+.keys span::before{content:"";display:inline-block;width:14px;height:3px;margin-right:6px;vertical-align:middle;background:var(--k)}
+.panel{min-width:0;display:flex;flex-direction:column;gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.card h2{font-size:.92rem;margin:0 0 8px;font-weight:600}
+.card p{margin:0 0 6px;font-size:.86rem}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:.85rem;margin:0}
+.kv dt{color:var(--muted)}.kv dd{margin:0;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.82rem}
+th,td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500;white-space:nowrap}
+td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+td small{color:var(--muted)}
+tr.hf td{border-bottom:0}
+tr.fr td{padding-top:0}
+.flag{display:inline-block;padding:1px 6px;border-radius:3px;background:var(--warn-soft);color:var(--warn);font-size:.78rem}
+.photos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.photos figure{margin:0}
+.photos img{max-width:100%;display:block;border-radius:4px;border:1px solid var(--line)}
+.photos figcaption{font-size:.78rem;color:var(--muted);margin-top:3px}
+.note{font-size:.8rem;color:var(--muted);margin:8px 0 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>DOFBOT 태블릿 점군 뷰어</h1>
+  <p class="sub" id="sub">장면 목록을 읽는 중</p>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <div class="bar">
+      <label for="scene">장면 <select id="scene"></select></label>
+      <div class="seg" id="views" role="group" aria-label="시점">
+        <button data-v="arm" aria-pressed="true">팔 쪽에서</button>
+        <button data-v="tablet" aria-pressed="false">태블릿 쪽에서</button>
+        <button data-v="top" aria-pressed="false">위에서</button>
+        <button data-v="side" aria-pressed="false">옆에서</button>
+      </div>
+      <div class="seg" id="colors" role="group" aria-label="점 색">
+        <button data-c="0" aria-pressed="true">사진 색</button>
+        <button data-c="1" aria-pressed="false">높이 색</button>
+      </div>
+      <label for="psize">점 크기 <input type="range" id="psize" min="1" max="6" step="0.5" value="2.5"></label>
+      <label for="floor"><input type="checkbox" id="floor"> 바닥 숨기기 (6 mm 아래)</label>
+      <label for="labels"><input type="checkbox" id="labels" checked> 치수 표시</label>
+    </div>
+    <div class="box" id="box">
+      <canvas id="gl"></canvas><canvas id="ov"></canvas>
+      <div class="msg" id="msg">읽는 중</div>
+    </div>
+    <div class="keys">
+      <span style="--k:var(--work)">작업 영역 (X ±150, Y 150~300)</span>
+      <span style="--k:var(--det)">팔 카메라 검출 위치</span>
+      <span style="--k:var(--cam)">태블릿 카메라</span>
+      <span style="--k:var(--marker)">매트 마커 (굵은 것은 태블릿이 본 마커)</span>
+    </div>
+    <p class="hint">끌어서 회전, 휠·두 손가락으로 확대, Shift+끌기 또는 오른쪽 단추로 이동. 좌표는 매트 기준 mm (원점 로봇 베이스, X 오른쪽, Y 정면, Z 위). 눈금 간격 50 mm.</p>
+  </div>
+  <div class="panel">
+    <div class="card"><h2>이 점군을 읽는 법</h2>
+      <p>태블릿 사진 한 장의 깊이 추정으로 만든 점군입니다. 태블릿이 본 면만 있어서, 팔 쪽에서 보면 물체가 껍질처럼 보이고 뒤는 비어 있습니다.</p>
+      <p>태블릿은 팔 맞은편(Y 583 mm)에 있으므로 이 면이 팔 카메라가 못 보는 뒷면입니다.</p>
+      <p class="note" id="scnote"></p></div>
+    <div class="card"><h2>촬영 조건</h2><dl class="kv" id="meta"></dl></div>
+    <div class="card"><h2>물체별 측정</h2><div class="tw"><table id="objs"></table></div>
+      <p class="note">높이는 깊이 점 / 윤곽 두 방식, 폭은 윤곽의 아래·가운데·위. 괄호는 품목의 기준 치수.</p></div>
+    <div class="card"><h2>원본 사진</h2><div class="photos" id="photos"></div></div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const rgbOf = n => { const c = document.createElement("canvas").getContext("2d"); c.fillStyle = css(n); const h = c.fillStyle; return [1,3,5].map(i => parseInt(h.substr(i,2),16)); };
+const NAMES = { vita500:"비타500", paper_cup:"종이컵", wood_cube:"원목 큐브", battery:"건전지", eraser:"지우개", pingpong_ball:"탁구공" };
+const gl = $("gl").getContext("webgl", { antialias:true }), ov = $("ov"), o2 = ov.getContext("2d"), box = $("box");
+let S = null, nPts = 0, nLine = 0, nLineA = 0, cache = {}, INDEX = [];
+let cam = { az:0, el:0.5, dist:620, t:[0,225,30] }, colorMode = 0;
+
+function b64(s, T){ const bin = atob(s), u = new Uint8Array(bin.length); for (let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return new T(u.buffer); }
+
+// ---------- WebGL
+let prog, bufP, bufC, bufLP, bufLC, loc = {};
+function initGL(){
+  if (!gl) { $("msg").textContent = "이 브라우저는 WebGL 을 쓸 수 없어 점군을 그릴 수 없습니다."; return false; }
+  const vs = "attribute vec3 p;attribute vec3 c;uniform mat4 m;uniform float ps,cut,mode;varying vec3 v;" +
+    "vec3 ramp(float t){vec3 a=vec3(.23,.18,.42),b=vec3(.18,.44,.62),d=vec3(.18,.66,.54),e=vec3(.66,.84,.29),f=vec3(.96,.89,.29);" +
+    "t=clamp(t,0.,1.)*4.;return t<1.?mix(a,b,t):t<2.?mix(b,d,t-1.):t<3.?mix(d,e,t-2.):mix(e,f,t-3.);}" +
+    "void main(){gl_Position=m*vec4(p,1.);if(p.z<cut)gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=ps;v=mode>.5?ramp(p.z/150.):c;}";
+  const fs = "precision mediump float;varying vec3 v;void main(){gl_FragColor=vec4(v,1.);}";
+  const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); return x; };
+  prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { $("msg").textContent = "그리기 준비에 실패했습니다: " + gl.getProgramInfoLog(prog); return false; }
+  gl.useProgram(prog);
+  ["m","ps","cut","mode"].forEach(k => loc[k] = gl.getUniformLocation(prog, k));
+  loc.p = gl.getAttribLocation(prog, "p"); loc.c = gl.getAttribLocation(prog, "c");
+  gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.c);
+  bufP = gl.createBuffer(); bufC = gl.createBuffer(); bufLP = gl.createBuffer(); bufLC = gl.createBuffer();
+  gl.enable(gl.DEPTH_TEST);
+  return true;
+}
+
+// ---------- 행렬 (열 우선)
+function mul(a, b){ const o = new Float32Array(16); for (let c=0;c<4;c++) for (let r=0;r<4;r++){ let s=0; for (let k=0;k<4;k++) s += a[k*4+r]*b[c*4+k]; o[c*4+r]=s; } return o; }
+function eye(){ const ce = Math.cos(cam.el), se = Math.sin(cam.el); return [cam.t[0] + cam.dist*ce*Math.sin(cam.az), cam.t[1] - cam.dist*ce*Math.cos(cam.az), cam.t[2] + cam.dist*se]; }
+function basis(){ const e = eye(), n = v => { const l = Math.hypot(v[0],v[1],v[2]); return [v[0]/l,v[1]/l,v[2]/l]; };
+  const f = n([cam.t[0]-e[0], cam.t[1]-e[1], cam.t[2]-e[2]]), r = n([f[1], -f[0], 0]), u = [r[1]*f[2]-r[2]*f[1], r[2]*f[0]-r[0]*f[2], r[0]*f[1]-r[1]*f[0]]; return { e, f, r, u }; }
+function matrix(){ const { e, f, r, u } = basis(), W = ov.width, H = ov.height;
+  const view = new Float32Array([r[0],u[0],-f[0],0, r[1],u[1],-f[1],0, r[2],u[2],-f[2],0, -(r[0]*e[0]+r[1]*e[1]+r[2]*e[2]), -(u[0]*e[0]+u[1]*e[1]+u[2]*e[2]), (f[0]*e[0]+f[1]*e[1]+f[2]*e[2]), 1]);
+  const fo = 1/Math.tan(0.35), nr = 20, fr = 4000;
+  const P = new Float32Array([fo/(W/H),0,0,0, 0,fo,0,0, 0,0,(fr+nr)/(nr-fr),-1, 0,0,2*fr*nr/(nr-fr),0]);
+  return mul(P, view); }
+function screen(M, x, y, z){ const w = M[3]*x+M[7]*y+M[11]*z+M[15]; if (w <= 1) return null;
+  return [(( M[0]*x+M[4]*y+M[8]*z+M[12])/w*0.5+0.5)*ov.width, (0.5-(M[1]*x+M[5]*y+M[9]*z+M[13])/w*0.5)*ov.height]; }
+
+// ---------- 선 (바닥 눈금, 작업 영역, 마커, 검출 위치, 태블릿)
+function buildLines(){
+  const P = [], C = [], col = { grid:rgbOf("--grid"), work:rgbOf("--work"), det:rgbOf("--det"), cam:rgbOf("--cam"), mk:rgbOf("--marker"), fg:rgbOf("--fg") };
+  const L = (a, b, c) => { P.push(a[0],a[1],a[2], b[0],b[1],b[2]); C.push(c[0],c[1],c[2], c[0],c[1],c[2]); };
+  const loop = (pts, c) => pts.forEach((p, i) => L(p, pts[(i+1)%pts.length], c));
+  for (let x=-250; x<=250; x+=50) L([x,50,0],[x,600,0],col.grid);
+  for (let y=50; y<=600; y+=50) L([-250,y,0],[250,y,0],col.grid);
+  L([0,0,0],[0,50,0],col.fg); L([-12,0,0],[12,0,0],col.fg);
+  Object.values(S.markers || {}).forEach(m => { const q = m.c.map(p => [p[0],p[1],.4]); loop(q, col.mk);
+    if (m.seen) { L(q[0],q[2],col.mk); L(q[1],q[3],col.mk); } });
+  nLineA = P.length / 3;
+  loop([[-150,150,.5],[150,150,.5],[150,300,.5],[-150,300,.5]], col.work);
+  loop([[-151,149,.5],[151,149,.5],[151,301,.5],[-151,301,.5]], col.work);
+  (S.detections || []).forEach(d => { if (!d.mat) return; const pts = []; for (let i=0;i<24;i++) pts.push([d.mat[0]+14*Math.cos(i/24*6.283), d.mat[1]+14*Math.sin(i/24*6.283), .8]);
+    loop(pts, col.det); L([d.mat[0]-6,d.mat[1],.8],[d.mat[0]+6,d.mat[1],.8],col.det); L([d.mat[0],d.mat[1]-6,.8],[d.mat[0],d.mat[1]+6,.8],col.det); });
+  const c0 = S.cam.center, k = S.cam.corners; loop(k, col.cam); k.forEach(p => L(c0, p, col.cam)); L(c0, [c0[0],c0[1],0], col.cam);
+  nLine = P.length / 3;
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufLP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufLC); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(C), gl.STATIC_DRAW);
+}
+
+function draw(){
+  if (!S) return;
+  const st = rgbOf("--stage"), M = matrix(), dpr = ov.width / box.clientWidth;
+  gl.viewport(0, 0, ov.width, ov.height); gl.clearColor(st[0]/255, st[1]/255, st[2]/255, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(loc.m, false, M);
+  const bind = (bp, bc) => { gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0); gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.vertexAttribPointer(loc.c, 3, gl.UNSIGNED_BYTE, true, 0, 0); };
+  bind(bufLP, bufLC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6); gl.uniform1f(loc.ps, 1); gl.drawArrays(gl.LINES, 0, nLineA);
+  bind(bufP, bufC); gl.uniform1f(loc.mode, colorMode); gl.uniform1f(loc.cut, $("floor").checked ? 6 : -1e6);
+  gl.uniform1f(loc.ps, Math.max(1, +$("psize").value * dpr * 620 / cam.dist)); gl.drawArrays(gl.POINTS, 0, nPts);
+  bind(bufLP, bufLC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6); gl.disable(gl.DEPTH_TEST); gl.drawArrays(gl.LINES, nLineA, nLine - nLineA); gl.enable(gl.DEPTH_TEST);
+
+  o2.clearRect(0, 0, ov.width, ov.height);
+  const fg = css("--fg"), muted = css("--muted"), panel = css("--panel"), warn = css("--warn"), camc = css("--cam");
+  const text = (p, s, c, bold) => { if (!p) return; o2.font = (bold ? "600 " : "") + Math.round(12*dpr) + "px " + css("--font"); const w = o2.measureText(s).width;
+    o2.globalAlpha = .85; o2.fillStyle = panel; o2.fillRect(p[0]-w/2-4*dpr, p[1]-15*dpr, w+8*dpr, 19*dpr); o2.globalAlpha = 1; o2.fillStyle = c; o2.fillText(s, p[0]-w/2, p[1]); };
+  o2.font = Math.round(11*dpr) + "px " + css("--mono"); o2.fillStyle = muted;
+  for (let x=-200; x<=200; x+=100) { const p = screen(M, x, 42, 0); if (p) o2.fillText("X " + x, p[0]-14*dpr, p[1]+4*dpr); }
+  for (let y=100; y<=600; y+=100) { const p = screen(M, 258, y, 0); if (p) o2.fillText("Y " + y, p[0], p[1]+4*dpr); }
+  text(screen(M, S.cam.center[0], S.cam.center[1], S.cam.center[2]+18), "태블릿", camc, true);
+  text(screen(M, 0, -6, 0), "로봇 베이스 (0, 0)", muted);
+  if ($("labels").checked) S.objects.forEach(o => {
+    const name = NAMES[o.cls] || (o.id || "").replace(/^unassigned_\d+$/, "검출에 없는 덩어리");
+    if (!o.base_xy) { if (o.det_xy) text(screen(M, o.det_xy[0], o.det_xy[1], 30), name + " · 가려 못 잼", warn, true); return; }
+    const h = o.height_depth_mm || o.height_outline_mm || 0, w = o.width_mm && o.width_mm.low;
+    text(screen(M, o.base_xy[0], o.base_xy[1], h + 14), name + " · 높이 " + Math.round(h) + (w != null ? " · 폭 " + Math.round(w) : ""), fg, true); });
+}
+
+// ---------- 정보 열
+function fillPanel(entry){
+  const m = S.meta, f = (v, d) => v == null ? "-" : (+v).toFixed(d == null ? 0 : d);
+  $("sub").textContent = m.time + " · " + m.folder;
+  $("scnote").textContent = entry.note || "";
+  $("meta").innerHTML = [["점 개수", m.points.toLocaleString() + " (바닥 위 10 mm 넘는 점 " + m.above_10mm.toLocaleString() + ")"],
+    ["바닥 높이 오차", "중앙값 " + f(m.floor_median_mm,1) + " mm, 90 % " + f(m.floor_p90_mm,1) + " mm"],
+    ["태블릿 위치", "(" + S.cam.center.map(v => v.toFixed(0)).join(", ") + ") mm"],
+    ["태블릿이 본 마커", m.tablet_markers + "개 (재투영 " + m.reproj_px + " px)"],
+    ["팔 카메라 검출", m.arm_detections + "개"], ["경계 필터", m.edge == null ? "-" : (m.edge*100).toFixed(0) + " %"]]
+    .map(([k, v]) => "<dt>" + k + "</dt><dd>" + v + "</dd>").join("");
+  const rows = S.objects.map(o => { const e = o.expected || {}, name = NAMES[o.cls] || "검출에 없는 덩어리";
+    const fl = (o.flags || []).map(x => '<span class="flag">' + x + "</span>").join(" "), flags = fl ? '<tr class="fr"><td colspan=4>' + fl + "</td></tr>" : "";
+    if (!o.base_xy) return '<tr' + (fl ? ' class="hf"' : '') + '><td>' + name + "<br><small>" + (o.id || "") + "</small></td><td class=num colspan=3>-</td></tr>" + flags;
+    const w = o.width_mm || {};
+    return '<tr' + (fl ? ' class="hf"' : '') + '><td>' + name + "<br><small>" + (o.id || "") + '</small></td><td class=num>' + f(o.base_xy[0]) + ", " + f(o.base_xy[1]) + "</td><td class=num>" + f(o.height_depth_mm) + " / " + f(o.height_outline_mm) +
+      (e.height_mm != null ? "<br><small>(" + f(e.height_mm) + ")</small>" : "") + "</td><td class=num>" + f(w.low) + "·" + f(w.mid) + "·" + f(w.top) + (e.width_low_mm != null ? "<br><small>(아래 " + f(e.width_low_mm) + ")</small>" : "") + "</td></tr>" + flags; });
+  $("objs").innerHTML = "<tr><th>물체</th><th>밑점 X, Y</th><th>높이 mm</th><th>폭 mm</th></tr>" + (rows.join("") || "<tr><td colspan=4>물체 없음</td></tr>");
+  $("photos").innerHTML = [["tablet","태블릿 사진"],["arm","팔 카메라 사진"]].filter(([k]) => S.photos && S.photos[k])
+    .map(([k, t]) => '<figure><img src="' + S.photos[k] + '" alt="' + t + '"><figcaption>' + t + "</figcaption></figure>").join("") || '<p class="note">사진 없음</p>';
+}
+
+function show(entry){
+  $("msg").hidden = false; $("msg").textContent = "점군을 읽는 중 (" + entry.label + ")";
+  const use = sc => { S = sc; const c = sc.cloud, q = b64(c.xyz, Int16Array), f = new Float32Array(q.length); for (let i=0;i<q.length;i++) f[i] = q[i]*c.scale;
+    nPts = c.n; gl.bindBuffer(gl.ARRAY_BUFFER, bufP); gl.bufferData(gl.ARRAY_BUFFER, f, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufC); gl.bufferData(gl.ARRAY_BUFFER, b64(c.rgb, Uint8Array), gl.STATIC_DRAW);
+    buildLines(); fillPanel(entry); $("msg").hidden = true; draw(); };
+  if (cache[entry.key]) return use(cache[entry.key]);
+  fetch("data/" + entry.file).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(sc => { cache[entry.key] = sc; if ($("scene").value === entry.key) use(sc); })
+    .catch(e => { $("msg").textContent = "장면 파일을 읽지 못했습니다 (" + entry.file + ", " + e.message + "). 페이지를 새로 고쳐 보세요."; });
+}
+
+// ---------- 조작
+const VIEWS = { arm:[0,0.5,620,[0,225,30]], tablet:[Math.PI,0.32,560,[0,225,40]], top:[0,1.55,760,[0,250,0]], side:[Math.PI/2,0.12,620,[0,225,50]] };
+function setView(k){ const v = VIEWS[k]; cam = { az:v[0], el:v[1], dist:v[2], t:v[3].slice() }; [...$("views").children].forEach(b => b.setAttribute("aria-pressed", b.dataset.v === k)); draw(); }
+$("views").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setView(b.dataset.v); });
+$("colors").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; colorMode = +b.dataset.c; [...$("colors").children].forEach(x => x.setAttribute("aria-pressed", x === b)); draw(); });
+["psize","floor","labels"].forEach(id => $(id).addEventListener("input", draw));
+$("scene").addEventListener("change", () => show(INDEX.find(e => e.key === $("scene").value)));
+const ptr = new Map(); let pinch = 0;
+const cvs = $("gl");
+cvs.addEventListener("contextmenu", e => e.preventDefault());
+cvs.addEventListener("pointerdown", e => { ptr.set(e.pointerId, { x:e.clientX, y:e.clientY, pan:e.shiftKey || e.button === 2 }); cvs.setPointerCapture(e.pointerId); cvs.style.cursor = "grabbing"; pinch = 0; });
+cvs.addEventListener("pointermove", e => { const p = ptr.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (ptr.size === 2) { const a = [...ptr.values()], d = Math.hypot(a[0].x-a[1].x, a[0].y-a[1].y); if (pinch) cam.dist = Math.max(120, Math.min(2000, cam.dist * pinch / d)); pinch = d; draw(); return; }
+  if (p.pan) { const { r, u } = basis(), k = cam.dist / box.clientHeight * 0.75; for (let i=0;i<3;i++) cam.t[i] += (-dx*r[i] + dy*u[i]) * k; }
+  else { cam.az -= dx * 0.008; cam.el = Math.max(-0.1, Math.min(1.55, cam.el + dy * 0.008)); }
+  [...$("views").children].forEach(b => b.setAttribute("aria-pressed", "false")); draw(); });
+const up = e => { ptr.delete(e.pointerId); pinch = 0; cvs.style.cursor = "grab"; };
+cvs.addEventListener("pointerup", up); cvs.addEventListener("pointercancel", up);
+cvs.addEventListener("wheel", e => { e.preventDefault(); cam.dist = Math.max(120, Math.min(2000, cam.dist * (e.deltaY < 0 ? 0.9 : 1.1))); draw(); }, { passive:false });
+
+function fit(){ const w = box.clientWidth || 900, h = Math.round(Math.max(320, Math.min(w * 0.68, 720))), d = Math.min(2, window.devicePixelRatio || 1);
+  box.style.height = h + "px"; [cvs, ov].forEach(c => { c.width = Math.round(w*d); c.height = Math.round(h*d); }); draw(); }
+window.addEventListener("resize", fit);
+const retheme = () => { if (S) { buildLines(); draw(); } };
+new MutationObserver(retheme).observe(document.documentElement, { attributes:true, attributeFilter:["data-theme"] });
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", retheme);
+
+if (initGL()) { fit();
+  fetch("data/index.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(idx => { INDEX = idx;
+    if (!idx.length) { $("msg").textContent = "올라온 장면이 없습니다."; return; }
+    $("scene").innerHTML = idx.map(e => '<option value="' + e.key + '">' + e.label + "</option>").join(""); show(idx[0]); })
+  .catch(e => { $("msg").textContent = "장면 목록을 읽지 못했습니다 (" + e.message + "). 페이지를 새로 고쳐 보세요."; $("sub").textContent = ""; }); }
+})();
+</script>
+</body>
+</html>

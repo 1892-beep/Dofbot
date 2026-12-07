@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-08
+- 추가: `multiview/web/make_scene.py`(태블릿 점군·측정 요약·사진을 웹용 장면 JSON 으로 묶음), `multiview/web/index.html`(WebGL 점군 뷰어: 시점 4개, 사진 색/높이 색, 바닥 숨기기, 물체별 치수 표). 장면 3개를 아티팩트에 게시, Jetson 의 chromium 헤드리스로 화면 1회 확인. `web/data/` 는 git 제외.
 - 수정(버그): `vla_agent/hangul_ime.py` 쌍자음(ㅃㅉㄸㄲㅆㅒㅖ)을 글자의 대소문자가 아니라 Shift 키 상태로 정함. Jetson 키보드의 Caps Lock 이 켜져 있으면 '지우개' 가 '찌우꺠' 로 들어갔다. 실물 화면 미시험(규칙만 확인).
 - 추가: 데모 네트워크를 Jetson 접속점 방식으로 정함(wlan0 `DOFBOT-AP` 10.42.0.1, PC 가 붙음, wlan1 은 핫스팟·공유기로 인터넷). `vla_agent/launch.sh` 사전 점검에 접속점 켜짐·붙은 PC·외부 연결·`api.anthropic.com` 접속 항목 추가(curl 이 없어 python socket 으로). 집 공유기 환경에서 `launch.sh check` 모두 통과. README 에 설정 절차.
 - 변경: `multiview/laptop/server.py` 모델 입력 크기 `--size`(짧은 변, 기본 406)와 요청 옵션 `size` 추가, `depth_probe.py --size`. 노트북 측정(`bench_size.py`, CPU 4스레드, 장면 하나): Base 518 4.78초 → 406 2.49초에 치수 동일, 322 부터 가는 물체가 틀림. Small 406 은 0.84초. 서버 재시작 후 실측 왕복 3.2~3.5초(추론 2.6~2.8초, 이전 5.2~6.4초), 병 뒤 건전지는 3회 모두 가림 판정(`hide_skip` 0.5 반영 확인).
