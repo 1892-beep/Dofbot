@@ -161,7 +161,7 @@ def main():
     f1 = lambda x: "  -  " if x is None else "%5.1f" % x
     for o in objs:
         if "base_xy" not in o:
-            log("  %s: %s" % (o["id"], ", ".join(o["flags"])))
+            log("  %s: %s" % (o["id"], "; ".join(o["flags"])))
             continue
         log("  %s: 밑점 매트 (X %4.0f, Y %3.0f) | 높이 %s / %s mm | 폭 아래 %s 가운데 %s 위 %s mm%s%s"
             % (o["id"], o["base_xy"][0], o["base_xy"][1], f1(o["height_depth_mm"]), f1(o["height_outline_mm"]),

@@ -87,6 +87,7 @@ def reconstruct(size, K, dist, R, t, pred, ww, floor):
 DIMS = {"battery": (7, 2.5, 49), "eraser": (10, 10, 11), "wood_cube": (15, 15, 30), "pingpong_ball": (19.5, 19.5, 39),
         "vita500": (21.5, 14, 140), "paper_cup": (25.5, 36, 71)}
 REGION_R = {"eraser": 32.0}            # 원기둥으로 보기 어려운 긴 물체가 놓임새와 무관하게 들어가는 반지름 (지우개 60 x 19.5 의 대각선 절반)
+ALT_W = {"eraser": (11.0, 19.5, 60.0)}  # 놓임새·보는 방향에 따라 달라지는 폭
 ALT_H = {"eraser": (11.0, 19.5, 60.0)}  # 놓임새에 따라 달라지는 높이 (눕힘 / 옆으로 세움 / 끝으로 세움)
 
 
@@ -171,7 +172,7 @@ def _measure_pixels(rec, idx, core_ok, h_thr, min_px):
             "bbox_px": [int(cols.min()), int(rows.min()), int(cols.max()), int(rows.max())]}
 
 
-def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, min_h=12.0, detections=None, dims=None, tol=(8.0, 0.2), depth_slack=45.0):
+def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, min_h=12.0, detections=None, dims=None, tol=(8.0, 0.2), depth_slack=45.0, hide_skip=0.7, pos_tol=12.0):
     """물체 목록, 화소 → 물체 번호 그림(-1 = 없음), 바닥 위로 솟은 화소 mask. 좌표는 매트 mm.
 
     detections 가 없으면: 솟은 화소의 이어진 덩어리 하나가 물체 하나 (화면에서 붙어 있으면 한 덩어리가 된다).
@@ -189,7 +190,7 @@ def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, 
     dims = dims or DIMS
     if detections:
         best = np.full(len(H), np.inf)
-        regions = []
+        regions, geos = [], []
         for k, det in enumerate(detections):
             dim = dims.get(det.get("cls"), (25.0, 25.0, 80.0))
             rr = REGION_R.get(det.get("cls")) or max(dim[0], dim[1])
@@ -197,20 +198,44 @@ def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, 
             # 영역 안의 솟은 화소 중 자기 3차원 점이 검출 자리 둘레(반지름 + depth_slack)에 있는 것만: 물체 뒤로 보이는 배경을 뺀다.
             # depth_slack 은 단안 깊이의 물체별 오차(실측 최대 약 15 mm)와 경계의 번진 점 몫
             dxy = np.hypot(pm[:, 0] - det["mat"][0], pm[:, 1] - det["mat"][1])
-            reg = expected_region(rec, det["mat"], (dim[0], dim[1], hmax), radius=rr) & np.isfinite(H) & (H > h_thr) & (dxy < rr + depth_slack)
+            geo = expected_region(rec, det["mat"], (dim[0], dim[1], hmax), radius=rr)
+            geos.append(geo)
+            reg = geo & np.isfinite(H) & (H > h_thr) & (dxy < rr + depth_slack)
             regions.append(reg)
             dist = dxy / (rr + 10.0)
             take = reg & (dist < best)
             owner[take], best[take] = k, dist[take]
+        # 가림: 이 검출의 예상 영역을 태블릿에 더 가까운 검출의 물체가 덮은 비율
+        owner0 = owner.copy()
+        cdist = [math.hypot(det["mat"][0] - rec["C"][0], det["mat"][1] - rec["C"][1]) for det in detections]
         for k, det in enumerate(detections):
             dim = dims.get(det.get("cls"))
+            # 이 검출의 영역 안에서, 더 가까운 검출의 것으로 배정된 화소(실제 윤곽)의 비율
+            by, cover = [], np.zeros(len(H), bool)
+            for j in range(len(detections)):
+                if j != k and cdist[j] < cdist[k]:
+                    m = geos[k] & (owner0 == j)
+                    if m.sum() >= 20:
+                        cover |= m
+                        by.append(detections[j].get("id", j))
+            hidden = float(cover.sum()) / max(1, int(geos[k].sum()))
             idx = np.nonzero(owner == k)[0]
+            if hidden >= hide_skip:                                   # 거의 다 가려짐: 남은 조각은 앞 물체의 가장자리일 수 있어 재지 않는다
+                out.append({"id": det.get("id", k), "cls": det.get("cls"), "det_xy": [round(float(det["mat"][0]), 1), round(float(det["mat"][1]), 1)],
+                            "pixels": int(len(idx)), "visible_ratio": round(1.0 - hidden, 2), "occluded_by": by,
+                            "flags": ["다른 물체에 가려 태블릿에서 재지 못함 (%s)" % ", ".join(str(b) for b in by)]})
+                owner[idx] = -2
+                continue
             o = _measure_pixels(rec, idx, core_ok, h_thr, 30) if len(idx) >= 30 else None
             if o is None:
                 o = {"pixels": int(len(idx)), "flags": ["태블릿에서 보이지 않음"]}
             else:
                 o["flags"] = []
-                o["visible_ratio"] = round(len(idx) / float(max(1, regions[k].sum())), 2)
+                o["visible_ratio"] = round(1.0 - hidden, 2)
+                if by:
+                    o["occluded_by"] = by
+                    if hidden >= 0.15:
+                        o["flags"].append("일부 가려짐 (%s, %.0f %%): 치수가 작게 나올 수 있음" % (", ".join(str(b) for b in by), hidden * 100))
                 if dim is not None:
                     hs = [v for v in (o["height_depth_mm"], o["height_outline_mm"]) if v is not None]
                     alts = ALT_H.get(det.get("cls"), (dim[2],))
@@ -222,13 +247,18 @@ def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, 
                     o["delta"] = {"height_mm": None if hbest is None else round(hbest - dim[2], 1),
                                   "width_low_mm": None if o["width_mm"]["low"] is None else round(o["width_mm"]["low"] - 2 * dim[0], 1)}
                     lim = lambda ref: max(tol[0], tol[1] * ref)
-                    if hbest is not None and abs(hbest - dim[2]) > lim(dim[2]):
+                    if hbest is not None and abs(hbest - dim[2]) > lim(dim[2]) and hidden < 0.15:
                         o["flags"].append("높이가 기준과 다름 (%+.0f mm)" % (hbest - dim[2]))
                     wl = o["width_mm"]["low"]
-                    if wl is not None and abs(wl - 2 * dim[0]) > lim(2 * dim[0]):
-                        o["flags"].append("폭이 기준과 다름 (%+.0f mm)" % (wl - 2 * dim[0]))
+                    wref = min(ALT_W.get(det.get("cls"), (2 * dim[0],)), key=lambda a: abs(a - wl)) if wl is not None else None
+                    if wl is not None:
+                        o["expected"]["width_low_mm"], o["delta"]["width_low_mm"] = wref, round(wl - wref, 1)
+                    if wl is not None and abs(wl - wref) > lim(wref) and hidden < 0.15:
+                        o["flags"].append("폭이 기준과 다름 (%+.0f mm)" % (wl - wref))
                     c = o["center_xy"]
                     o["center_offset_mm"] = round(math.hypot(c[0] - det["mat"][0], c[1] - det["mat"][1]), 1)
+                    if o["center_offset_mm"] > pos_tol and hidden < 0.15:
+                        o["flags"].append("위치가 팔 카메라 검출과 다름 (%.0f mm)" % o["center_offset_mm"])
             o.update(id=det.get("id", k), cls=det.get("cls"), det_xy=[round(float(det["mat"][0]), 1), round(float(det["mat"][1]), 1)])
             out.append(o)
     # 남은 덩어리 (검출이 없으면 전부)
