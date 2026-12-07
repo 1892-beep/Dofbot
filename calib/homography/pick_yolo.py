@@ -118,6 +118,7 @@ for _d, _b in sorted(CONTRACT_DEFECT_BASE.items()):
     OBJ[_d] = dict(OBJ[_b], box=DEFECT_BOX)
 # 찌그러진 탁구공은 2026-12-07 실측에서 가까운 줄 반경 보정 0 / 먼 줄 +15 가 맞았다 (정상 공은 가까운 줄 +15). 높이 보정(-20)은 같다.
 OBJ["defect_dent"]["dr_by_r"] = [[195.0, 0.0], [265.0, 15.0]]
+OBJ["defect_dent"]["dz_by_r"] = [[195.0, -20.0], [265.0, -20.0]]       # 정상 공의 가까운 줄 -25 와 분리 (찌그러진 공은 -20 이 적절했음)
 BOX_SLOTS = [(0, 0), (30, 0), (-30, 0), (0, 25), (30, 25), (-30, 25)]   # 같은 상자에 여러 개 놓을 때 자리 (x, y 오프셋)
 PRIORITY = ["vita500", "defect_cap", "defect_label", "paper_cup", "defect_crush", "pingpong_ball", "defect_dent",
             "wood_cube", "defect_stain", "eraser", "battery"]   # 키 큰 물체 먼저 (들고 지나갈 때 걸림 방지). 불량은 같은 품목 뒤
