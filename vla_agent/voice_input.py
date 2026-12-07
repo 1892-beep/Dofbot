@@ -38,6 +38,27 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(HERE, "runs", "voice")
+STDCXX_DIR = os.path.expanduser("~/.local/lib/stdcxx10")     # Ubuntu 20.04 의 libstdc++6(GCC 10)·libgcc-s1 을 dpkg-deb -x 로 풀어 둔 곳 (2026-12-08)
+
+
+def preload_stdcxx(log=None):
+    """vosk 0.3.45 의 libvosk.so 는 GCC 9 이상 libstdc++ 의 기호(basic_ostringstream 기본 생성자)를 쓰는데 JetPack 4.6(Ubuntu 18.04) 은 GCC 8 이라
+    'undefined symbol' 로 로드되지 않는다. sudo 없이 쓰려고 STDCXX_DIR 의 새 libstdc++ 를 cv2·TensorRT 보다 먼저 전역(RTLD_GLOBAL)으로 올린다.
+    그러면 뒤에 오는 라이브러리는 같은 soname 이 이미 로드돼 있어 이것을 쓴다(새 libstdc++ 는 옛 기호를 모두 포함). 폴더가 없으면 아무것도 안 한다.
+    agent_ui 가 agent(→ cv2) 를 import 하기 전에 부른다. 반환: 올렸으면 True."""
+    if not os.path.isdir(STDCXX_DIR):
+        return False
+    import ctypes
+    try:
+        for name in ("libgcc_s.so.1", "libstdc++.so.6"):
+            p = os.path.join(STDCXX_DIR, name)
+            if os.path.exists(p):
+                ctypes.CDLL(p, mode=ctypes.RTLD_GLOBAL)
+        return True
+    except OSError as e:
+        if log:
+            log("[주의] 새 libstdc++ 를 올리지 못함 (%s). vosk 가 안 될 수 있음" % e)
+        return False
 DEFAULTS = {"enabled": False, "device": "default", "rate": 16000, "max_s": 8.0, "stt": "none", "stt_url": "", "stt_model": "whisper-1",
             "stt_cmd": "", "language": "ko", "auto_send": False, "timeout_s": 20.0, "inbox": True, "inbox_path": ""}
 
@@ -204,7 +225,13 @@ class VoiceInput(object):
     def _vosk(self, wav):
         import vosk
         import wave
-        model = vosk.Model(self.s["stt_model"])
+        model = getattr(self, "_vosk_model", None)
+        if model is None:                                    # 모델 적재는 약 7초(소형 한국어 모델) → 한 번만 올려 둔다
+            try:
+                vosk.SetLogLevel(-1)
+            except Exception:
+                pass
+            model = self._vosk_model = vosk.Model(self.s["stt_model"])
         wf = wave.open(wav, "rb")
         rec = vosk.KaldiRecognizer(model, wf.getframerate())
         while True:

@@ -29,13 +29,14 @@ except ImportError:                                  # pragma: no cover
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import voice_input as VI       # noqa: E402  (가벼움. vosk 용 새 libstdc++ 를 cv2 보다 먼저 올린다 - voice_input.preload_stdcxx)
+VI.preload_stdcxx()
 import agent as A              # noqa: E402  (sys.path 에 l2_sort_v2 도 넣는다)
 import sort_core as C          # noqa: E402
 import planner as PL           # noqa: E402
 import hangul_ime as HI        # noqa: E402
 import llm_setup as LS         # noqa: E402
 import chat as CH              # noqa: E402
-import voice_input as VI       # noqa: E402
 
 FONT = "Noto Sans CJK KR"
 BG, PANEL, TEXT, MUTED = "#121a26", "#1c293a", "#eef4ff", "#abbcd0"
