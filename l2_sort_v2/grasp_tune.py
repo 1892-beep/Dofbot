@@ -558,6 +558,14 @@ class TuneUI(object):
             if ev[0] == "log":
                 self.log(ev[1])
         busy = self.arm.busy
+        if getattr(self, "auto_froze", False):
+            if self.arm.hover is not None:
+                self.saw_hover = True
+            elif self.saw_hover and not busy:                      # 집는 점 위에 있다가 내려온 뒤(관측 자세·정지) → 표 고정 자동 해제
+                self.auto_froze = False
+                if self.var_freeze.get():
+                    self.var_freeze.set(False)
+                    self.on_freeze()
         if busy:
             self.state_text.set("팔: 동작 중 (%s)" % busy)
         elif not self.arm.connected():
@@ -811,6 +819,7 @@ class TuneUI(object):
         if not self.var_freeze.get():
             self.var_freeze.set(True)
             self.on_freeze()
+            self.auto_froze, self.saw_hover = True, False       # 팔이 집는 점을 떠나 관측 자세로 돌아오면 자동으로 푼다 (2026-12-07: 표가 갱신되지 않던 문제)
         self.arm.request("hover", it["gp"][0], it["gp"][1], dict(it["spec"]), r["cls"])
 
     def down(self):
