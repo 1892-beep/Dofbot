@@ -172,7 +172,7 @@ def _measure_pixels(rec, idx, core_ok, h_thr, min_px):
             "bbox_px": [int(cols.min()), int(rows.min()), int(cols.max()), int(rows.max())]}
 
 
-def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, min_h=12.0, detections=None, dims=None, tol=(8.0, 0.2), depth_slack=45.0, hide_skip=0.7, pos_tol=12.0):
+def measure(rec, bounds=(-235, 235, 90, 430), h_thr=6.0, min_px=150, edge=0.02, min_h=12.0, detections=None, dims=None, tol=(8.0, 0.2), depth_slack=45.0, hide_skip=0.5, pos_tol=12.0):
     """물체 목록, 화소 → 물체 번호 그림(-1 = 없음), 바닥 위로 솟은 화소 mask. 좌표는 매트 mm.
 
     detections 가 없으면: 솟은 화소의 이어진 덩어리 하나가 물체 하나 (화면에서 붙어 있으면 한 덩어리가 된다).

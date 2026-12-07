@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-08
+- 측정·변경: `multiview` 노트북 서버를 실제로 띄워 Jetson → SSH 역터널 → 노트북 왕복 확인(Base·CPU): 왕복 5.2~6.4초(추론 4.6~5.4초), 팔 카메라 검출 5개 + 태블릿 사진으로 물체별 결과 수신, 반복 차이 1 mm 안. 가림 판정이 69~70 % 경계에서 흔들려 `depth_geom.measure` 의 `hide_skip` 을 0.7 → 0.5 로 낮춤. 팔은 움직이지 않음.
 - 추가: `multiview/laptop/server.py`(노트북 서버: 모델 상주, `/measure`·`/health`, http.server), `multiview/laptop/backview_tunnel.ps1`(노트북 8765 → Jetson 127.0.0.1:11436 SSH 역터널), `multiview/agent/back_view.py`(Jetson 클라이언트, 실패하면 `fallback: true`). Jetson 안에서 모델 없는 서버로 통신 경로 시험(저장된 묶음 → depth_probe 와 같은 결과, 서버 오류·꺼진 주소는 폴백). 노트북 실행·터널은 미시험.
 - 변경: `multiview/laptop/depth_geom.py` 가림 처리(검출의 예상 영역을 더 가까운 검출의 윤곽이 70 % 넘게 덮으면 재지 않고 `occluded_by`, 15 % 넘으면 주의), 팔 카메라 검출과 위치가 12 mm 넘게 다르면 `flags`, 지우개 폭·높이의 놓임새별 기준. 실물(팔 카메라 검출 5개 + 태블릿, Base): 좌표 차이 병 1.6·컵 2.4·큐브 4.7 mm, 끝으로 세운 지우개 19.5 mm(팔 카메라 모델이 모르는 놓임새), 병 뒤 건전지는 가림으로 판정. 팔은 움직이지 않음.
 - 추가: 되묻기 답 후보 (안내문 R6-2 대비). `vla_agent/planner.py` `clarify_options` 가 질문 종류에 맞는 짧은 답(왼쪽/오른쪽 상자·빈 칸, 장면의 물체 이름·전부, "P1 거")을 만들고 LLM 출력 형식에도 `options` 를 요구. `validator.py` 가 통과시키고 `chat.py` 가 함께 말하며, `agent_ui.py` 말풍선 아래 단추로 보여 누르면 그 글을 그대로 보낸다(화면에 준비된 답 문장 입력은 허용 항목). 되묻기에서 "치워 전부" 처럼 전부·나머지만 있을 때 질문 문구도 "전부 어느 상자…" 로. 금지 사항 점검: 문장 통째 비교 코드 없음(규칙 파서는 낱말 단위, 예시 문장은 LLM few-shot 로만 사용). `selftest_agent.py` 119/119.
