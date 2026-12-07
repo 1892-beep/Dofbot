@@ -266,6 +266,7 @@ class AgentUI(object):
         root.after(50, self.poll_camera)
         root.after(100, self.poll_events)
         root.after(500, self.tick)
+        root.after(1000, self.poll_inbox)
 
     # ---------------------------------------------------------------- 화면 구성
     def _build(self):
@@ -318,6 +319,7 @@ class AgentUI(object):
         self.btn_mic = tk.Button(row, text="마이크", font=f(10), width=7, command=self.mic)
         self.btn_mic.pack(side="left", padx=(4, 0))
         self.mic_on = False
+        self.inbox = VI.Inbox(VI.settings(self.ag.cfg), self.ag.log)         # Windows 받아쓰기 → SSH → runs/voice_inbox.txt (voice_send.ps1)
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x")
         tk.Label(row, text="예시", bg=BG, fg=MUTED, font=f(9)).pack(side="left")
@@ -508,10 +510,17 @@ class AgentUI(object):
             return
         self.worker.request("voice", wav)
 
+    def poll_inbox(self):
+        """받은편지함(runs/voice_inbox.txt)의 새 글을 대화 칸에 넣는다. 팔이 바쁘면(명령 진행 중) 다음에 읽는다."""
+        if not self.busy():
+            for text in self.inbox.poll():
+                self.show_voice(dict(text=text, error=None, src="받은편지함"))
+        self.root.after(1000, self.poll_inbox)
+
     def show_voice(self, data):
         if data.get("text"):
             self.cmd_var.set(data["text"])
-            self.log("음성 → 글: %s" % data["text"])
+            self.log("음성 → 글%s: %s" % ((" (%s)" % data["src"]) if data.get("src") else "", data["text"]))
             if self.worker.voice.s.get("auto_send"):
                 self.start()
         elif data.get("error"):

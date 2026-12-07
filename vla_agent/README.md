@@ -26,6 +26,7 @@ LLM 은 "무엇을 어디로 어떤 순서로" 만 정하고(물체 id + left/ri
 | `grip_plan.py` | 집게 열림·놓기 높이 계획(2026-12-07): 옆 물체로 미루지 않는 `clearance`, 좌우 이웃을 피하는 열림 폭·손목(`choose_open`), 집은 높이만큼 내려 놓는 `place_height` |
 | `chat.py` | 대화 세션(`ChatSession`): 글 하나마다 `Agent.prepare`(관측·계획·검증) → 이해한 내용·계획을 말하고 구동(`Agent.finish`), 되묻기면 다음 글을 답으로 이어 계획, 확인 모드면 '네' 를 기다림. 화면·CLI 공용 |
 | `voice_input.py` | 음성 입력 준비: `arecord` 녹음 + STT 백엔드 자리(http: OpenAI 호환 `/v1/audio/transcriptions`, cmd: 외부 명령, vosk). `python3 voice_input.py --list` 로 장치·STT 상태 |
+| `voice_send.ps1`, `Start_VoiceSend.cmd` | Windows: 받아쓰기(Win + H)한 글을 SSH 로 Jetson 받은편지함 `runs/voice_inbox.txt` 에 보내는 작은 창 |
 | `planner.py` | 장면 JSON(`scene_from_items`, 칸 이름 `cell`), 시스템 프롬프트·few-shot(대화·칸 예 포함), OpenAI 호환/Claude LLM 호출(앞 turn `history`), 규칙 파서(`RulePlanner`, P1~P6 칸 지목), 명령 지목 집합(`mentioned_ids`). 출력에 `understanding`(이해한 내용) |
 | `validator.py` | 형식·의미 검사 (enum, pick→place 짝, 중복, 12단계 상한, 명령 지목 집합 ⊆, 칸 목적지의 점유·이미 그 칸). `understanding` 은 그대로 넘김 |
 | `stereo_bridge.py` | 스테레오 스캔(`scan`: 1번 회전 세 쌍 → `stereo_capture.merge_scan`), `apply_heights`, `cell_empty`, 상자 벽 `wall_items`, 자리 여유 `slot_clearance`, `drop_check` |
@@ -156,6 +157,11 @@ Ollama qwen2.5:3b 는 호출당 7~55초가 걸리고 칸·history 를 잘 못 �
   - `http`: OpenAI 호환 `/v1/audio/transcriptions`(multipart `file`·`model`·`language`). Windows PC 의 faster-whisper 서버 등을 Ollama 처럼 SSH 터널로 묶어 쓸 수 있다. 키는 환경 변수 `DOFBOT_STT_KEY`.
   - `cmd`: `stt_cmd` 의 `{wav}` 를 바꿔 실행하고 표준 출력을 쓴다(whisper.cpp 등). `vosk`: 설치돼 있으면 로컬 모델 폴더.
 - 화면의 '마이크' 단추: 누르면 녹음(최대 `max_s` 초), 다시 누르면 끝내고 인식한 글을 입력 칸에 넣는다(`auto_send` 면 바로 보냄). `voice.enabled` 가 false 면 안내만 한다.
+- **Windows 받아쓰기로 보내기 (2026-12-07, 권장)**: Jetson 에 STT 를 두지 않고 Windows 11 의 받아쓰기(Win + H)가 만든 글을 SSH 로 Jetson 의 받은편지함 `runs/voice_inbox.txt` 에 한 줄(base64)씩 붙인다. `agent_ui` 가 1초마다 읽어 대화 칸에 넣고(`voice.auto_send` 면 바로 보냄), 실제 팔은 평소처럼 확인 창을 거친다. 팀 배포본 `DOFBOT_VoicePreview_Windows`(v02 preview 용)의 "Windows 받아쓰기 → SSH" 구조만 가져온 것이다.
+  1. Jetson: `python3 agent_ui.py --execute` (또는 `--sim`) 를 띄워 둔다. 받은편지함은 `voice.inbox: true` 가 기본이라 따로 켤 것이 없다.
+  2. Windows: `X:\src\vla_agent\Start_VoiceSend.cmd` 더블클릭 (또는 `powershell -ExecutionPolicy Bypass -File X:\src\vla_agent\voice_send.ps1`). `ssh jetson hostname` 이 되는 상태여야 한다. 이름이 안 풀리면 `-Target ubuntu@<IP>`.
+  3. 작은 창의 입력칸을 누르고 Win + H 로 말한 뒤 Enter 또는 [보내기]. Windows 받아쓰기는 인터넷·마이크 권한이 필요하고 한국어는 Win + Space 로 고른다.
+  - Jetson 에서 손으로 넣어 볼 때: `python3 voice_input.py --send "지우개를 왼쪽에"`. 시험: `Inbox` 단위 시험(시작 전 글 무시, 평문·반쪽 줄·새 파일), `agent_ui --sim` 에서 받은편지함 글이 대화 칸에 들어감. **Windows 쪽 창·받아쓰기는 미시험.**
 - 장치 확인: `python3 voice_input.py --list` (2026-12-06: USB 카메라의 마이크 `plughw:2,0` 이 보임. `device` 를 그 값으로 두면 된다), `python3 voice_input.py --record 3` 으로 녹음·인식 시험.
 - Ctrl+C 는 정지 요청: 읽은 위치에 멈춘다.
 - LLM 백엔드 둘 중 하나. 기본은 규칙 우선(`llm.order: rules_first`, 위 '대화형 명령')이라 규칙 파서가 모르는 말일 때만 LLM 을 부른다. 없거나 `llm.timeout_s`(6초)를 넘기거나 JSON 이 아니면 규칙 파서로 넘어가고 기록에 `plan_source` 로 남는다. `--no-llm` 이면 처음부터 규칙 파서.

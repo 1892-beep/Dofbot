@@ -17,6 +17,12 @@
 
     python3 voice_input.py --list            # 장치
     python3 voice_input.py --record 3        # 3초 녹음 후 인식 시도
+
+받은편지함(inbox, 2026-12-07): Jetson 에 STT 가 없어도 Windows 의 받아쓰기(Win + H)로 만든 글을 SSH 로 Jetson 의 파일
+  runs/voice_inbox.txt 에 한 줄(UTF-8 base64)씩 붙이면 agent_ui 가 1초마다 읽어 대화 칸에 넣는다(auto_send 면 바로 보냄).
+  Windows 쪽은 voice_send.ps1 / Start_VoiceSend.cmd. Jetson 에서 손으로 넣어 볼 때: python3 voice_input.py --send "지우개를 왼쪽에"
+    box = Inbox(cfg["voice"])   # 시작 때 파일 끝부터 읽는다 (이전 글은 무시)
+    box.poll()                  # 새 글 목록
 Python 3.6.
 """
 from __future__ import print_function
@@ -33,7 +39,7 @@ import uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(HERE, "runs", "voice")
 DEFAULTS = {"enabled": False, "device": "default", "rate": 16000, "max_s": 8.0, "stt": "none", "stt_url": "", "stt_model": "whisper-1",
-            "stt_cmd": "", "language": "ko", "auto_send": False, "timeout_s": 20.0}
+            "stt_cmd": "", "language": "ko", "auto_send": False, "timeout_s": 20.0, "inbox": True, "inbox_path": ""}
 
 
 class VoiceError(RuntimeError):
@@ -209,22 +215,102 @@ class VoiceInput(object):
         return json.loads(rec.FinalResult()).get("text", "")
 
 
+# ------------------------------------------------------------------ 받은편지함 (Windows 받아쓰기 → SSH → 파일)
+INBOX_DEFAULT = os.path.join(HERE, "runs", "voice_inbox.txt")
+
+
+def inbox_path(s):
+    return os.path.expanduser(s.get("inbox_path") or "") or INBOX_DEFAULT
+
+
+def encode_line(text):
+    """글 한 줄 → 파일에 붙일 한 줄 (base64, 따옴표·공백·줄바꿈 걱정 없이 ssh 로 보낼 수 있다)"""
+    import base64
+    return base64.b64encode(text.strip().encode("utf-8")).decode("ascii")
+
+
+def decode_line(line):
+    import base64
+    line = line.strip()
+    if not line:
+        return ""
+    try:
+        return base64.b64decode(line.encode("ascii"), validate=True).decode("utf-8").strip()
+    except Exception:
+        return line                                     # 평문도 받는다
+
+
+def send_to_inbox(text, path=None):
+    path = path or INBOX_DEFAULT
+    d = os.path.dirname(path)
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(encode_line(text) + "\n")
+    return path
+
+
+class Inbox(object):
+    """runs/voice_inbox.txt 의 새 줄을 읽는다. 만들 때의 파일 끝부터 읽으므로 이전에 쌓인 글은 무시한다.
+    파일이 지워지거나 줄어들면(새 파일) 처음부터 읽는다. 한 줄이 글 하나이고 UTF-8 base64 또는 평문이다."""
+
+    def __init__(self, s, log=None):
+        self.s = s
+        self.path = inbox_path(s)
+        self.log = log or (lambda t: None)
+        self.enabled = bool(s.get("inbox", True))
+        self.pos = self._size()
+        self.count = 0
+
+    def _size(self):
+        try:
+            return os.path.getsize(self.path)
+        except OSError:
+            return 0
+
+    def poll(self):
+        if not self.enabled:
+            return []
+        size = self._size()
+        if size < self.pos:
+            self.pos = 0
+        if size == self.pos:
+            return []
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.pos)
+                raw = f.read(size - self.pos)
+        except OSError:
+            return []
+        if not raw.endswith(b"\n"):                     # 아직 쓰는 중인 줄은 다음에
+            raw = raw[:raw.rfind(b"\n") + 1] if b"\n" in raw else b""
+        self.pos += len(raw)
+        out = [t for t in (decode_line(l) for l in raw.decode("utf-8", "replace").split("\n")) if t]
+        self.count += len(out)
+        return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--list", action="store_true")
     p.add_argument("--record", type=float, default=None, help="초 단위로 녹음한 뒤 인식")
+    p.add_argument("--send", default=None, help="받은편지함(runs/voice_inbox.txt)에 글 한 줄을 넣는다 (agent_ui 가 읽어 대화 칸에 넣음)")
     p.add_argument("--config", default=os.path.join(HERE, "agent_config.json"))
     a = p.parse_args()
     cfg = {}
     if os.path.exists(a.config):
         with open(a.config, encoding="utf-8") as f:
             cfg = json.load(f)
+    if a.send is not None:
+        print("넣음: %s -> %s" % (a.send, send_to_inbox(a.send, inbox_path(settings(cfg)))))
+        return 0
     v = VoiceInput(settings(cfg))
     if a.list or a.record is None:
         for d in list_devices():
             print("%-14s %s" % (d["hw"], d["name"]))
         ok, why = v.available()
         print("녹음:", "가능" if ok else why, "| USB 마이크:", "있음" if has_usb_mic() else "없음", "| STT:", v.stt_ready())
+        print("받은편지함:", inbox_path(v.s), "(켜짐)" if v.s.get("inbox", True) else "(꺼짐)")
         return 0
     v.s["max_s"] = a.record
     v.start()

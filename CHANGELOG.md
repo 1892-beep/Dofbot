@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-07
+- 추가: 음성 명령 받은편지함. `vla_agent/voice_input.py` `Inbox`(runs/voice_inbox.txt 의 새 줄을 base64/평문으로 읽음, 시작 때 파일 끝부터)·`--send`, `agent_ui.py` 가 1초마다 읽어 대화 칸에 넣음(`voice.auto_send` 면 바로 보냄, 팔이 바쁘면 다음에), `agent_config.json` `voice.inbox`·`inbox_path`. Windows 쪽 `voice_send.ps1`·`Start_VoiceSend.cmd`: 받아쓰기(Win + H)한 글을 ssh 로 base64 한 줄 붙임. 팀 배포본 DOFBOT_VoicePreview_Windows(v02 preview 용)의 "Windows 받아쓰기 → SSH" 구조만 가져와 Jetson 에 STT 없이 음성 명령을 받는다. 시험: Inbox 단위 시험 통과, `agent_ui --sim` 에서 `--send` 한 글이 대화 칸에 들어감, ssh 가 실행할 붙이기 명령을 로컬에서 모의. Windows 창·받아쓰기·실제 ssh 전송은 미시험.
 - 측정: `center_check.py --markers` 로 검출 중심 정확도 확인. 큐브를 마커 12·13, 비타500 을 18·19 가운데에 두고 프레임 5장 합침: 오차 큐브 (-0.1,-0.3)·(-0.7,-1.8), 병 (+0.6,-0.8)·(+0.3,-3.1) mm, 전체 평균 (0.0,-1.5). 검출 좌표는 3 mm 안으로 맞다. 앞서 본 병 +8/+9 mm 는 병을 마커 중심에서 벗어나 둔 것이 원인으로 보임(윗부분 잘림 잔차 23 px 경고도 같이 났음). 집는 점 오차는 팔 쪽(처짐·GRASP_BACK·기울기)에서 찾아야 한다.
 - 추가: `vla_agent/center_check.py` 검출 중심 좌표 점검 도구(카메라만). 에이전트와 같은 계산으로 얻은 매트 좌표를 칸 가운데·마커 중심(`--markers`, 정확히 아는 좌표)·지정 좌표(`--truth`)와 비교해 품목별·전체 오차를 낸다. 첫 측정(병 3개, 먼 줄): 칸 가운데 기준 dY 약 -10 mm 로 일정, dX -4~-19 mm. 실제 둔 자리가 불확실해 마커 중심에 두고 다시 재기로 함.
 - 추가: `vla_agent/agent.py`·`grip_plan.py` 집은 폭 자기 검사(`width_check`): 집은 직후 서보6 각도가 쥐는 높이의 폭에서 기대되는 각도(비타500 목 25.5 mm → 약 148°)보다 10° 넘게 작으면 더 두꺼운 아래쪽(어깨)을 잡은 것으로 보고 열어서 12 mm 올려 다시 잡고(최대 2회), 남은 단계를 그 높이로 다시 계획한다. 실물에서 비타500 을 어깨에서 잡아 들면서 목으로 미끄러진 것이 계기. 설정 `grip.width_check`. 실물 미시험(가상에서 허용을 음수로 두어 경로 확인).

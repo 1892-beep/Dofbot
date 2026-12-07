@@ -113,7 +113,7 @@
     "show_cells": true
   },
   "voice": {
-    "_설명": "음성 명령 준비(voice_input.py). enabled: 화면의 '마이크' 단추 사용. device: arecord 장치(default 또는 plughw:1,0). stt: none(미설정) / http(OpenAI 호환 /v1/audio/transcriptions, stt_url·stt_model, 키는 환경 변수 DOFBOT_STT_KEY) / cmd(stt_cmd 의 {wav}) / vosk(stt_model = 모델 폴더). auto_send: 인식한 글을 바로 보낼지(false 면 입력 칸에 넣고 Enter 를 기다림)",
+    "_설명": "음성 명령 준비(voice_input.py). enabled: 화면의 '마이크' 단추 사용. device: arecord 장치(default 또는 plughw:1,0). stt: none(미설정) / http(OpenAI 호환 /v1/audio/transcriptions, stt_url·stt_model, 키는 환경 변수 DOFBOT_STT_KEY) / cmd(stt_cmd 의 {wav}) / vosk(stt_model = 모델 폴더). auto_send: 인식한 글을 바로 보낼지(false 면 입력 칸에 넣고 Enter 를 기다림). inbox: 받은편지함(runs/voice_inbox.txt, inbox_path 로 바꿈)을 1초마다 읽어 대화 칸에 넣기 - Windows 받아쓰기(Win+H)를 voice_send.ps1 로 SSH 전송하는 방식이라 Jetson 에 STT 가 필요 없다",
     "enabled": false,
     "device": "default",
     "rate": 16000,
@@ -124,6 +124,8 @@
     "stt_cmd": "",
     "language": "ko",
     "auto_send": false,
-    "timeout_s": 20.0
+    "timeout_s": 20.0,
+    "inbox": true,
+    "inbox_path": ""
   }
 }
