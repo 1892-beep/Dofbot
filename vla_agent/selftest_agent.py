@@ -609,12 +609,13 @@ def test_arm_corr(cfg):
           and P.OBJ["battery"]["floor_mm"] == -15.0 and P.interp_by_r(P.OBJ["battery"]["dr_by_r"], 195) == 0 and P.interp_by_r(P.OBJ["battery"]["dr_by_r"], 265) == 10)
     check("큐브 보정: z -2·+15 mm, floor_mm 로 계획 중에만 바닥 하한 -15, 뒤에 복구", cs["z"] == -2.0 and low == -15.0 and P.Z_FLOOR == 5.0 and P.arm.WORKSPACE["z"][0] == 5
           and not bad and P.interp_by_r(cube_s["dr_by_r"], 195) == 0 and P.interp_by_r(cube_s["dr_by_r"], 265) == 15, (cs["z"], low, bad))
-    ball = dict(P.OBJ["pingpong_ball"], box="left", dz_by_r=[[195.0, -20.0], [265.0, -20.0]])     # dz_by_r 동작 확인용 (탁구공 자체는 보정 없음)
+    ball = dict(P.OBJ["pingpong_ball"], box="left")
     dent = dict(ball, z=15)
     P.ARM_CORR = True
     bz = (P.spec_for(ball, 195.0, 0.0)["z"], P.spec_for(dent, 265.0, 0.0)["z"])
     P.ARM_CORR = None
-    check("dz_by_r: 집는 높이에 더함 (20→0, 15→-5); 탁구공은 보정 없음(되돌림)", bz == (0.0, -5.0) and "dr_by_r" not in P.OBJ["pingpong_ball"] and "dz_by_r" not in P.OBJ["pingpong_ball"], bz)
+    check("탁구공 보정: dz_by_r -20 (정상 20→0, 찌그러진 15→-5), 반경 +15 (두 줄 모두)", bz == (0.0, -5.0) and P.interp_by_r(ball["dr_by_r"], 195) == 15
+          and P.interp_by_r(ball["dr_by_r"], 265) == 15 and ball["floor_mm"] == -15.0, bz)
     P.ARM_CORR = True
     zs = [P.spec_for(spec, r, 0.0)["z"] for r in (190.0, 195.0, 230.0, 265.0, 300.0)]
     P.ARM_CORR = None
