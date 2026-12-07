@@ -82,8 +82,13 @@ def drop_min(it, spec, cfg=None):
     return float(v) if v is not None else None
 
 
+WRIST_ALT = False      # 손목을 90° 돌린 대체 자세를 쓸지. 2026-12-08 사용자 결정으로 끔: 물체마다 정한 손목(sort_config roll)만 쓴다. 옆 물체가 막으면 치우거나 거부
+
+
 def symmetric(spec):
-    """손목을 90° 돌려 집어도 되는 물체: 원기둥·공·정육면체. 누운 병·지우개·컵 테두리 집기는 아니다."""
+    """손목을 90° 돌려 집어도 되는 물체: 원기둥·공·정육면체. 누운 병·지우개·컵 테두리 집기는 아니다. WRIST_ALT 가 꺼져 있으면 항상 False."""
+    if not WRIST_ALT:
+        return False
     if spec.get("rim_r") or spec.get("lying"):
         return False
     if float(spec.get("roll", 0)) >= 180:                    # 뒤집어 집는 물체(손목 270°)는 돌린 자세를 쓰지 않는다 (2026-12-08 실물: 큐브 옆에 컵이 있자 180° 로 바꿔 집게가 바닥에 닿음)

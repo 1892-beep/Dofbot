@@ -328,7 +328,7 @@ def test_grip(cfg):
     o2 = GP.choose_open(it, [side], spec, cfg)
     o3 = GP.choose_open(it, [low], spec, cfg)
     check("집게: 이웃이 멀면 끝까지 열기", o1[0] == P.GRIP_OPEN and o1[2] is None, o1)
-    check("집게: 옆에 공이 있으면 덜 열거나 손목 돌림", o2[2] is None and (o2[0] > P.GRIP_OPEN or o2[1] != spec["roll"]), o2)
+    check("집게: 옆에 공이 가까우면 손목을 돌리지 않고 막힘 (WRIST_ALT 끔, 12-08)", o2[2] is not None and o2[1] is None and "손목 90°" in o2[2], o2)
     check("집게: 낮은 이웃은 무시", o3[0] == P.GRIP_OPEN, o3)
     er = dict(P.OBJ["eraser"], box="left", roll=0)
     ite = dict(it, cls="eraser", base="eraser", h=11.0, spec=er)
@@ -632,7 +632,7 @@ def test_arm_corr(cfg):
     P.ARM_CORR = False
     g = P.grasp_point(155.0, 2.0, near)
     P.ARM_CORR = None
-    check("가까운 한계(r 155): roll 0 안 되면 손목 90° 로 집는 점을 찾고 spec roll 을 바꿈", g is not None and near["roll"] == 90 and "손목" in g[2], (g, near["roll"]))
+    check("가까운 한계(r 155): roll 0 안 되면 손목을 돌리지 않고 집는 점 없음 (WRIST_ALT 끔, 12-08)", g is None and near["roll"] == 0, (g, near["roll"]))
     er = dict(P.OBJ["eraser"], box="left", roll=0)
     check("지우개(비대칭)는 손목을 돌리지 않음", P.grasp_point(155.0, 2.0, er) is None and er["roll"] == 0)
     check("건전지·지우개 보정: 10 mm 아래(12-08 +10), 건전지 반경 0/+10 (실측), 지우개 -5", P.OBJ["battery"]["z_by_r"][0][1] == 14.0 and P.OBJ["eraser"]["z_by_r"][0][1] == 5.0 and P.interp_by_r(P.OBJ["eraser"]["dr_by_r"], 230) == -5
