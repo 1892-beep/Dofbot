@@ -579,9 +579,9 @@ def test_arm_corr(cfg):
     check("팔 보정: 끄면 off 만, 켜면 반경 %+.1f mm·방향각 x1.22" % (0.08 * (r0 - 217)), g0 and g1 and abs((r1 - r0) - 0.08 * (r0 - 217)) < 0.5 and abs(t1 / t0 - 1.22) < 0.01,
           (r0, r1, t0, t1))
     P.ARM_CORR = True
-    zs = [P.spec_for(spec, r, 0.0)["z"] for r in (190.0, 195.0, 237.5, 280.0, 300.0)]
+    zs = [P.spec_for(spec, r, 0.0)["z"] for r in (190.0, 195.0, 230.0, 265.0, 300.0)]
     P.ARM_CORR = None
-    check("팔 보정: 집는 높이 z_by_r 보간 (r 195→97, 237.5→104.5, 280→112, 밖은 끝값)", zs == [97.0, 97.0, 104.5, 112.0, 112.0] and P.spec_for(spec, 200.0, 0.0)["z"] == spec["z"], zs)
+    check("팔 보정: 집는 높이 z_by_r 보간 (r 195→97, 230→104.5, 265→112, 밖은 끝값)", zs == [97.0, 97.0, 104.5, 112.0, 112.0] and P.spec_for(spec, 200.0, 0.0)["z"] == spec["z"], zs)
     check("팔 보정: 가상 장면(Arm_Lib 없음)에서는 자동으로 꺼짐", P.arm_corr_on() is False)
 
 
