@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-08
+- 변경: 종이컵(찌그러진 컵 포함)을 매트에 놓을 때(칸·바깥 자리·원래 자리, 상자 제외) 목표보다 로봇 쪽으로 40 mm 당겨 놓는다(`agent.plan_place_point`, `agent_config.json` place.pull_mm·pull_classes). 사용자 관찰: 놓을 때 떨어지며 앞으로 더 나간다. 당긴 점에 팔이 닿지 않으면 10 mm 씩 줄인다(원래 자리 Y 190 은 40 당기면 닿지 않아 줄어듦). 기억하는 자리는 원래 목표. 가상 장면 통과, 실물 미시험.
 - 변경: 음성 입력을 Jetson 직접 녹음·vosk 인식으로 전환(사용자 요청). `agent_config.json` voice.remote false, device "auto"(`voice_input.pick_device`: 본체 tegra·USB 카메라 마이크(무음)·HDMI 를 뺀 첫 USB 마이크를 고름, 없으면 단추에 "USB 마이크가 없습니다" 안내). `launch.sh` 점검이 USB 마이크 유무를 알린다. 현재 Jetson 에는 USB 마이크가 없어 꽂아야 한다. 노트북 받아쓰기 다리(voice_bridge.ps1)는 remote true 로 되돌리면 그대로 쓴다.
 - 수정(버그): `vla_agent/hangul_ime.py` Shift 등 조합키를 누르는 순간 조합 중 글자를 확정해 '있' 이 '이ㅆ' 으로 들어갔다. 조합키 자체는 무시하고 다음 글자 키에서 처리한다. 가짜 입력칸으로 '있음' 조합 확인.
 - 추가: `vla_agent/spot_look.py` — 바깥 자리(PL·PR)에 잠시 치운 물체를 되돌리기 전에 카메라를 그 자리로 돌려(cap_look.pose_for 자세: PR [55,130,38,-35,90], PL [126,…]) 촬영·검출하고 박스 가운데를 높이 h/2 평면에 내려 실제 위치를 잰 뒤 관측 자세로 돌아와 그 위치에서 집는다(`agent.execute` lazy 경로, `agent_config.json` spot_look). 사용자 관찰: 종이컵은 놓을 때 앞으로 더 나간다. 투영↔역투영 왕복 검증 통과(두 자리 모두 오차 0). 못 보거나 70 mm 넘게 다르면 기억한 좌표로. 가상 팔에서는 하지 않음. 실물 미시험.

@@ -23,7 +23,7 @@ RELOCATE = {"enabled": True, "min_h_mm": 100, "corridor_mm": 75, "row_gap_mm": 1
             "park_spots": {"PL": [-140, 200], "PR": [140, 200]}}   # 잠시 치울 자리: 작업 영역 좌우 바깥(매트 좌표). 칸(P1~P6)보다 먼저 쓴다 (2026-12-08 사용자: 컵을 P5 에 두면 뒤 물체를 가린다)   # min_h 100: 앞줄 통로는 비타500(140)만 치운다. 컵(71)은 넘어간다 (2026-12-08)
 GRIP = {"open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 70, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20, "knuckle_extra_mm": 20,
         "always_park": ["paper_cup", "defect_crush"], "always_park_mm": 75}   # 이 품목이 집는 점에서 always_park_mm 안(바로 옆 칸 60~67)에 있으면 계산과 상관없이 잠시 치운다 (2026-12-08 사용자)   # 관절부는 손가락 끝보다 20 mm 더 벌어진다(끝 70 → 관절부 90, 2026-12-08 사용자 측정)   # open_max 90: 끝까지 열면 관절부가 90 mm 까지 벌어진다 (2026-12-08 사용자)
-PLACE = {"low": True, "floor_z": 0.0}
+PLACE = {"low": True, "floor_z": 0.0, "pull_mm": 40, "pull_classes": ["paper_cup", "defect_crush"]}   # 매트에 놓을 때(상자 제외) 종이컵은 로봇 쪽으로 40 mm 당겨 놓는다 (2026-12-08 사용자)
 
 
 def settings(cfg, key, base):

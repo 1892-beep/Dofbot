@@ -610,8 +610,27 @@ class Agent(object):
             if d < r_me + SB.object_radius(o) + margin:
                 nm = C.KO.get(o["cls"], o["cls"])
                 return "%s에 %s 있음 (%.0f mm, (X %.0f, Y %.0f))" % (label if label.endswith("자리") else label + " 자리", PL.josa(nm, "이", "가"), d, o["mat"][0], o["mat"][1]), None, None
-        from calib_bridge import mat_to_base
-        tx, ty = mat_to_base(X, Y)
+        from calib_bridge import mat_to_base, base_to_mat
+        Xp, Yp = X, Y
+        pl_ = GP.settings(self.cfg, "place", GP.PLACE)
+        pull = float(pl_.get("pull_mm") or 0)
+        if pull and (it.get("base") or it.get("cls")) in (pl_.get("pull_classes") or []):
+            # 종이컵은 놓을 때 떨어지며 로봇 반대쪽으로 더 나간다(사용자 관찰 2026-12-08) → 매트에 놓을 때(상자 제외) 목표보다 로봇 쪽으로 pull_mm 당겨 놓는다.
+            # 당긴 점에 팔이 닿지 않으면(1번 축에 너무 가까움) 10 mm 씩 줄인다
+            bX, bY = base_to_mat(0.0, 0.0)
+            d = math.hypot(bX - X, bY - Y) or 1.0
+            sp = it["spec"]
+            z_put = round(float(pl_["floor_z"]) + float(SB.box_geom(self.cfg)["floor_clear"]) + float(sp["z"]), 1)
+            used_pull = 0.0
+            for cand in [pull - 10.0 * k for k in range(int(pull // 10) + 1)]:
+                cx_, cy_ = X + (bX - X) / d * cand, Y + (bY - Y) / d * cand
+                bx_, by_ = mat_to_base(cx_, cy_)
+                if cand <= 0 or P.reachable(bx_, by_, z_put, float(sp["safe"]), sp["roll"]):
+                    Xp, Yp, used_pull = cx_, cy_, max(cand, 0.0)
+                    break
+            self.log("  %s: 놓는 점을 로봇 쪽으로 %.0f mm 당김 (X %.0f, Y %.0f) → (X %.0f, Y %.0f)%s"
+                     % (C.KO.get(it["cls"], it["cls"]), used_pull, X, Y, Xp, Yp, "" if used_pull >= pull else " (%.0f 은 팔이 닿지 않아 줄임)" % pull))
+        tx, ty = mat_to_base(Xp, Yp)
         spec = dict(it["spec"], box=None, cell=cell, target_xy=(float(tx), float(ty)), target_mat=(float(X), float(Y)), slot=0)
         me = dict(it, spec=spec)
         others = self._others(it, ignore)
@@ -631,7 +650,7 @@ class Agent(object):
         near = [o for o in others if o.get("mat") is not None and o.get("cls") != "box_wall" and math.hypot(o["mat"][0] - X, o["mat"][1] - Y) < 80]
         spec["release"] = GP.release_deg(it, spec, self.cfg) if near else P.GRIP_OPEN     # 옆에 물체가 없으면 놓을 때 바로 끝까지 열어 복귀를 한 궤적으로
         if not P.reachable(tx, ty, spec["drop"], spec["safe"], spec["roll"]):
-            return "%s(X %.0f, Y %.0f)은 팔이 닿지 않음" % (label, X, Y), spec, None
+            return "%s(X %.0f, Y %.0f)은 팔이 닿지 않음" % (label, Xp, Yp), spec, None
         look = list(P.arm.LOOK) + [P.GRIP_OPEN]
         try:
             plan = P.with_orders(P.plan_path(it["xy"][0], it["xy"][1], spec, 0), look)

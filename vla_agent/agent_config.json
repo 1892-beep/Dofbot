@@ -47,7 +47,9 @@
   },
   "place": {
     "_설명": "놓기 높이(grip_plan.place_height). low=true 면 물체 바닥이 상자 바닥(floor_z) + 그 자리에 쌓인 높이 + box_geom.floor_clear 에 오도록 내려 놓는다(집을 때의 z 만큼 매달린 것을 고려). 손가락이 벽에 닿으면 벽 위에서 놓는다. false 면 물체 값 drop 그대로",
-    "low": true, "floor_z": 0.0
+    "low": true, "floor_z": 0.0,
+    "_pull": "매트에 놓을 때(칸·바깥 자리·원래 자리, 상자 제외) pull_classes 품목은 목표보다 로봇 쪽으로 pull_mm 당겨 놓는다. 종이컵은 놓을 때 떨어지며 앞으로 더 나간다(2026-12-08 사용자)",
+    "pull_mm": 40, "pull_classes": ["paper_cup", "defect_crush"]
   },
   "box_geom": {
     "_설명": "상자 안쪽 [x 방향, y 방향] mm(2026-12-08 실측: 매트 X ±150~280, Y -50~100 → 바깥 150×130, 벽 5 → 안쪽 140×120. 중심은 sort_config boxes), 벽 높이, 벽 두께, 자리가 벽에서 떨어져야 하는 여유, 물체 바닥이 상자 바닥 위로 남겨야 하는 여유. 벽은 clearance 에 '키 큰 물체' 로 들어간다",
