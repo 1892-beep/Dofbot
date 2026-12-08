@@ -393,8 +393,8 @@ class Agent(object):
                    and math.hypot(o["mat"][0] - X, o["mat"][1] - Y) < r_me + SB.object_radius(o) + self.PARK_MARGIN for o in self.items):
                 continue
             ghost = dict(b, mat=[X, Y], id=None)
-            if any(ghost in self.blockers_for(t, exclude=()) or self._would_block(ghost, t) for t in targets):
-                continue
+            if not is_spot and any(ghost in self.blockers_for(t, exclude=()) or self._would_block(ghost, t) for t in targets):
+                continue                                     # 바깥 자리는 작업 영역 밖이라 대상을 막지 않는다고 본다
             best.append((0 if is_spot else 1, math.hypot(X - b["mat"][0], Y - b["mat"][1]), name))   # 바깥 자리 먼저, 그다음 가까운 칸
         return [n for _, _, n in sorted(best)]
 
@@ -470,6 +470,8 @@ class Agent(object):
                 if it is None or bo is None or bid not in parked_pos:
                     continue
                 X, Y = parked_pos[bid]
+                if any(abs(X - sx) < 1 and abs(Y - sy) < 1 for sx, sy in spots.values()):
+                    continue                                 # 작업 영역 바깥 자리는 막지 않는다 (2026-12-08 실물: PR→PL→PR 로 세 번 옮김)
                 ghost = dict(bo, mat=[X, Y], xy=list(mat_to_base(X, Y)))
                 if not self._would_block(ghost, it):
                     continue

@@ -717,6 +717,7 @@ class AgentUI(object):
         n = 0
         i = 0
         steps = plan["steps"]
+        hop_seen = {}                                        # 임시(temp) 단계 횟수: agent.execute 의 키(oid, oid#hopN, oid#back)와 같게
         while i < len(steps):
             n += 1
             if steps[i]["skill"] == "go_home":
@@ -732,8 +733,17 @@ class AgentUI(object):
             dest = p.get("box") or p.get("cell") or ("원래 자리" if p.get("at") else "")
             if steps[i].get("temp"):
                 name = ("(되돌림) " if p.get("at") else "(잠시 치움) ") + name
-            iid = oid + "#back" if p.get("at") else oid
-            self.tree.insert("", "end", iid=iid, values=(n, oid, name, {"left": "왼쪽", "right": "오른쪽"}.get(dest, dest), "…", ""), tags=("run",))
+            if p.get("at"):
+                iid = oid + "#back"
+            elif steps[i].get("temp"):
+                k = hop_seen.get(oid, 0)
+                hop_seen[oid] = k + 1
+                iid = oid if k == 0 else "%s#hop%d" % (oid, k)
+            else:
+                iid = oid
+            if self.tree.exists(iid):
+                iid = "%s#%d" % (iid, n)
+            self.tree.insert("", "end", iid=iid, values=(n, oid, name, PL.dest_ko(dest) if dest not in ("left", "right") else {"left": "왼쪽", "right": "오른쪽"}[dest], "…", ""), tags=("run",))
             i += 2
 
     def show_row(self, rec):
@@ -867,8 +877,21 @@ class AgentUI(object):
             while True:
                 ev = self.events.get_nowait()
                 kind, data = ev[0], ev[1]
+                try:
+                    self.handle_event(kind, data)
+                except Exception as e:                       # 표 갱신 등 화면 쪽 오류로 이벤트 루프가 죽으면 기록·계획이 모두 안 보인다 (2026-12-08 실물: 같은 id 행 두 번 → 멈춤)
+                    self.log("[화면 오류] %s 이벤트: %s" % (kind, e))
+        except queue.Empty:
+            pass
+        if self.auto:
+            self.autotest()
+        self.root.after(80, self.poll_events)
+
+    def handle_event(self, kind, data):
+        if True:
+            if True:
                 if kind == "log":
-                    self.log(data)
+                    self.log(data, to_file=False)
                 elif kind == "state":
                     self.show_state()
                 elif kind == "stage":
@@ -893,11 +916,6 @@ class AgentUI(object):
                         self.result_text.set(data["sentence"])
                     self.t_start = None
                     self.last_rec = data
-        except queue.Empty:
-            pass
-        if self.auto:
-            self.autotest()
-        self.root.after(80, self.poll_events)
 
     stage = ""
     last_rec = None
@@ -945,13 +963,19 @@ class AgentUI(object):
             return None
 
     def log_async(self, message):
-        """작업 스레드에서 부르는 log: 화면 스레드로 넘긴다"""
-        self.events.put(("log", message))
+        """작업 스레드에서 부르는 log: 화면 스레드로 넘긴다. 파일에는 여기서 바로 쓴다(화면 루프가 멈춰도 기록이 남게, 2026-12-08)"""
+        if self.log_file is not None:
+            try:
+                self.log_file.write(u"%s  %s\n" % (datetime.datetime.now().strftime("%H:%M:%S"), message))
+                self.log_file.flush()
+            except (IOError, OSError, ValueError):
+                self.log_file = None
+        self.events.put(("log", message, True))
 
-    def log(self, message):
+    def log(self, message, to_file=True):
         line = "{}  {}".format(datetime.datetime.now().strftime("%H:%M:%S"), message)
         print(line, file=sys.stderr, flush=True)
-        if self.log_file is not None:
+        if to_file and self.log_file is not None:
             try:
                 self.log_file.write(u"%s\n" % line)
                 self.log_file.flush()
