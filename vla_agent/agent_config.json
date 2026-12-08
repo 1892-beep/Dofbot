@@ -135,7 +135,7 @@
     "timeout_s": 20.0,
     "inbox": true,
     "inbox_path": "",
-    "remote": false,
+    "remote": true,
     "request_path": "",
     "remote_wait_s": 20.0
   }
