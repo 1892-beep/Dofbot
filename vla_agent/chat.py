@@ -127,7 +127,7 @@ class ChatSession(object):
                 self.pending, self.state = None, "idle"
                 self.say("assistant", "실행합니다.")
                 rec = self.ag.finish(rec, plan, phys)
-                self.say("assistant", rec["sentence"] or "")
+                self.say("assistant", (rec["sentence"] or "") + took(rec))
                 return rec
             if is_no(text):
                 self.pending, self.state = None, "idle"
@@ -179,11 +179,22 @@ class ChatSession(object):
             return None
         self.state = "idle"
         rec = self.ag.finish(rec, plan, phys)
-        self.say("assistant", rec["sentence"] or "")
+        self.say("assistant", (rec["sentence"] or "") + took(rec))
         return rec
 
 
 _WS = re.compile(r"\s+")
+
+
+def took(rec):
+    """결과 문장 뒤에 붙일 소요 시간: 실행까지 한 명령이면 " (총 99초: 관측 2 · 계획 2 · 실행 95)", 아니면 "" (2026-12-08)."""
+    lat = (rec or {}).get("latency_s") or {}
+    if "execute" not in lat:
+        return ""
+    parts = [(k, lat[k]) for k in ("observe", "plan", "execute") if k in lat]
+    total = lat.get("total") or sum(v for _, v in parts)
+    ko = {"observe": "관측", "plan": "계획", "execute": "실행"}
+    return " (총 %.0f초: %s)" % (total, " · ".join("%s %.0f" % (ko[k], v) for k, v in parts))
 
 
 def one_line(text, limit=120):
