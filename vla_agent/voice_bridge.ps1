@@ -41,7 +41,7 @@ public struct INPUT { public uint type; public uint pad; public ushort wVk; publ
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
 [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
 [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-public static uint Key(ushort scan, bool ext, bool up) {
+public static uint Tap(ushort scan, bool ext, bool up) {
     INPUT[] a = new INPUT[1];
     a[0].type = 1; a[0].wScan = scan;
     a[0].dwFlags = (uint)(0x0008 | (ext ? 0x0001 : 0) | (up ? 0x0002 : 0));
@@ -57,13 +57,13 @@ public static bool Foreground(IntPtr h) {
 
 function Press-WinH {
     # Win + H: 받아쓰기 패널 열기/닫기. keybd_event 대신 SendInput + 스캔코드(LWIN 0x5B 확장키, H 0x23) 로 보낸다 (2026-12-08: keybd_event 로는 패널이 글을 안 받음)
-    [DofbotWin.Key]::Key(0x5B, $true, $false)
+    [DofbotWin.Key]::Tap(0x5B, $true, $false)
     Start-Sleep -Milliseconds 40
-    [DofbotWin.Key]::Key(0x23, $false, $false)
+    [DofbotWin.Key]::Tap(0x23, $false, $false)
     Start-Sleep -Milliseconds 60
-    [DofbotWin.Key]::Key(0x23, $false, $true)
+    [DofbotWin.Key]::Tap(0x23, $false, $true)
     Start-Sleep -Milliseconds 40
-    [DofbotWin.Key]::Key(0x5B, $true, $true)
+    [DofbotWin.Key]::Tap(0x5B, $true, $true)
 }
 
 $sshOpts = "-T -o ConnectTimeout=6 -o ConnectionAttempts=1 -o AddressFamily=inet -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
