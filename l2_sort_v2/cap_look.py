@@ -33,9 +33,9 @@ DEFAULT = {
     "match_px": 80,         # 예상 꼭대기 픽셀과 판정한 끝의 허용 거리
     "min_tip_z": 100,       # 확인 자세에서 그리퍼 끝 최소 높이 (mm) - 물체와 부딪히지 않게
     "open_orange": 0.45,    # 위쪽 끝의 주황 비율이 이 이하면 뚜껑 없음. CAP_ORANGE(0.78) 이상이면 뚜껑 있음, 사이는 모름
-    "yolo": "yolo",         # 확인 자세 화면의 YOLO 분류(vita500 / defect_cap)를 함께 쓰는 법 (2026-12-08):
-                            #   yolo: 신뢰도 yolo_conf 이상이면 YOLO 가 정하고, 없거나 낮을 때만 색 판정 (기본. 실물에서 호박색 병목을 색 판정이
-                            #         주황 100 % 로 재어 '뚜껑 있음' 으로 틀렸고 YOLO 는 defect_cap 97 % 로 맞았다 - 2026-12-08 13:45)
+    "yolo": "yolo",         # 확인 자세 화면의 YOLO 분류(vita500 / defect_cap)를 쓰는 법 (2026-12-08):
+                            #   yolo: 색 검사를 쓰지 않고 YOLO 만. 신뢰도 yolo_conf 미만이거나 검출이 없으면 모름 (기본. 실물에서 호박색 병목을
+                            #         색 판정이 주황 100 % 로 재어 '뚜껑 있음' 으로 틀렸고 YOLO 는 defect_cap 97 % 로 맞았다 - 2026-12-08 13:45)
                             #   fill: 색 판정이 모름일 때만 YOLO 가 정한다 (색 판정과 어긋나면 색 판정을 쓰고 비고에 적음)
                             #   vote: 색 판정과 YOLO 가 어긋나면 모름으로 둔다 (보수적), 모름이면 YOLO 가 정한다
                             #   off:  YOLO 를 보지 않는다 (이전 동작)
@@ -186,6 +186,12 @@ def judge(frame, boxes, top_uv, s=None, votes=None):
     """확인 자세 촬영에서 병의 '위쪽 끝'을 보고 뚜껑을 정한다. boxes: 그 화면의 병 검출 박스들(없으면 예상 픽셀로 박스를 만든다).
     votes: [(박스, 모델 분류, 신뢰도)] 를 주면 with_yolo 로 YOLO 분류를 결합한다. 반환 dict(verdict, reason)."""
     s = s or DEFAULT
+    if votes is not None and str(s.get("yolo", "yolo")).lower() == "yolo":
+        # YOLO 만(2026-12-08): 색 검사를 돌리지 않는다. 예상 꼭대기 근처의 병 검출이 없거나 신뢰도가 낮으면 모름
+        got = _yolo_vote(votes, top_uv, s)
+        if got is None:
+            return dict(verdict="unknown", reason="확인 자세: 예상 꼭대기 근처에 병 검출 없음 (YOLO %d개)" % len(votes))
+        return C.yolo_cap(dict(verdict="unknown", reason=""), got[1], got[2], "yolo", float(s.get("yolo_conf", 0.6)))
     res = _judge_color(frame, boxes, top_uv, s)
     return with_yolo(res, votes, top_uv, s) if votes is not None else res
 

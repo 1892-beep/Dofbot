@@ -653,8 +653,11 @@ def test_cap(cfg):
         f, box = scene(cap, x0)
         o = C.merge([], [{"class": yolo, "score": sc, "box": box}], min(cfg["conf"], 0.5), cfg["cap_edge_px"], f, None, ys)[0]   # 0.55 가 검출 문턱(0.6)에 걸리지 않게
         got.append((o["class"], o["cap"]["verdict"], bool(o.get("cap_unknown"))))
-    check("관측 자세 YOLO 우선: 모름+YOLO 결함->결함, 색 '있음'+YOLO 결함->결함, 낮은 신뢰도->색 판정, 색 '없음'+YOLO 정상->정상",
-          ys[0] == "yolo" and got == [("defect_cap", "open", False), ("defect_cap", "open", False), ("vita500", "cap", False), ("vita500", "cap", False)], got)
+    check("관측 자세 YOLO 만: 끝이 화면 밖->보류, 뚜껑 보여도 YOLO 결함->결함, 낮은 신뢰도->보류, YOLO 정상->정상",
+          ys[0] == "yolo" and got == [("vita500", "unknown", True), ("defect_cap", "open", False), ("vita500", "unknown", True), ("vita500", "cap", False)], got)
+    f, box = scene(True, 150)
+    o = C.merge([], [{"class": "vita500", "score": 0.9, "box": [box[0], 0, box[2], box[3]]}], cfg["conf"], cfg["cap_edge_px"], f, None, ys)[0]
+    check("관측 자세 YOLO 만: 박스가 화면 위에 닿으면 보류 (YOLO 가 정상이라 해도)", o["class"] == "vita500" and o.get("cap_unknown") is True, o["cap"])
     f, box = scene(False)
     o = C.merge([], [{"class": "vita500", "score": 0.9, "box": box}], cfg["conf"], cfg["cap_edge_px"])[0]
     check("뚜껑 판정: 영상을 안 주면 모델 판정 그대로 (가상 장면)", o["class"] == "vita500" and "cap" not in o)
@@ -681,8 +684,13 @@ def test_cap(cfg):
     got = (L.with_yolo(capv, vote_open, top, s_yolo)["verdict"], L.with_yolo(capv, vote_cap, top, s_yolo)["verdict"],
            L.with_yolo(unk, vote_open, top, s_yolo)["verdict"], L.with_yolo(capv, [([280, 170, 360, 470], "defect_cap", 0.3)], top, s_yolo)["verdict"],
            L.with_yolo(capv, [], top, s_yolo)["verdict"], L.DEFAULT["yolo"])
-    check("확인 자세 YOLO 우선(기본 yolo): 색 '있음'+YOLO 없음->없음, 일치->있음, 모름+YOLO->없음, 낮은 신뢰도->색, YOLO 없으면 색",
-          got == ("open", "cap", "open", "cap", "cap", "yolo"), got)
+    check("확인 자세 YOLO 만(기본 yolo): 색 '있음'+YOLO 없음->없음, 일치->있음, 모름+YOLO->없음, 낮은 신뢰도->모름, YOLO 없으면 색 그대로(with_yolo)",
+          got == ("open", "cap", "open", "unknown", "cap", "yolo"), got)
+    import numpy as np
+    blank = np.zeros((480, 640, 3), np.uint8)
+    got = (L.judge(blank, [], top, s_yolo, vote_open)["verdict"], L.judge(blank, [], top, s_yolo, [])["verdict"],
+           L.judge(blank, [], top, s_yolo, [([280, 170, 360, 470], "vita500", 0.5)])["verdict"])
+    check("확인 자세 judge(YOLO 만): 색 검사 없이 YOLO 결함->없음, 검출 없음->모름, 낮은 신뢰도->모름", got == ("open", "unknown", "unknown"), got)
 
 
 def test_step(cfg):

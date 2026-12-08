@@ -403,17 +403,19 @@ def yolo_setting(cfg):
 
 def yolo_cap(cap, cls, score, mode, conf):
     """색 판정 cap(dict verdict·reason)에 YOLO 분류(cls: vita500 / defect_cap, score)를 결합한다.
-    yolo: 신뢰도 conf 이상이면 YOLO 가 정한다. fill: 색 판정이 모름일 때만. vote: 어긋나면 모름. off: 색 판정 그대로."""
+    yolo: 색 판정을 쓰지 않고 YOLO 만(신뢰도 conf 미만이면 모름). fill: 색 판정이 모름일 때만 YOLO. vote: 어긋나면 모름. off: 색 판정 그대로."""
     if mode == "off" or cls not in ("vita500", "defect_cap"):
         return cap
     yv = "open" if cls == "defect_cap" else "cap"
     tag = "YOLO %s %.0f%%" % (cls, score * 100)
+    if mode == "yolo":                                  # YOLO 만: 색 판정은 쓰지 않는다 (사용자 결정 2026-12-08). cap 은 비워도 된다
+        if score < conf:
+            return dict(verdict="unknown", reason="%s 는 신뢰도 낮아 모름" % tag)
+        return dict(verdict=yv, reason="%s 로 정함" % tag)
     if score < conf:
         return dict(cap, reason=cap["reason"] + " / %s 는 신뢰도 낮아 무시" % tag)
     if cap["verdict"] == yv:
         return dict(cap, reason=cap["reason"] + " / %s 일치" % tag)
-    if mode == "yolo":
-        return dict(verdict=yv, reason="%s 로 정함 (색 판정: %s)" % (tag, cap["reason"]))
     if cap["verdict"] == "unknown":
         return dict(verdict=yv, reason=cap["reason"] + " / %s 로 정함" % tag)
     if mode == "vote":
@@ -427,7 +429,8 @@ def merge(found, objects, conf, cap_edge, frame=None, cache=None, yolo=None):
       cap -> vita500, open -> defect_cap, unknown(한쪽 끝이 화면 밖) -> vita500 + 판정 보류.
     frame 이 없으면 이전 규칙(박스 윗변이 화면 위 cap_edge 픽셀 안이면 판정 보류)을 쓴다 (가상 장면).
     cache(list)를 주면 박스가 거의 그대로인 병은 앞 프레임의 판정을 다시 쓴다 (화면 미리보기용. 판정 한 번에 약 50 ms).
-    yolo=(mode, conf) 를 주면(yolo_setting) 관측 자세에서도 모델 분류를 색 판정과 결합한다(yolo_cap, 2026-12-08). 없으면 색 판정만."""
+    yolo=(mode, conf) 를 주면(yolo_setting) 모델 분류를 쓴다(yolo_cap, 2026-12-08): 기본 yolo 모드는 색 검사를 돌리지 않고
+    박스가 화면 위·좌·우 가장자리에 닿으면 보류(확인 자세행), 아니면 YOLO 분류. fill/vote 는 색 판정과 결합. 없으면 색 판정만."""
     P = load_pick()
     fresh = []
     for o in objects:
@@ -445,6 +448,16 @@ def merge(found, objects, conf, cap_edge, frame=None, cache=None, yolo=None):
         elif frame is not None and o["class"] in P.cap_check.BOTTLE_CLASSES and o["score"] >= conf:
             if hit:
                 cap = hit[0][1]
+            elif yolo and yolo[0] == "yolo":
+                # YOLO 만(2026-12-08): 병 박스가 화면 위·왼쪽·오른쪽 가장자리에 닿으면 뚜껑·병목이 화면 밖일 수 있어 보류한다
+                # (모델은 '윗부분이 화면 밖인 병 = 비타500' 으로 학습돼 잘린 병은 늘 정상으로 보므로 YOLO 분류로는 가를 수 없다).
+                # 아래 가장자리만 닿은 것(가까이 선 병의 바닥)은 윗부분이 보이므로 YOLO 분류를 쓴다. 보류된 병은 cap_look 이 확인 자세에서 다시 본다.
+                e = max(float(cap_edge or 0), 3.0)
+                W = frame.shape[1]
+                if o["box"][1] <= e or o["box"][0] <= e or o["box"][2] >= W - 1 - e:
+                    cap = dict(verdict="unknown", reason="병 윗부분(또는 끝)이 화면 밖 -> 확인 자세에서 YOLO 로 다시 봄")
+                else:
+                    cap = yolo_cap(dict(verdict="unknown", reason=""), o["class"], float(o["score"]), yolo[0], yolo[1])
             else:
                 res = P.cap_check.check_cap(frame, o["box"])
                 cap = dict(verdict=res["verdict"], reason=res["reason"])
