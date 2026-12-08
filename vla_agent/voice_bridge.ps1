@@ -42,6 +42,7 @@ public struct INPUT { public uint type; public uint pad; public ushort wVk; publ
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
 [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
 [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 public static uint Tap(ushort scan, bool ext, bool up) {
     INPUT[] a = new INPUT[1];
     a[0].type = 1; a[0].wScan = scan;
@@ -57,7 +58,15 @@ public static bool Foreground(IntPtr h) {
 '@
 
 function Press-WinH {
-    # Win + H: 받아쓰기 패널 열기/닫기. keybd_event 대신 SendInput + 스캔코드(LWIN 0x5B 확장키, H 0x23) 로 보낸다 (2026-12-08: keybd_event 로는 패널이 글을 안 받음)
+    # Win + H: 받아쓰기 패널 열기/닫기. 14:11 에 실제로 받아쓰기가 됐던 방식(keybd_event)을 기본으로 쓰고, 안 들리면 SendInput 스캔코드로 한 번 더 (2026-12-08)
+    [DofbotWin.Key]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
+    [DofbotWin.Key]::keybd_event(0x48, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [DofbotWin.Key]::keybd_event(0x48, 0, 2, [UIntPtr]::Zero)
+    [DofbotWin.Key]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+}
+
+function Press-WinH2 {
     [DofbotWin.Key]::Tap(0x5B, $true, $false)
     Start-Sleep -Milliseconds 40
     [DofbotWin.Key]::Tap(0x23, $false, $false)
@@ -234,8 +243,9 @@ function Begin-Listen([string]$why) {
         return
     }
     $form.TopMost = $true
-    $fgOk = [DofbotWin.Key]::Foreground($form.Handle)       # 다른 창이 앞에 있으면 받아쓰기가 그 창에 글을 넣는다 → 이 창을 앞으로 (AttachThreadInput)
     $form.Activate()
+    $fgOk = ([DofbotWin.Key]::GetForegroundWindow() -eq $form.Handle)
+    if (-not $fgOk) { $fgOk = [DofbotWin.Key]::Foreground($form.Handle) }   # 다른 창이 앞에 있을 때만 강제로 앞으로 (AttachThreadInput)
     $field.Focus()
     $field.Select($field.Text.Length, 0)
     for ($i = 0; $i -lt 10 -and -not $form.ContainsFocus; $i++) { Start-Sleep -Milliseconds 50; [System.Windows.Forms.Application]::DoEvents() }
@@ -292,8 +302,8 @@ $timer.Add_Tick({
             $state.retried = $true
             $state.t0 = $now
             $field.Focus()
-            Press-WinH
-            Set-Status '들리지 않아 받아쓰기를 다시 엽니다… 말하세요'
+            Press-WinH2
+            Set-Status '들리지 않아 받아쓰기를 다른 방식(SendInput)으로 다시 엽니다… 말하세요'
         } else {
             $state.listening = $false
             Set-Status '들리지 않았습니다. Jetson 의 [마이크] 를 다시 누르세요.'
