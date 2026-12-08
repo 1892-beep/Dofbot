@@ -87,6 +87,9 @@ def reconstruct(size, K, dist, R, t, pred, ww, floor):
 DIMS = {"battery": (7, 2.5, 49), "eraser": (10, 10, 11), "wood_cube": (15, 15, 30), "pingpong_ball": (19.5, 19.5, 39),
         "vita500": (21.5, 14, 140), "paper_cup": (25.5, 36, 71),
         "ref_tower": (15, 15, 120)}       # 기준 물체: 원목 큐브 4단 탑 (정확도 확인용, 2026-12-08)
+BASE_H = 6.0                           # 윤곽의 가장 아래 화소가 있다고 보는 높이 mm (밑점 계산). measure 의 h_thr 기본값과 같다.
+#   2026-12-08 기준 탑의 색 경계는 0~1.5 가 맞았지만(±1.6 mm), 팔 카메라 검출 위치와의 차이는 6 에서 평균 +1.9, 0 에서 -9.0 mm 이고
+#   이전 장면의 윤곽 높이도 6 이 가장 맞아 바꾸지 않았다(README '밑점 높이 가정').
 ROUND = ("pingpong_ball",)             # 둥근 품목: 서 있는 면이 없어 세움 보정을 하지 않는다
 REGION_R = {"eraser": 32.0}            # 원기둥으로 보기 어려운 긴 물체가 놓임새와 무관하게 들어가는 반지름 (지우개 60 x 19.5 의 대각선 절반)
 ALT_W = {"eraser": (11.0, 19.5, 60.0)}  # 놓임새·보는 방향에 따라 달라지는 폭
@@ -126,8 +129,8 @@ def _measure_pixels(rec, idx, core_ok, h_thr, min_px, base=None):
     okb = d[:, 2] < -1e-6
     if okb.sum() < 3:
         return None
-    lam = (h_thr - C[2]) / d[okb, 2]
-    bp = C[None, :] + d[okb] * lam[:, None]                          # 그 시선이 높이 h_thr 평면과 만나는 점
+    lam = (BASE_H - C[2]) / d[okb, 2]
+    bp = C[None, :] + d[okb] * lam[:, None]                          # 그 시선이 높이 BASE_H 평면과 만나는 점
     hd = np.hypot(bp[:, 0] - C[0], bp[:, 1] - C[1])
     near = bp[hd <= np.percentile(hd, 25)]                           # 태블릿에 가까운 쪽 = 앞쪽 밑점
     B = np.array([np.median(near[:, 0]), np.median(near[:, 1]), 0.0])
