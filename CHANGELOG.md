@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-08
+- 변경: `vla_agent/agent_ui.py` 마이크 단추가 듣는 동안 '듣는 중.'→'..'→'...' 으로 0.4초마다 돌며 붉은색 두 단계로 깜빡인다(`mic_blink`). 전에는 '노트북 듣는 중…' 이 단추 폭에 잘려 '…' 만 보였다. 단추 폭 7→9.
 - 추가: 마이크 단추로 노트북 받아쓰기를 깨우는 음성 다리. Jetson 의 USB 카메라 마이크는 최대 이득에서도 무음(최대 진폭 46/32767)이라 vosk 가 빈 결과를 냈다. `agent_config.json` voice.remote=true 면 `agent_ui` 마이크 단추가 `runs/voice_request.txt` 에 "<시각> start/stop" 을 적고(`voice_input.send_request`), 노트북의 `vla_agent/voice_bridge.ps1`(`Start_VoiceBridge.cmd`) 이 SSH `tail -F` 로 받아 Win+H 를 눌러 받아쓰고, 글이 1.8초 안 바뀌면 받은편지함으로 보낸다. 20초 안에 글이 안 오면 단추를 되돌림. Jetson 쪽 요청 쓰기는 확인, 노트북 스크립트는 미시험.
 - 추가: vosk 음성 인식이 Jetson(JetPack 4.6, GCC 8 libstdc++)에서 `undefined symbol` 로 로드되지 않아, Ubuntu 20.04 의 libstdc++6/libgcc-s1(GCC 10)을 `~/.local/lib/stdcxx10` 에 풀어 두고 `vla_agent/voice_input.py` `preload_stdcxx` 가 cv2·TensorRT 보다 먼저 전역으로 올린다(`agent_ui.py` 시작부). 실물에서 vosk 가 돌아 "인식 결과가 비어 있음" 까지 확인. vosk 모델은 한 번만 적재.
 - 추가·수정: `multiview/laptop/depth_geom.py` 밑동이 가려진 물체 처리. `foot_hidden()` 으로 판정(검출에 없는 물체에 의한 가림 포함)하면 밑점을 팔 카메라 검출 자리로 바꾸고(`base_from`), `upright()` 가 점군을 그 자리로 옮김(`mode: anchor`). 08:31 장면의 병: 폭 45.0 → 41.5(실제 43), 윤곽 높이 129.9 → 137.3, 점군의 면 Y 155~162 → 195~200. 검출에 없는 덩어리의 화소 번호가 목록 순서와 어긋나던 것도 고침. 두 점군의 바닥 무늬 정합은 2 mm 안(자세 문제 아님). 기존 장면 2개 결과 동일, 노트북 서버에서는 미시험.

@@ -340,7 +340,8 @@ class AgentUI(object):
         self.cmd_entry.focus_set()
         self.btn_send = tk.Button(row, text="보내기", font=f(10, True), width=7, command=self.start)
         self.btn_send.pack(side="left", padx=(4, 0))
-        self.btn_mic = tk.Button(row, text="마이크", font=f(10), width=7, command=self.mic)
+        self.btn_mic = tk.Button(row, text="마이크", font=f(10), width=9, command=self.mic)
+        self.mic_tick = 0                                    # 듣는 동안 단추 글·색을 깜빡이는 단계 (mic_blink)
         self.btn_mic.pack(side="left", padx=(4, 0))
         self.mic_on = False
         self.inbox = VI.Inbox(VI.settings(self.ag.cfg), self.ag.log)         # Windows 받아쓰기 → SSH → runs/voice_inbox.txt (voice_send.ps1)
@@ -528,8 +529,8 @@ class AgentUI(object):
                 self.log("녹음 시작 실패: %s" % e)
                 return
             self.mic_on = True
-            self.btn_mic.configure(text="녹음 중…", bg="#b03030", fg="#ffffff")
-            self.log("녹음 중 (최대 %.0f초). '녹음 중…' 을 다시 누르면 끝납니다." % float(v.s["max_s"]))
+            self.mic_blink("녹음 중")
+            self.log("녹음 중 (최대 %.0f초). 단추를 다시 누르면 끝납니다." % float(v.s["max_s"]))
             self.root.after(int(float(v.s["max_s"]) * 1000) + 300, self.mic_auto_stop)
             return
         self.mic_stop()
@@ -548,7 +549,7 @@ class AgentUI(object):
                 self.log("노트북 받아쓰기 요청 실패: %s" % e)
                 return
             self.mic_on = True
-            self.btn_mic.configure(text="노트북 듣는 중…", bg="#b03030", fg="#ffffff")
+            self.mic_blink("듣는 중")
             self.log("노트북 받아쓰기를 켰습니다 (%s). 노트북 쪽에 말하세요. 글이 오지 않으면 노트북의 voice_bridge.ps1 이 떠 있는지 확인" % os.path.basename(p))
             self.root.after(int(float(v.s.get("remote_wait_s") or 20) * 1000), self.mic_remote_timeout)
             return
@@ -566,6 +567,18 @@ class AgentUI(object):
     def mic_remote_reset(self):
         self.mic_on = False
         self.btn_mic.configure(text="마이크", bg=self.btn_send.cget("bg"), fg=self.btn_send.cget("fg"))
+
+    def mic_blink(self, label=None):
+        """듣는 동안 단추에 '듣는 중' + 점 1~3개를 0.4초마다 돌리고 붉은색을 두 단계로 깜빡인다 (2026-12-08: 긴 글이 잘려 '…' 만 보이던 문제)."""
+        if label is not None:
+            self.mic_label, self.mic_tick = label, 0
+        if not self.mic_on:
+            return
+        dots = "." * (self.mic_tick % 3 + 1)
+        bg = "#c83a3a" if self.mic_tick % 2 == 0 else "#8a2424"
+        self.btn_mic.configure(text="%s%s" % (self.mic_label, dots), bg=bg, fg="#ffffff")
+        self.mic_tick += 1
+        self.root.after(400, self.mic_blink)
 
     def mic_stop(self):
         self.mic_on = False
