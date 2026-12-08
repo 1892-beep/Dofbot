@@ -207,7 +207,10 @@ SYSTEM = """너는 DOFBOT 로봇팔 분류 작업의 계획기다. 한국어 명
  "question": "<clarify 일 때 되묻는 한 문장>", "options": ["<clarify 일 때 사용자가 고를 수 있는 짧은 답 2~5개. 예: '왼쪽 상자에', '건전지'>"], "reason": "<refuse 일 때 이유 한 문장>",
  "report": "<ok 일 때 무엇을 어디로 옮기는지 한 문장>"}
 규칙: pick 뒤에는 반드시 place. 한 물체는 한 번만. 단계는 12개 이하(물체 6개). 장면에 없는 물체나 모자라는 개수, 할 수 없는 동작(쌓기·던지기·상자 밖 위치 등)은
-refuse 와 이유. 대상이나 상자가 빠졌거나 어느 것을 말하는지 확실하지 않으면 clarify 와 질문. 확실하지 않으면 clarify 를 고른다.
+refuse 와 이유. 대상이나 상자가 빠졌거나 어느 것을 말하는지 확실하지 않으면 clarify 와 질문.
+clarify 는 물체나 상자가 정말 빠졌을 때만: 물체 이름(별칭·"동그란 공"·"음료수 병" 같은 설명 포함)이 장면의 물체에 해당하고 상자나 칸이 적혀 있으면 되묻지 말고 ok.
+장면에 없는 물체 이름(드라이버·가위 등)은 refuse "작업대에 X 가 없습니다". 던지기·굴리기·튕기기·쌓기는 refuse. 물체의 불량 여부는 묻지 않는다(장면의 status 그대로).
+"X 는 그대로 두고/놔두고 나머지는 …" 은 X 를 빼고 나머지 전부. "X 가 있으면 A, 없으면 B" 는 장면에 X 가 있으면 A 만, 없으면 B 만.
 "기본 자세로"·"원위치" 는 {"skill":"go_home"} 하나."""
 
 FEWSHOT = [
@@ -263,6 +266,24 @@ FEWSHOT = [
      {"objects": [{"id": "battery_1", "class": "battery", "status": "normal", "cell": "P1"}, {"id": "wood_cube_1", "class": "wood_cube", "status": "normal", "cell": "P3"}]},
      {"status": "ok", "understanding": "P3 칸의 물체(원목큐브)를 오른쪽 상자에 넣는다", "steps": [{"skill": "pick", "object_id": "wood_cube_1"}, {"skill": "place", "box": "right"}],
       "report": "원목큐브를 오른쪽 상자에 옮깁니다"}),
+    # 작은 모델(Ollama 3B)이 되묻기로 흐르던 경우 (2026-12-08): 설명으로 부른 물체, 그대로 두기, 조건, 던지기
+    ("동그란 공 오른쪽 통에 담아",
+     {"objects": [{"id": "pingpong_ball_1", "class": "pingpong_ball", "status": "normal", "cell": "P4"}, {"id": "eraser_1", "class": "eraser", "status": "normal", "cell": "P3"}]},
+     {"status": "ok", "understanding": "동그란 공 = 탁구공을 오른쪽 상자에 넣는다", "steps": [{"skill": "pick", "object_id": "pingpong_ball_1"}, {"skill": "place", "box": "right"}],
+      "report": "탁구공을 오른쪽 상자에 옮깁니다"}),
+    ("탁구공은 그대로 두고 나머지는 오른쪽에",
+     {"objects": [{"id": "pingpong_ball_1", "class": "pingpong_ball", "status": "normal", "cell": "P1"}, {"id": "battery_1", "class": "battery", "status": "normal", "cell": "P2"},
+                  {"id": "paper_cup_1", "class": "paper_cup", "status": "defect", "defect": "defect_crush", "cell": "P5"}]},
+     {"status": "ok", "understanding": "탁구공은 두고 나머지(건전지, 종이컵)를 오른쪽 상자에 넣는다", "steps": [{"skill": "pick", "object_id": "battery_1"}, {"skill": "place", "box": "right"},
+                                {"skill": "pick", "object_id": "paper_cup_1"}, {"skill": "place", "box": "right"}],
+      "report": "건전지와 종이컵을 오른쪽 상자에 옮깁니다"}),
+    ("큐브가 있으면 왼쪽에, 없으면 건전지를 왼쪽에",
+     {"objects": [{"id": "wood_cube_1", "class": "wood_cube", "status": "defect", "defect": "defect_stain", "cell": "P6"}, {"id": "battery_1", "class": "battery", "status": "normal", "cell": "P1"}]},
+     {"status": "ok", "understanding": "큐브가 있으므로 큐브만 왼쪽 상자에 넣는다", "steps": [{"skill": "pick", "object_id": "wood_cube_1"}, {"skill": "place", "box": "left"}],
+      "report": "원목큐브를 왼쪽 상자에 옮깁니다"}),
+    ("탁구공을 던져서 상자에 넣어",
+     {"objects": [{"id": "pingpong_ball_1", "class": "pingpong_ball", "status": "normal", "cell": "P4"}]},
+     {"status": "refuse", "understanding": "탁구공을 던져 넣는다", "steps": [], "reason": "던지기는 할 수 없는 동작입니다. 집어서 상자에 놓는 것만 할 수 있습니다"}),
 ]
 
 
@@ -1019,6 +1040,12 @@ def plan(command, scene, cfg=None, log=None, feedback=None, history=None, rules_
                     log("규칙 파서가 같은 질문을 반복 → LLM 에 대화를 넘긴다")
             else:
                 return clarify_options(out, scene, command), info
+        pre = RulePlanner().plan(rc, scene)
+        if pre.get("status") == "refuse" and ("할 수 없는 동작" in pre.get("reason", "") or "다루는 물체가 아닙니다" in pre.get("reason", "")):
+            info.update(source="rules", model="rules", latency_s=0.0)   # 안내문 R6-3: 없는 물체·할 수 없는 동작은 규칙으로 확정 거부 (2026-12-08: Ollama 3B 가 되묻기로 바꿈)
+            if log:
+                log("규칙 파서가 모르는 말 %r 이지만 거부로 확정: %s" % (rest, pre.get("reason")))
+            return clarify_options(pre, scene, command), info
         if log:
             log("규칙 파서가 모르는 말 %r → LLM 에 묻는다" % rest)
     if use_llm and backend(cfg) is not None:
