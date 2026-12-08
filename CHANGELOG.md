@@ -1,7 +1,6 @@
 # Changelog
 
 ## 2026-12-08
-- 수정(버그): `vla_agent/voice_bridge.ps1` Add-Type 컴파일 오류(클래스 이름 Key 와 같은 이름의 메서드 Key → Press 로 바꿈). 실물 노트북에서 '멤버 이름은 바깥쪽 형식과 같을 수 없습니다' 로 바로 닫혔다. 음성 입력은 다시 노트북 받아쓰기(voice.remote true)로(USB 마이크 없음).
 - 수정(버그): `vla_agent/voice_bridge.ps1` 시작 때 Add-Type 컴파일 오류("'Key': 멤버 이름은 바깥쪽 형식과 같을 수 없습니다")로 창이 뜨지 않았다. 클래스 `DofbotWin.Key` 안의 메서드 `Key` 를 `Tap` 으로 바꿈. 노트북 쪽 미시험.
 - 변경: 음성 입력을 다시 노트북 받아쓰기로 전환(사용자 요청). `vla_agent/agent_config.json` voice.remote true. Jetson 직접 녹음(Razer Seiren V3 Mini, plughw:3,0)은 15:36 녹음이 완전 무음(peak 0)이라 "인식 결과가 비어 있음" 이 났다(꽂은 직후 연결이 두 번 끊김, 마이크 음소거 여부 미확인. 15:38 재녹음은 신호 있음·vosk 인식됨). 노트북에서 `Start_VoiceBridge.cmd` 가 떠 있어야 한다. 전환 후 실물 미시험.
 - 변경: 종이컵(찌그러진 컵 포함)을 매트에 놓을 때(칸·바깥 자리·원래 자리, 상자 제외) 목표보다 로봇 쪽으로 40 mm 당겨 놓는다(`agent.plan_place_point`, `agent_config.json` place.pull_mm·pull_classes). 사용자 관찰: 놓을 때 떨어지며 앞으로 더 나간다. 당긴 점에 팔이 닿지 않으면 10 mm 씩 줄인다(원래 자리 Y 190 은 40 당기면 닿지 않아 줄어듦). 기억하는 자리는 원래 목표. 가상 장면 통과, 실물 미시험.
