@@ -62,14 +62,22 @@ def marker_corners():
     return out
 
 
+ARM_SMOOTH = False      # --arm-smooth: 폴더의 arm_smooth.npz(agent/arm_smooth.py)를 팔 점군으로 쓴다
+
+
 def arm_cloud(folder, n_max=140000):
     """폴더의 stereo.json(scan_pair.py)이 가리키는 팔 카메라 스캔의 합친 점군 → (cloud dict, meta dict). 없으면 (None, None)."""
     sp = os.path.join(folder, "stereo.json")
     if not os.path.exists(sp):
         return None, None
     st = json.load(open(sp, encoding="utf-8"))
-    p = np.load(os.path.join(st["folder"], "points_table.npy"))
-    rgb = np.load(os.path.join(st["folder"], "points_rgb.npy"))
+    smooth = ARM_SMOOTH and os.path.exists(os.path.join(folder, "arm_smooth.npz"))
+    if smooth:
+        az = np.load(os.path.join(folder, "arm_smooth.npz"))
+        p, rgb = az["pts"].astype(np.float64), az["rgb"]
+    else:
+        p = np.load(os.path.join(st["folder"], "points_table.npy"))
+        rgb = np.load(os.path.join(st["folder"], "points_rgb.npy"))
     keep = np.isfinite(p).all(1) & (p[:, 0] > -260) & (p[:, 0] < 260) & (p[:, 1] > 60) & (p[:, 1] < 440) & (p[:, 2] > -25) & (p[:, 2] < 200)
     try:                                                           # 화면 아래 그리퍼 손가락의 가짜 점 (대회용 코드는 읽기만)
         sys.path.insert(0, os.path.join(SRC, "motion_stereo"))
@@ -86,7 +94,7 @@ def arm_cloud(folder, n_max=140000):
     cloud = {"n": int(len(p)), "scale": 0.5, "xyz": base64.b64encode(xyz.tobytes()).decode("ascii"),
              "rgb": base64.b64encode(rgb.astype(np.uint8).tobytes()).decode("ascii")}
     return cloud, {"time": st.get("time"), "folder": os.path.basename(st["folder"]), "centers": st.get("centers"), "yaw": st.get("yaw"),
-                   "points": n_all, "shown": int(len(p)), "above_10mm": int((p[:, 2] > 10).sum())}
+                   "points": n_all, "shown": int(len(p)), "above_10mm": int((p[:, 2] > 10).sum()), "smooth": bool(smooth)}
 
 
 def build_arm_only(folder, markers):
@@ -159,8 +167,11 @@ def main():
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--tag", default="base", help="depth_points_<꼬리표>.ply 의 꼬리표. arm 이면 태블릿 점군 없이 팔 쪽 스캔만(scan_pair.py 폴더)")
     ap.add_argument("--label", action="append", default=[], help="폴더 순서대로 라벨")
+    ap.add_argument("--arm-smooth", action="store_true", help="팔 점군으로 arm_smooth.npz(깊이 모델 + 스테레오 눈금)를 씀. 장면 key 뒤에 _as")
     ap.add_argument("--out", default=os.path.join(HERE, "data"))
     a = ap.parse_args()
+    global ARM_SMOOTH
+    ARM_SMOOTH = bool(a.arm_smooth)
     if a.list:
         for d in sorted(glob.glob(os.path.join(RUNS, "*"))):
             tags = sorted(os.path.basename(p)[len("depth_points_"):-4] for p in glob.glob(os.path.join(d, "depth_points_*.ply")))
@@ -181,7 +192,7 @@ def main():
         if sc is None:
             print("건너뜀 (depth_points_%s.ply 또는 stereo.json 없음, 노트북에서 depth_probe.py 를 먼저 실행):" % a.tag, d)
             continue
-        key = re.sub(r"[^A-Za-z0-9_-]", "_", sc["meta"]["folder"] + "_" + a.tag)
+        key = re.sub(r"[^A-Za-z0-9_-]", "_", sc["meta"]["folder"] + "_" + a.tag) + ("_as" if a.arm_smooth else "")
         fname = "scene_%s.json" % key
         with open(os.path.join(a.out, fname), "w", encoding="utf-8") as f:
             json.dump(sc, f, ensure_ascii=False, separators=(",", ":"))

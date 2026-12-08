@@ -241,7 +241,7 @@ function fillPanel(entry){
     ["태블릿 위치", "(" + S.cam.center.map(v => v.toFixed(0)).join(", ") + ") mm"],
     ["태블릿이 본 마커", m.tablet_markers + "개 (재투영 " + m.reproj_px + " px)"]] : [["태블릿 점", "없음 (아직 받지 못함)"]];
   $("meta").innerHTML = tab.concat(A ? [["팔 스캔 점", A.points.toLocaleString() + " (표시 " + A.shown.toLocaleString() + ", 바닥 위 10 mm 넘는 점 " + A.above_10mm.toLocaleString() + ")"],
-    ["팔 스캔", (A.time || "") + " · 1번 중심 " + (A.centers || []).join(", ") + "° · 쌍마다 ±" + Math.abs((A.yaw || [0])[0]) + "°"]] : [["팔 스캔 점", "없음"]]).concat([
+    ["팔 점군 처리", A.smooth ? "깊이 모델 + 스테레오 눈금 (매끈하게)" : "스테레오 원본"], ["팔 스캔", (A.time || "") + " · 1번 중심 " + (A.centers || []).join(", ") + "° · 쌍마다 ±" + Math.abs((A.yaw || [0])[0]) + "°"]] : [["팔 스캔 점", "없음"]]).concat([
     ["팔 카메라 검출", m.arm_detections + "개"], ["세움 보정", S.upright ? (S.upright.mode === "arm" ? "팔 카메라 검출 자리에 맞춤" : "밑점 위로 품목 모양대로 세움") : "없음 (원본)"], ["경계 필터", m.edge == null ? "-" : (m.edge*100).toFixed(0) + " %"]])
     .map(([k, v]) => "<dt>" + k + "</dt><dd>" + v + "</dd>").join("");
   const UP = {}; ((S.upright || {}).objects || []).forEach(u => UP[u.id] = u);
