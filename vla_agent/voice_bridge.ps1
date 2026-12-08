@@ -18,7 +18,8 @@ param(
     [string]$Inbox = $(if ($env:DOFBOT_VOICE_INBOX) { $env:DOFBOT_VOICE_INBOX } else { "~/src/vla_agent/runs/voice_inbox.txt" }),
     [string]$Request = $(if ($env:DOFBOT_VOICE_REQUEST) { $env:DOFBOT_VOICE_REQUEST } else { "~/src/vla_agent/runs/voice_request.txt" }),
     [int]$SilenceMs = 1800,
-    [int]$TimeoutS = 15
+    [int]$TimeoutS = 15,
+    [string]$Engine = 'auto'     # auto: Windows 음성 인식 API(WinRT, 패널 없이 직접 인식)가 되면 그것, 아니면 winh(Win+H 받아쓰기 패널). winrt / winh 로 못 박을 수 있다
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -129,6 +130,49 @@ $sender = [powershell]::Create()
     }
 }).AddArgument($outQ).AddArgument($inQ).AddArgument($Target).AddArgument($Inbox).AddArgument($sshOpts)
 [void]$sender.BeginInvoke()
+
+# ---- 3) Windows 음성 인식(WinRT SpeechRecognizer, ko-KR, 받아쓰기 주제): 별도 runspace. $jobs 에 'listen' 이 오면 한 문장을 듣고 $inQ 로 '#heard <base64>'.
+#      Win+H 패널처럼 초점·창 앞뒤에 좌우되지 않는다. 설정 > 개인 정보 > 음성 의 '온라인 음성 인식' 과 마이크 접근(데스크톱 앱)이 켜져 있어야 한다.
+#      초기화에 실패하면 '#engine winrt fail <이유>' 를 보내고, -Engine auto 면 Win+H 방식으로 넘어간다 (2026-12-08, 미시험).
+$jobs = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+$listener = [powershell]::Create()
+[void]$listener.AddScript({
+    param($jobs, $iq)
+    function AwaitOp($op, $type) {
+        $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+        $t = $m.MakeGenericMethod($type).Invoke($null, @($op))
+        [void]$t.Wait(-1)
+        return $t.Result
+    }
+    $rec = $null
+    try {
+        $null = [Windows.Media.SpeechRecognition.SpeechRecognizer, Windows.Media.SpeechRecognition, ContentType=WindowsRuntime]
+        $null = [Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime]
+        $lang = New-Object Windows.Globalization.Language -ArgumentList 'ko-KR'
+        $rec = New-Object Windows.Media.SpeechRecognition.SpeechRecognizer -ArgumentList $lang
+        $topic = New-Object Windows.Media.SpeechRecognition.SpeechRecognitionTopicConstraint -ArgumentList ([Windows.Media.SpeechRecognition.SpeechRecognitionScenario]::Dictation), 'dictation'
+        $rec.Constraints.Add($topic)
+        $r = AwaitOp $rec.CompileConstraintsAsync() ([Windows.Media.SpeechRecognition.SpeechRecognitionCompilationResult])
+        if ("$($r.Status)" -ne 'Success') { throw ('제약 컴파일 ' + $r.Status) }
+        $rec.Timeouts.InitialSilenceTimeout = [TimeSpan]::FromSeconds(8)
+        $rec.Timeouts.EndSilenceTimeout = [TimeSpan]::FromSeconds(1.2)
+        $iq.Enqueue('#engine winrt ok')
+    } catch {
+        $iq.Enqueue('#engine winrt fail ' + $_.Exception.Message)
+        $rec = $null
+    }
+    while ($true) {
+        $job = $null
+        if (-not $jobs.TryDequeue([ref]$job)) { Start-Sleep -Milliseconds 100; continue }
+        if ($null -eq $rec) { $iq.Enqueue('#hearfail 인식기 없음'); continue }
+        try {
+            $res = AwaitOp $rec.RecognizeAsync() ([Windows.Media.SpeechRecognition.SpeechRecognitionResult])
+            if ("$($res.Status)" -eq 'Success' -and $res.Text) { $iq.Enqueue('#heard ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($res.Text))) }
+            else { $iq.Enqueue('#hearfail ' + $res.Status) }
+        } catch { $iq.Enqueue('#hearfail ' + $_.Exception.Message) }
+    }
+}).AddArgument($jobs).AddArgument($inQ)
+[void]$listener.BeginInvoke()
 Write-Host "[2/2] 준비됨. Jetson 화면의 '마이크' 를 누르면 이 창에서 받아쓰기가 켜집니다. 창을 닫으면 끝납니다."
 
 function To-B64([string]$text) { return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text.Trim())) }
@@ -162,7 +206,7 @@ $close.Text = '닫기'
 $close.SetBounds(504, 130, 120, 32)
 $close.Add_Click({ $form.Close() })
 
-$state = @{ listening = $false; t0 = [DateTime]::Now; last = ''; changed = [DateTime]::Now; retried = $false; pending = 0; pids = @() }
+$state = @{ listening = $false; t0 = [DateTime]::Now; last = ''; changed = [DateTime]::Now; retried = $false; pending = 0; pids = @(); engine = $(if ($Engine -eq 'auto') { 'winh' } else { $Engine }); auto = ($Engine -eq 'auto') }
 
 function Set-Status([string]$t) { $status.Text = $t; Write-Host ((Get-Date -Format 'HH:mm:ss') + ' ' + $t) }
 
@@ -176,6 +220,13 @@ function Queue-Send([string]$text) {
 
 function Begin-Listen([string]$why) {
     $field.Clear()
+    if ($state.engine -eq 'winrt') {
+        $jobs.Enqueue('listen')
+        $state.listening = $true
+        $state.t0 = [DateTime]::Now
+        Set-Status ("듣는 중… 말하세요 (Windows 음성 인식, " + $why + ")")
+        return
+    }
     $form.TopMost = $true
     $fgOk = [DofbotWin.Key]::Foreground($form.Handle)       # 다른 창이 앞에 있으면 받아쓰기가 그 창에 글을 넣는다 → 이 창을 앞으로 (AttachThreadInput)
     $form.Activate()
@@ -213,12 +264,16 @@ $timer.Add_Tick({
         elseif ($line -eq '#connected') { if (-not $state.listening -and $state.pending -eq 0) { Set-Status "Jetson 과 연결됨. [마이크] 를 기다리는 중 ($Target)" } }
         elseif ($line -eq '#disconnected') { Set-Status 'Jetson 연결이 끊겼습니다. 3초 뒤 다시 붙습니다.' }
         elseif ($line.StartsWith('#error ')) { Set-Status ('SSH 오류: ' + $line.Substring(7)) }
+        elseif ($line -eq '#engine winrt ok') { if ($state.auto -or $state.engine -eq 'winrt') { $state.engine = 'winrt'; Set-Status 'Windows 음성 인식(WinRT) 준비됨. [마이크] 를 누르면 패널 없이 바로 듣습니다.' } }
+        elseif ($line.StartsWith('#engine winrt fail')) { if ($state.engine -eq 'winrt') { $state.engine = 'winh' }; Set-Status ('Windows 음성 인식을 못 써 Win+H 방식으로: ' + $line.Substring(19)) }
+        elseif ($line.StartsWith('#heard ')) { $t = From-B64 $line.Substring(7); $field.Text = $t; $state.listening = $false; Set-Status ('들림 | ' + $t); Queue-Send $t }
+        elseif ($line.StartsWith('#hearfail ')) { $state.listening = $false; Set-Status ('듣지 못함: ' + $line.Substring(10) + ' - [마이크] 를 다시 누르세요') }
         elseif ($line.StartsWith('#sent ')) { $state.pending = [Math]::Max(0, $state.pending - 1); Set-Status ('보냄 ' + (Get-Date -Format 'HH:mm:ss') + ' | ' + (From-B64 $line.Substring(6))) }
         elseif ($line.StartsWith('#sendfail ')) { $state.pending = [Math]::Max(0, $state.pending - 1); $t = From-B64 $line.Substring(10); $field.Text = $t; Set-Status ('보내지 못했습니다 (SSH 응답 없음). 글을 되돌려 놓았습니다 - [보내기] 로 다시') }
         elseif ($line -match '^\d+\s+start') { Write-Host ('요청 수신: ' + $line); Begin-Listen 'Jetson 마이크 단추' }
-        elseif ($line -match '^\d+\s+stop') { if ($state.listening) { Finish-Listen $true } }
+        elseif ($line -match '^\d+\s+stop') { if ($state.listening -and $state.engine -ne 'winrt') { Finish-Listen $true } }
     }
-    if (-not $state.listening) { return }
+    if (-not $state.listening -or $state.engine -eq 'winrt') { return }
     $now = [DateTime]::Now
     $t = $field.Text
     if ($t -ne $state.last) { $state.last = $t; $state.changed = $now; return }
@@ -244,6 +299,7 @@ $form.Add_FormClosed({
     $timer.Stop()
     try { $reader.Stop() } catch { }
     try { $sender.Stop() } catch { }
+    try { $listener.Stop() } catch { }
     foreach ($id in $state.pids) { try { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } catch { } }   # 상시 ssh 두 개 정리
 })
 $form.AcceptButton = $send
