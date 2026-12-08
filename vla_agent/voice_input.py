@@ -127,7 +127,21 @@ class VoiceInput(object):
             return False, "arecord(alsa-utils) 없음"
         if not list_devices():
             return False, "녹음 장치 없음 (arecord -l)"
+        if self.s["device"] == "auto" and self.pick_device() is None:
+            return False, "USB 마이크가 없습니다 (카메라 내장 마이크는 무음, Jetson 본체는 입력 없음). USB 마이크를 꽂고 다시 누르세요"
         return True, ""
+
+    SKIP_DEVICE_WORDS = ("tegra", "Camera", "HDMI")
+
+    def pick_device(self):
+        """device "auto": arecord -l 의 장치 중 Jetson 본체(tegra)·USB 카메라 내장 마이크(무음, 2026-12-08 측정)·HDMI 를 뺀 첫 USB 장치. 없으면 None."""
+        for d in list_devices():
+            if not any(w.lower() in d["name"].lower() for w in self.SKIP_DEVICE_WORDS):
+                return d["hw"]
+        return None
+
+    def device(self):
+        return (self.pick_device() or "plughw:2,0") if self.s["device"] == "auto" else str(self.s["device"])
 
     def recording(self):
         return self.proc is not None and self.proc.poll() is None
@@ -141,7 +155,7 @@ class VoiceInput(object):
         if not os.path.isdir(OUT_DIR):
             os.makedirs(OUT_DIR)
         self.path = os.path.join(OUT_DIR, time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6] + ".wav")
-        cmd = ["arecord", "-q", "-D", str(self.s["device"]), "-f", "S16_LE", "-c", "1", "-r", str(int(self.s["rate"])),
+        cmd = ["arecord", "-q", "-D", self.device(), "-f", "S16_LE", "-c", "1", "-r", str(int(self.s["rate"])),
                "-d", str(int(round(float(self.s["max_s"])))), self.path]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         self.t0 = time.time()

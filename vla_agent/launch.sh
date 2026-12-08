@@ -119,7 +119,9 @@ PY
     gmax=$(cat /sys/devices/gpu.0/devfreq/57000000.gpu/max_freq 2>/dev/null); gcur=$(cat /sys/devices/gpu.0/devfreq/57000000.gpu/cur_freq 2>/dev/null)
     if [ -n "$gmax" ] && [ "$gcur" = "$gmax" ]; then ok "클록 최대 (GPU $((gcur/1000000)) MHz)"; else warn "GPU 클록 $((${gcur:-0}/1000000)) MHz (최대 $((${gmax:-0}/1000000))). 'sudo jetson_clocks' 또는 jetson_clocks.service 등록"; fi
     # 6) 마이크 (음성 입력은 선택)
-    if arecord -l 2>/dev/null | grep -q "^card"; then ok "녹음 장치: $(arecord -l 2>/dev/null | grep '^card' | head -1 | cut -c1-60)"; else warn "녹음 장치 없음 (음성 입력은 쓸 수 없음)"; fi
+    local mic
+    mic=$(arecord -l 2>/dev/null | grep "^card" | grep -v -i "tegra\|Camera\|HDMI" | head -1 | cut -c1-60)
+    if [ -n "$mic" ]; then ok "USB 마이크: $mic"; else warn "USB 마이크 없음 (카메라 내장 마이크는 무음, 본체는 입력 없음 → 마이크 단추 못 씀. USB 마이크를 꽂으면 자동 선택)"; fi
     # 7) 네트워크 (2026-12-08): Jetson 이 wlan0 에 DOFBOT 접속점(10.42.0.1)을 띄우고 PC 가 거기 붙는다. 인터넷(Claude)은 wlan1 이 휴대폰 핫스팟·집 공유기로 받는다.
     if nmcli -t -f NAME,DEVICE,STATE con show --active 2>/dev/null | grep -q "^$AP_CON:$AP_IF:activated"; then
         ok "접속점 $AP_CON 켜짐 (wlan0 $AP_ADDR)"
