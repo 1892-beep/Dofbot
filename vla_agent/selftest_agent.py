@@ -231,7 +231,7 @@ def test_walls(cfg):
           "safe %.0f -> %.0f (z %.0f + 벽 %d + 여유 %d)" % (safe0, safe1, spec["z"], g["wall_h"], cfg["clearance"]["margin_mm"]))
     n = len(P.BOX_SLOTS)
     cl = [SB.slot_clearance(cfg, "left", k, 20.0) for k in range(n)]
-    check("상자 자리 여유: 가운데 자리가 가장 넉넉", cl[0] == max(cl) and cl[0] == 20.0, cl)
+    check("상자 자리 여유: 가운데 자리가 가장 넉넉 (안쪽 140×120, 12-08 실측)", cl[0] == max(cl) and cl[0] == 40.0, cl)
     check("놓기 높이 검사: 병(drop 160, z 112) 통과", SB.drop_check(cfg, dict(drop=160, z=112)) is None)
     check("놓기 높이 검사: 바닥에 닿는 값 거부", SB.drop_check(cfg, dict(drop=12, z=10)) is not None)
     # 벽 근처 집는 점: 이웃 검사로 미뤄지지 않음
@@ -341,10 +341,10 @@ def test_grip(cfg):
     g = SB.box_geom(cfg)
     check("놓기: 바닥 위 floor_clear 에 바닥이 오게 (drop = z + %.0f)" % g["floor_clear"], abs(d0[0] - (spec["z"] + g["floor_clear"])) < 0.1, d0)
     check("놓기: 쌓인 높이만큼 올림", abs(d1[0] - d0[0] - 30.0) < 0.1, d1)
-    check("놓기: 벽에 닿는 자리는 벽 위", d3[0] >= g["wall_h"] + P.GRASP_BACK and "벽" in d3[2], d3)
+    check("놓기: 안쪽 140×120 이라 4번째 자리도 벽 안에서 놓음 (12-08 실측 전에는 80 쪽 벽에 닿아 벽 위)", abs(d3[0] - d0[0]) < 0.1 and "벽" not in d3[2], d3)
     check("놓기: 손목 0° 로 벽 안 1번째 자리는 끝까지 열 수 있어 놓을 때 바로 끝까지 염", d0[1] == P.GRIP_OPEN, d0)
     d90 = GP.place_height(it, dict(spec, roll=90), "left", 0, 0.0, cfg)
-    check("놓기: 손목 90° 면 벽(80 mm 쪽)이 좁아 물체 폭+여유만 열고 관측 자세에서 끝까지 염", P.GRIP_OPEN < d90[1] < spec["close"], d90)
+    check("놓기: 손목 90° 도 안쪽 120 쪽에 끝까지 열림이 들어가 바로 끝까지 염 (12-08 실측)", d90[1] == P.GRIP_OPEN, d90)
     check("놓기: 벽 위에서 놓는 자리도 끝까지 염", d3[1] == P.GRIP_OPEN, d3)
     check("작은 물체 손목 270°: 큐브·건전지·지우개·탁구공 roll 180, 병 0, 컵 90", all(P.OBJ[n]["roll"] == 180 for n in ("wood_cube", "battery", "eraser", "pingpong_ball", "defect_dent", "defect_stain"))
           and P.OBJ["vita500"]["roll"] == 0 and P.OBJ["paper_cup"]["roll"] == 90, [P.OBJ[n]["roll"] for n in ("wood_cube", "battery", "eraser", "pingpong_ball")])
