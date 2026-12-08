@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-08
+- 수정(버그): `vla_agent/voice_bridge.ps1` 보내기가 창 스레드에서 ssh 를 동기로 띄워 SSH 가 멈추면 창이 '보내는 중…' 에서 굳어 옮기지도 닫지도 못했다(실물). 보내기를 별도 runspace 의 상시 SSH(원격 read 루프 + ok 응답, 8초 응답 없으면 다시 연결, 실패하면 글을 입력칸에 되돌림)로 옮기고, 닫을 때 상시 ssh 두 개를 정리한다. 받아쓰기 자체는 실물에서 동작 확인("탁구공을 오른쪽에 넣어줘"). 새 판은 미시험.
 - 변경: `vla_agent/agent_ui.py` 마이크 단추가 듣는 동안 '듣는 중.'→'..'→'...' 으로 0.4초마다 돌며 붉은색 두 단계로 깜빡인다(`mic_blink`). 전에는 '노트북 듣는 중…' 이 단추 폭에 잘려 '…' 만 보였다. 단추 폭 7→9.
 - 추가: 마이크 단추로 노트북 받아쓰기를 깨우는 음성 다리. Jetson 의 USB 카메라 마이크는 최대 이득에서도 무음(최대 진폭 46/32767)이라 vosk 가 빈 결과를 냈다. `agent_config.json` voice.remote=true 면 `agent_ui` 마이크 단추가 `runs/voice_request.txt` 에 "<시각> start/stop" 을 적고(`voice_input.send_request`), 노트북의 `vla_agent/voice_bridge.ps1`(`Start_VoiceBridge.cmd`) 이 SSH `tail -F` 로 받아 Win+H 를 눌러 받아쓰고, 글이 1.8초 안 바뀌면 받은편지함으로 보낸다. 20초 안에 글이 안 오면 단추를 되돌림. Jetson 쪽 요청 쓰기는 확인, 노트북 스크립트는 미시험.
 - 추가: vosk 음성 인식이 Jetson(JetPack 4.6, GCC 8 libstdc++)에서 `undefined symbol` 로 로드되지 않아, Ubuntu 20.04 의 libstdc++6/libgcc-s1(GCC 10)을 `~/.local/lib/stdcxx10` 에 풀어 두고 `vla_agent/voice_input.py` `preload_stdcxx` 가 cv2·TensorRT 보다 먼저 전역으로 올린다(`agent_ui.py` 시작부). 실물에서 vosk 가 돌아 "인식 결과가 비어 있음" 까지 확인. vosk 모델은 한 번만 적재.

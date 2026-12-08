@@ -1,15 +1,18 @@
 ﻿# Windows PowerShell 5.1 (-STA): Jetson 의 '마이크' 단추가 노트북 받아쓰기(Win + H)를 깨우게 하는 다리 (2026-12-08).
 #   Jetson agent_ui 의 마이크 단추(voice.remote=true) → ~/src/vla_agent/runs/voice_request.txt 에 "<시각> start" 한 줄
 #   → 이 스크립트가 SSH `tail -F` 로 그 줄을 받아 입력칸에 초점을 두고 Win + H 를 누른다 → 받아쓴 글이 입력칸에 쌓인다
-#   → 글이 SilenceMs 동안 바뀌지 않으면(말이 끝남) Win + H 로 닫고 SSH 로 Jetson 받은편지함(voice_inbox.txt)에 보낸다
+#   → 글이 SilenceMs 동안 바뀌지 않으면(말이 끝남) Win + H 로 닫고 Jetson 받은편지함(voice_inbox.txt)에 보낸다
 #   → agent_ui 가 1초마다 받은편지함을 읽어 대화 칸에 넣는다 (voice.auto_send 면 바로 보냄).
-# 음성 인식은 Windows 가 하므로 Jetson 에 마이크·STT 가 없어도 된다. 입력칸에서 손으로 치고 '보내기' 를 눌러도 된다(voice_send.ps1 과 같음).
-# 사용법:  powershell -STA -ExecutionPolicy Bypass -File X:\src\vla_agent\voice_bridge.ps1   (또는 Start_VoiceBridge.cmd)
+# 음성 인식은 Windows 가 하므로 Jetson 에 마이크·STT 가 없어도 된다. 입력칸에서 손으로 치고 '보내기' 를 눌러도 된다.
+# SSH 는 두 줄을 상시로 연다(둘 다 별도 runspace, 끊기면 3초 뒤 다시 붙음): 요청 읽기(tail -F)와 보내기(원격 read 루프 + ok 응답).
+# 창 스레드는 SSH 를 직접 부르지 않으므로 네트워크가 멈춰도 창은 움직이고 닫힌다 (처음 판은 보낼 때마다 ssh 를 새로 띄워 창이 멈췄다).
+# 사용법:  powershell -STA -ExecutionPolicy Bypass -File X:\src\vla_agent\voice_bridge.ps1
+#   (X: 의 .cmd 는 네트워크 경로라 더블클릭이 막히므로, 바탕화면 바로가기에 위 명령을 넣는다)
 #   -Target jetson      ~/.ssh/config 의 별칭 (기본)
 #   -SilenceMs 1800     글이 이만큼 안 바뀌면 끝난 것으로 보고 보낸다
 #   -TimeoutS 15        받아쓰기를 켠 뒤 이만큼 글이 없으면 Win + H 를 한 번 더 누른다(패널이 닫혀 있었을 때), 그래도 없으면 포기
 # 주의: Windows 받아쓰기는 설정 > 개인 정보 > 음성 에서 '온라인 음성 인식' 이 켜져 있어야 하고, 한국어 음성 팩이 있어야 한다.
-#       이 창이 화면 앞에 떠서 초점을 가져가므로, 켜 둔 채 다른 일을 하면 Win + H 가 그 창에 들어갈 수 있다.
+#       이 창이 받아쓰기 초점을 가져가므로, 켜 둔 채 다른 창에서 일하는 동안 Jetson 의 마이크를 누르면 이 창이 앞으로 나온다.
 param(
     [string]$Target = $(if ($env:DOFBOT_VOICE_TARGET) { $env:DOFBOT_VOICE_TARGET } else { "jetson" }),
     [string]$Inbox = $(if ($env:DOFBOT_VOICE_INBOX) { $env:DOFBOT_VOICE_INBOX } else { "~/src/vla_agent/runs/voice_inbox.txt" }),
@@ -36,32 +39,25 @@ function Press-WinH {
     [DofbotWin.Key]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
 }
 
-function Send-Line([string]$text) {
-    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text.Trim()))
-    $cmd = "mkdir -p `$(dirname $Inbox) && printf '%s\n' $b64 >> $Inbox"
-    & ssh -T -o ConnectTimeout=6 -o ConnectionAttempts=1 -o AddressFamily=inet $Target $cmd
-    return ($LASTEXITCODE -eq 0)
-}
+$sshOpts = "-T -o ConnectTimeout=6 -o ConnectionAttempts=1 -o AddressFamily=inet -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
 
 Write-Host "[1/2] SSH $Target 확인"
 & ssh -T -o ConnectTimeout=6 -o ConnectionAttempts=1 -o AddressFamily=inet $Target hostname
 if ($LASTEXITCODE -ne 0) { Write-Host "SSH 연결 실패. Wi-Fi(DOFBOT 접속점)와 ~/.ssh/config 의 Host $Target 을 확인하세요."; exit 1 }
 
-# Jetson 의 요청 파일을 tail -F 로 계속 읽는 별도 runspace. 끊기면 3초 뒤 다시 붙는다. 받은 줄은 큐로 넘긴다.
-$queue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+# ---- 1) 요청 읽기: Jetson 의 요청 파일을 tail -F 로 계속 읽는 runspace. 받은 줄은 $inQ 로.
+$inQ = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
 $reader = [powershell]::Create()
 [void]$reader.AddScript({
-    param($q, $target, $req)
+    param($q, $target, $req, $opts)
     while ($true) {
         try {
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName = 'ssh'
-            $psi.Arguments = "-T -o ConnectTimeout=6 -o ConnectionAttempts=1 -o AddressFamily=inet -o ServerAliveInterval=5 -o ServerAliveCountMax=2 $target `"mkdir -p `$(dirname $req); touch $req; tail -n 0 -F $req`""
-            $psi.UseShellExecute = $false
-            $psi.RedirectStandardOutput = $true
-            $psi.RedirectStandardError = $true
-            $psi.CreateNoWindow = $true
+            $psi.Arguments = "$opts $target `"mkdir -p `$(dirname $req); touch $req; tail -n 0 -F $req`""
+            $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
             $p = [System.Diagnostics.Process]::Start($psi)
+            $q.Enqueue('#pid ' + $p.Id)
             $q.Enqueue('#connected')
             while (-not $p.HasExited) {
                 $line = $p.StandardOutput.ReadLine()
@@ -69,14 +65,47 @@ $reader = [powershell]::Create()
                 $q.Enqueue($line)
             }
             $q.Enqueue('#disconnected')
-        } catch {
-            $q.Enqueue('#error ' + $_.Exception.Message)
-        }
+        } catch { $q.Enqueue('#error ' + $_.Exception.Message) }
         Start-Sleep -Seconds 3
     }
-}).AddArgument($queue).AddArgument($Target).AddArgument($Request)
-$readerHandle = $reader.BeginInvoke()
+}).AddArgument($inQ).AddArgument($Target).AddArgument($Request).AddArgument($sshOpts)
+[void]$reader.BeginInvoke()
+
+# ---- 2) 보내기: 원격에서 read 루프를 돌리는 상시 SSH. $outQ 의 글(base64)을 stdin 으로 넣고 'ok' 응답을 8초까지 기다린다. 결과는 $inQ 로 ('#sent' / '#sendfail').
+$outQ = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+$sender = [powershell]::Create()
+[void]$sender.AddScript({
+    param($oq, $iq, $target, $inbox, $opts)
+    $p = $null
+    while ($true) {
+        $b64 = $null
+        if (-not $oq.TryDequeue([ref]$b64)) { Start-Sleep -Milliseconds 100; continue }
+        $ok = $false
+        for ($try = 0; $try -lt 2 -and -not $ok; $try++) {
+            try {
+                if ($null -eq $p -or $p.HasExited) {
+                    $psi = New-Object System.Diagnostics.ProcessStartInfo
+                    $psi.FileName = 'ssh'
+                    $psi.Arguments = "$opts $target `"mkdir -p `$(dirname $inbox); while IFS= read -r l; do printf '%s\n' \`"`$l\`" >> $inbox && echo ok; done`""
+                    $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+                    $p = [System.Diagnostics.Process]::Start($psi)
+                    $iq.Enqueue('#pid ' + $p.Id)
+                    $p.StandardInput.AutoFlush = $true
+                }
+                $p.StandardInput.WriteLine($b64)
+                $task = $p.StandardOutput.ReadLineAsync()
+                if ($task.Wait(8000) -and $task.Result -eq 'ok') { $ok = $true }
+                else { try { $p.Kill() } catch { }; $p = $null }
+            } catch { try { if ($p) { $p.Kill() } } catch { }; $p = $null }
+        }
+        if ($ok) { $iq.Enqueue('#sent ' + $b64) } else { $iq.Enqueue('#sendfail ' + $b64) }
+    }
+}).AddArgument($outQ).AddArgument($inQ).AddArgument($Target).AddArgument($Inbox).AddArgument($sshOpts)
+[void]$sender.BeginInvoke()
 Write-Host "[2/2] 준비됨. Jetson 화면의 '마이크' 를 누르면 이 창에서 받아쓰기가 켜집니다. 창을 닫으면 끝납니다."
+
+function To-B64([string]$text) { return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text.Trim())) }
+function From-B64([string]$b64) { try { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) } catch { return $b64 } }
 
 $form = [System.Windows.Forms.Form]::new()
 $form.Text = 'DOFBOT · 음성 다리 (Jetson 마이크 단추 → 받아쓰기)'
@@ -106,9 +135,17 @@ $close.Text = '닫기'
 $close.SetBounds(504, 130, 120, 32)
 $close.Add_Click({ $form.Close() })
 
-$state = @{ listening = $false; t0 = [DateTime]::Now; last = ''; changed = [DateTime]::Now; retried = $false; link = '' }
+$state = @{ listening = $false; t0 = [DateTime]::Now; last = ''; changed = [DateTime]::Now; retried = $false; pending = 0; pids = @() }
 
 function Set-Status([string]$t) { $status.Text = $t; Write-Host ((Get-Date -Format 'HH:mm:ss') + ' ' + $t) }
+
+function Queue-Send([string]$text) {
+    if ([string]::IsNullOrWhiteSpace($text)) { Set-Status '문장이 비어 있습니다.'; return }
+    $outQ.Enqueue((To-B64 $text))
+    $state.pending++
+    Set-Status ('보내는 중… | ' + $text.Trim())
+    $field.Clear()
+}
 
 function Begin-Listen([string]$why) {
     $field.Clear()
@@ -127,41 +164,25 @@ function Begin-Listen([string]$why) {
 function Finish-Listen([bool]$sendIt) {
     $state.listening = $false
     $text = $field.Text
-    if ($sendIt -and -not [string]::IsNullOrWhiteSpace($text)) {
-        Press-WinH                                   # 패널 닫기 (받아쓰기는 닫기 전까지 계속 듣는다)
-        Set-Status '보내는 중…'
-        $form.Refresh()
-        if (Send-Line $text) {
-            Set-Status ('보냄 | ' + $text.Trim())
-            $field.Clear()
-        } else {
-            Set-Status 'SSH 로 보내지 못했습니다. 검은 창의 메시지를 확인하세요.'
-        }
-    } elseif (-not $sendIt) {
-        Press-WinH
-        Set-Status '글이 없어 보내지 않았습니다.'
-    }
+    Press-WinH                                       # 패널 닫기 (받아쓰기는 닫기 전까지 계속 듣는다)
+    if ($sendIt -and -not [string]::IsNullOrWhiteSpace($text)) { Queue-Send $text }
+    else { Set-Status '글이 없어 보내지 않았습니다.' }
 }
 
-$send.Add_Click({
-    $text = $field.Text
-    if ([string]::IsNullOrWhiteSpace($text)) { Set-Status '문장이 비어 있습니다.'; return }
-    $state.listening = $false
-    Set-Status '보내는 중…'
-    $form.Refresh()
-    if (Send-Line $text) { Set-Status ('보냄 | ' + $text.Trim()); $field.Clear() } else { Set-Status 'SSH 로 보내지 못했습니다.' }
-    $field.Focus()
-})
+$send.Add_Click({ $state.listening = $false; Queue-Send $field.Text; $field.Focus() })
 $listen.Add_Click({ Begin-Listen '손으로 켬' })
 
 $timer = [System.Windows.Forms.Timer]::new()
 $timer.Interval = 200
 $timer.Add_Tick({
     $line = $null
-    while ($queue.TryDequeue([ref]$line)) {
-        if ($line -eq '#connected') { $state.link = 'on'; if (-not $state.listening) { Set-Status "Jetson 과 연결됨. [마이크] 를 기다리는 중 ($Target)" } }
-        elseif ($line -eq '#disconnected') { $state.link = 'off'; Set-Status 'Jetson 연결이 끊겼습니다. 3초 뒤 다시 붙습니다.' }
-        elseif ($line.StartsWith('#error')) { Set-Status ('SSH 오류: ' + $line.Substring(7)) }
+    while ($inQ.TryDequeue([ref]$line)) {
+        if ($line.StartsWith('#pid ')) { $state.pids += [int]$line.Substring(5) }
+        elseif ($line -eq '#connected') { if (-not $state.listening -and $state.pending -eq 0) { Set-Status "Jetson 과 연결됨. [마이크] 를 기다리는 중 ($Target)" } }
+        elseif ($line -eq '#disconnected') { Set-Status 'Jetson 연결이 끊겼습니다. 3초 뒤 다시 붙습니다.' }
+        elseif ($line.StartsWith('#error ')) { Set-Status ('SSH 오류: ' + $line.Substring(7)) }
+        elseif ($line.StartsWith('#sent ')) { $state.pending = [Math]::Max(0, $state.pending - 1); Set-Status ('보냄 ' + (Get-Date -Format 'HH:mm:ss') + ' | ' + (From-B64 $line.Substring(6))) }
+        elseif ($line.StartsWith('#sendfail ')) { $state.pending = [Math]::Max(0, $state.pending - 1); $t = From-B64 $line.Substring(10); $field.Text = $t; Set-Status ('보내지 못했습니다 (SSH 응답 없음). 글을 되돌려 놓았습니다 - [보내기] 로 다시') }
         elseif ($line -match '^\d+\s+start') { Begin-Listen 'Jetson 마이크 단추' }
         elseif ($line -match '^\d+\s+stop') { if ($state.listening) { Finish-Listen $true } }
     }
@@ -187,11 +208,17 @@ $timer.Add_Tick({
     }
 })
 $form.Add_Shown({ $timer.Start() })
-$form.Add_FormClosed({ $timer.Stop(); try { $reader.Stop() } catch { } })
+$form.Add_FormClosed({
+    $timer.Stop()
+    try { $reader.Stop() } catch { }
+    try { $sender.Stop() } catch { }
+    foreach ($id in $state.pids) { try { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } catch { } }   # 상시 ssh 두 개 정리
+})
 $form.AcceptButton = $send
 $form.Controls.AddRange(@($how, $field, $status, $send, $listen, $close))
 $form.ActiveControl = $field
 [void]$form.ShowDialog()
 $form.Dispose()
 try { $reader.Dispose() } catch { }
+try { $sender.Dispose() } catch { }
 exit 0
