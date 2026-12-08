@@ -376,10 +376,15 @@ class Agent(object):
         taken |= set(taken_cells)
         from calib_bridge import mat_to_base
         best = []
-        for name, (x0, y0, x1, y1) in sorted(cells.items()):
-            if name == own or name in taken:
+        spots = self.park_spots()
+        cands = [(name, xy, True) for name, xy in sorted(spots.items())] + \
+                [(name, ((x0 + x1) / 2.0, (y0 + y1) / 2.0), False) for name, (x0, y0, x1, y1) in sorted(cells.items())]
+        for name, (X, Y), is_spot in cands:
+            if is_spot:
+                if name in taken_cells or math.hypot(X - b["mat"][0], Y - b["mat"][1]) < 30:
+                    continue
+            elif name == own or name in taken:
                 continue
-            X, Y = (x0 + x1) / 2.0, (y0 + y1) / 2.0
             tx, ty = mat_to_base(X, Y)
             if not P.reachable(tx, ty, b["spec"]["z"], b["spec"]["safe"], b["spec"]["roll"]):
                 continue
@@ -390,8 +395,8 @@ class Agent(object):
             ghost = dict(b, mat=[X, Y], id=None)
             if any(ghost in self.blockers_for(t, exclude=()) or self._would_block(ghost, t) for t in targets):
                 continue
-            best.append((math.hypot(X - b["mat"][0], Y - b["mat"][1]), name))
-        return [n for _, n in sorted(best)]
+            best.append((0 if is_spot else 1, math.hypot(X - b["mat"][0], Y - b["mat"][1]), name))   # 바깥 자리 먼저, 그다음 가까운 칸
+        return [n for _, _, n in sorted(best)]
 
     def parking_cell(self, b, targets, exclude_ids=(), taken_cells=()):
         c = self.parking_cells(b, targets, exclude_ids, taken_cells)
@@ -423,7 +428,11 @@ class Agent(object):
         parked_pos, hopn = {}, {}                            # 치워 둔 물체의 지금 칸 가운데(매트), 물체별 '다시 옮김' 횟수
         cells_cfg = {k: v for k, v in (self.cfg.get("cells") or {}).items() if not k.startswith("_")}
 
+        spots = self.park_spots()
+
         def cell_xy(name):
+            if name in spots:
+                return spots[name]
             x0, y0, x1, y1 = cells_cfg[name]
             return ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
 
@@ -518,8 +527,8 @@ class Agent(object):
                 new_phys[oid] = (spec, None, why) if why else (spec, p, None)
             else:
                 spec0, p0, why0 = phys.get(oid, (None, None, "계획 없음"))
-                if p0 is None and done and it is not None:  # 앞에 보낸 물체(예: 순서를 바꿔 먼저 상자로 간 막는 물체)가 없는 셈 치고 다시 계획 (2026-12-08)
-                    why2, spec2, p2 = self.plan_pick(it, dest, log=False, ignore=done)
+                if p0 is None and (done or parked) and it is not None:  # 앞에 보낸·치운 물체가 없는 셈 치고 다시 계획 (2026-12-08)
+                    why2, spec2, p2 = self.plan_pick(it, dest, log=False, ignore=parked | done)
                     if why2 is None:
                         spec2["assumed_gone"] = sorted(done)
                         new_phys[oid] = (spec2, p2, None)
@@ -559,10 +568,21 @@ class Agent(object):
 
     PARK_MARGIN = 2.0      # 잠시 치울 칸에서 이웃과 반지름 합에 더해 비워 둘 거리. 칸 간격(60·67 mm)에 컵(36)+공(19.5) 이 들어가게 놓기 기본(10)보다 작다 (2026-12-08)
 
+    def park_spots(self):
+        """잠시 치울 바깥 자리 {이름: (X, Y) 매트} (relocate.park_spots). 작업 영역 좌우 바깥이라 뒤 물체를 가리지 않는다 (2026-12-08)."""
+        rc = GP.settings(self.cfg, "relocate", GP.RELOCATE)
+        return dict((k, (float(v[0]), float(v[1]))) for k, v in (rc.get("park_spots") or {}).items() if not k.startswith("_"))
+
     def plan_place_cell(self, it, cell, log=True, ignore=(), margin=10.0):
-        """물체 하나를 매트 칸(P1~P6) 가운데에 내려놓는 계획 (2026-12-07). 칸이 비어 있어야 하고 팔이 닿아야 한다."""
+        """물체 하나를 매트 칸(P1~P6) 가운데 또는 바깥 자리(PL·PR)에 내려놓는 계획 (2026-12-07). 자리가 비어 있어야 하고 팔이 닿아야 한다."""
         cells = {k: v for k, v in (self.cfg.get("cells") or {}).items() if not k.startswith("_")}
         rect = cells.get(cell)
+        spots = self.park_spots()
+        if not rect and cell in spots:
+            X, Y = spots[cell]
+            if it.get("mat") is not None and math.hypot(it["mat"][0] - X, it["mat"][1] - Y) < 30:
+                return "이미 %s 에 있음" % cell, None, None
+            return self.plan_place_point(it, X, Y, PL.dest_ko(cell), cell=cell, log=log, ignore=ignore, margin=margin)
         if not rect:
             return "%s 칸의 좌표가 설정(cells)에 없음" % cell, None, None
         if it.get("mat") is not None and PL.cell_of(cells, it["mat"]) == cell:
@@ -641,7 +661,7 @@ class Agent(object):
             return self.plan_place_cell(it, box, log, ignore, margin)
         at = PL.parse_at(box)
         if at is not None:
-            return self.plan_place_point(it, at[0], at[1], "원래 자리", log=log, ignore=ignore, margin=-5.0)
+            return self.plan_place_point(it, at[0], at[1], "원래 자리", log=log, ignore=ignore, margin=-15.0)   # 원래 그 자리에 있었으므로 이웃과 모델 반지름이 겹쳐 보여도 되돌린다 (12-08: -5 → -15)
         P = C.load_pick()
         if not it.get("ok") or it.get("gp") is None:
             return it.get("note") or "집을 수 없음", None, None
@@ -795,6 +815,8 @@ class Agent(object):
                 cells = {k: v for k, v in (self.cfg.get("cells") or {}).items() if not k.startswith("_")}
                 at = self.world.placed_at(rec["sim_id"]) if rec.get("sim_id") is not None else None
                 want = PL.parse_at(box)
+                if want is None and box in self.park_spots():        # 바깥 자리(PL·PR)는 칸이 아니라 좌표로 본다
+                    want = self.park_spots()[box]
                 ok = at is not None and ((PL.cell_of(cells, at) == box) if want is None else math.hypot(at[0] - want[0], at[1] - want[1]) < 30)
             else:
                 ok = rec.get("sim_id") is not None and self.world.in_box(rec["sim_id"], box)
@@ -886,6 +908,7 @@ class Agent(object):
         used = set(o for o, _ in VL.pairs(plan) if o)       # 계획에 든 물체는 다른 물체의 재시도 후보가 되지 않는다
         temp_ids = set(s.get("object_id") for s in plan["steps"] if s.get("temp") and s.get("object_id"))
         fresh = False                                        # 이번 실행에서 다시 검출했는가 (첫 물체 집기 전 한 번)
+        P = C.load_pick()
         temp_flags = [bool(s.get("temp")) for s in plan["steps"] if s["skill"] in ("pick", "go_home")]
         queue_ = [(o, b, t) for (o, b), t in zip(VL.pairs(plan), temp_flags)]
         deferred = set()
@@ -904,9 +927,30 @@ class Agent(object):
                 key = oid if n == 0 else "%s#hop%d" % (oid, n)
             else:
                 key = oid
-            it = self._item(oid)
             spec, p, why = phys.get(key) or (None, None, "계획 없음")
+            blind = False                                      # 화면 밖 바깥 자리에서 기억한 좌표로 집을 때 True: 집기 전 확인(재검출)을 하지 않는다
+            if p == "lazy" and oid in self.moved:              # 치워 둔 물체: 기억한 자리 근처에서 찾고, 없으면(화면 밖) 기억한 좌표 그대로 (원래 자리의 관측 항목으로 돌아가지 않는다)
+                X, Y = self.moved[oid]
+                base = oid.rsplit("_", 1)[0]
+                cand = [o for o in self.items if (o.get("base") or o.get("cls")) == base and o.get("mat") is not None
+                        and math.hypot(o["mat"][0] - X, o["mat"][1] - Y) < 40]
+                it = dict(min(cand, key=lambda o: math.hypot(o["mat"][0] - X, o["mat"][1] - Y)), id=oid) if cand else None
+            else:
+                it = self._item(oid)
             if p == "lazy":                                    # 임시로 치운 물체를 원래 자리로: 지금 자리에서 계획
+                if it is None and oid in self.moved:         # 바깥 자리(PL·PR)는 화면 밖일 수 있다: 우리가 놓은 자리이므로 기억한 좌표로 집는다 (2026-12-08)
+                    orig = next((o for o in self.scene_items if o.get("id") == oid), None)
+                    if orig is not None:
+                        from calib_bridge import mat_to_base
+                        X, Y = self.moved[oid]
+                        x, y = mat_to_base(X, Y)
+                        it = dict(orig, mat=[X, Y], xy=(float(x), float(y)), ok=True, note="")
+                        it["gp"] = P.grasp_point(float(x), float(y), it["spec"])
+                        if it["gp"] is None:
+                            it = None
+                        else:
+                            blind = True
+                            self.log("[%s] 치운 자리 (X %.0f, Y %.0f) 가 화면에 없어 기억한 좌표로 집습니다" % (oid, X, Y))
                 if it is None:
                     results.append(dict(id=oid, cls="?", name=oid, box=box, result="skip", why="치운 자리에서 보이지 않음", tries=0, mat=None))
                     self.log("[%s] 치운 자리에서 보이지 않아 되돌리지 못함" % oid)
@@ -959,7 +1003,7 @@ class Agent(object):
                     if why2 is None:
                         spec, p = spec2, p2
                         self.log("[%s] 상자 자리 다시 정함: %d번째 자리, 놓기 %.0f" % (oid, spec["slot"] + 1, spec["drop"]))
-                if rec["tries"] == 1 and self.mode != "dry" and p != "lazy":
+                if rec["tries"] == 1 and self.mode != "dry" and p != "lazy" and not blind:
                     # 집기 전 확인 (2026-12-08, 안내문 R6-1 복구 시험): 관측 뒤 물체가 다른 칸으로 옮겨졌을 수 있다. 첫 물체 앞에서는 다시 검출하고,
                     # 그 뒤 물체는 앞 물체 확인(verify) 때 검출한 items 를 쓴다. 원래 자리에 없으면 같은 품목을 다시 찾아 그 자리로 계획을 다시 세운다.
                     # (전에는 빈 자리를 집고 "원래 자리 비었음" 으로 성공 처리될 수 있었다)

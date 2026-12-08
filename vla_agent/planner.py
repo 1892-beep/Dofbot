@@ -102,6 +102,10 @@ def dest_ko(dest):
     if str(dest).startswith("at:"):
         x, y = parse_at(dest)
         return "원래 자리 (X %.0f, Y %.0f)" % (x, y)
+    if dest == "PL":
+        return "작업 영역 왼쪽 바깥"
+    if dest == "PR":
+        return "작업 영역 오른쪽 바깥"
     return "%s 칸" % dest
 
 

@@ -19,8 +19,10 @@ import sort_core as C
 import stereo_bridge as SB
 
 CARRY = {"radii_mm": [165, 190, 215, 240, 265, 290], "max_safe_mm": 240, "margin_mm": 15, "inner_first": True, "inner_gap_mm": 10, "side_margin_mm": 25}
-RELOCATE = {"enabled": True, "min_h_mm": 100, "corridor_mm": 75, "row_gap_mm": 120}   # min_h 100: 앞줄 통로는 비타500(140)만 치운다. 컵(71)은 넘어간다 (2026-12-08)
-GRIP = {"open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 70, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20, "knuckle_extra_mm": 20}   # 관절부는 손가락 끝보다 20 mm 더 벌어진다(끝 70 → 관절부 90, 2026-12-08 사용자 측정)   # open_max 90: 끝까지 열면 관절부가 90 mm 까지 벌어진다 (2026-12-08 사용자)
+RELOCATE = {"enabled": True, "min_h_mm": 100, "corridor_mm": 75, "row_gap_mm": 120,
+            "park_spots": {"PL": [-140, 200], "PR": [140, 200]}}   # 잠시 치울 자리: 작업 영역 좌우 바깥(매트 좌표). 칸(P1~P6)보다 먼저 쓴다 (2026-12-08 사용자: 컵을 P5 에 두면 뒤 물체를 가린다)   # min_h 100: 앞줄 통로는 비타500(140)만 치운다. 컵(71)은 넘어간다 (2026-12-08)
+GRIP = {"open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 70, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20, "knuckle_extra_mm": 20,
+        "always_park": ["paper_cup", "defect_crush"], "always_park_mm": 75}   # 이 품목이 집는 점에서 always_park_mm 안(바로 옆 칸 60~67)에 있으면 계산과 상관없이 잠시 치운다 (2026-12-08 사용자)   # 관절부는 손가락 끝보다 20 mm 더 벌어진다(끝 70 → 관절부 90, 2026-12-08 사용자 측정)   # open_max 90: 끝까지 열면 관절부가 90 mm 까지 벌어진다 (2026-12-08 사용자)
 PLACE = {"low": True, "floor_z": 0.0}
 
 
@@ -160,10 +162,14 @@ def side_blockers(it, others, spec, cfg=None):
     tip_z = float(spec["z"]) - P.GRASP_BACK
     axis, perp = jaw_axes(gx, gy, spec["roll"])
     out = []
+    always = set(g.get("always_park") or [])
     for o in others:
         if o.get("cls") in ("obstacle", "box_wall") or o.get("xy") is None or o.get("h") is None or float(o["h"]) <= tip_z:
             continue
         dx, dy = o["xy"][0] - gx, o["xy"][1] - gy
+        if always and (o.get("cls") in always or o.get("base") in always) and math.hypot(dx, dy) < float(g.get("always_park_mm", 85)):
+            out.append(o)                                    # 종이컵이 바로 옆이면 방향·폭 계산과 상관없이 치운다
+            continue
         along, across = abs(dx * axis[0] + dy * axis[1]), abs(dx * perp[0] + dy * perp[1])
         r = SB.object_radius(o)
         room = 2.0 * (along - r - g["pad_mm"]) - float(g.get("knuckle_extra_mm", 0))   # 끝 폭 기준 (관절부 여유를 뺀 값). 컵(r 36)이 67 mm 옆이면 26 → 큐브(42)·공(51)·지우개(32)는 치움, 건전지(26)는 좁혀 집음

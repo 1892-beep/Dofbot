@@ -454,7 +454,7 @@ def test_chat(ag, world):
     n = len(said)
     rec = cs.handle("왼쪽", stereo=False)
     check("대화: 답을 앞 명령과 합쳐 계획·구동 (규칙 파서: '건전지를 치워 왼쪽')", rec is not None and rec["plan"]["status"] == "ok" and rec["command"] == "왼쪽"
-          and [(r["id"], r["result"]) for r in rec["result"]] == [("battery_1", "ok")] and cs.state == "idle"
+          and [(r["id"], r["result"]) for r in rec["result"] if not r.get("temp")] == [("battery_1", "ok")] and cs.state == "idle"
           and any("계획:" in t and "건전지" in t for _, t in said[n:]) and "옮겼습니다" in said[-1][1], (rec["plan"], said[n:]))
     rec = cs.handle("지우개를 왼쪽에", stereo=False)
     check("대화: 거부 → 이유 말하고 대화 닫음", rec["plan"]["status"] == "refuse" and "할 수 없습니다" in said[-1][1] and cs.state == "idle", said[-1])
@@ -705,15 +705,18 @@ def test_sim_agent(cfg, quick=False):
         rec = ag.run_command("건전지 2개를 왼쪽 상자에 넣고 종이컵은 오른쪽에", stereo=False)
         res = rec["result"]
         got = [(r["id"], r["result"]) for r in res]
+        got = [(i, r) for i, r in got if not any(x.get("temp") for x in res if x["id"] == i and x.get("temp"))]
         check("가상 장면: 건전지 2개 왼쪽, 종이컵 오른쪽 (%.0f초)" % rec["latency_s"]["total"],
-              rec["plan"]["status"] == "ok" and got == [("battery_2", "ok"), ("battery_1", "ok"), ("paper_cup_1", "ok")]   # 가까운 줄(battery_2, Y 작음)부터
+              rec["plan"]["status"] == "ok" and sorted(got) == sorted([("battery_2", "ok"), ("battery_1", "ok"), ("paper_cup_1", "ok")])
               and world.in_box(0, "left") and world.in_box(1, "left") and world.in_box(2, "right"),
               (rec["errors"], [(r["id"], r["result"], r.get("why")) for r in res]))
         check("보고 문장", "건전지 2개를 왼쪽 상자에" in rec["sentence"] and "종이컵을 오른쪽 상자에" in rec["sentence"], rec["sentence"])
         check("기록: objects·plan·latency", rec["objects"] and rec["plan"] and rec["latency_s"].get("execute"), rec["latency_s"])
-        check("step 순서대로 실행 (비용순 아님)", [r["id"] for r in res] == ["battery_2", "battery_1", "paper_cup_1"], [r["id"] for r in res])
-        slots = [r.get("slot") for r in res]
-        check("두 번째 건전지는 다른 자리에 (앞 물체 위에 내려놓지 않음)", res[0].get("slot") != res[1].get("slot"), slots)
+        ids = [r["id"] for r in res if not r.get("temp")]
+        check("step 순서대로 실행 (비용순 아님; 옆의 종이컵이 뒤 대상이면 그것부터, 12-08)", ids in (["battery_2", "battery_1", "paper_cup_1"], ["paper_cup_1", "battery_2", "battery_1"]), ids)
+        bat = [r for r in res if r["id"].startswith("battery")]
+        slots = [r.get("slot") for r in bat]
+        check("두 번째 건전지는 다른 자리에 (앞 물체 위에 내려놓지 않음)", len(bat) == 2 and bat[0].get("slot") != bat[1].get("slot"), slots)
         rec = ag.run_command("공을 치워", stereo=False)
         check("되묻기: 팔이 움직이지 않음", rec["plan"]["status"] == "clarify" and not rec["result"] and "질문" in rec["sentence"], rec["sentence"])
         rec = ag.run_command("지우개를 왼쪽에", stereo=False)
