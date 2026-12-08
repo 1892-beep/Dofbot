@@ -113,6 +113,73 @@ def build_arm_only(folder, markers):
             "markers": {k: {"c": v, "seen": False} for k, v in markers.items()}, "cam": None, "photos": {}}
 
 
+def _visible_colors(P, img, K, dist, R, t, cell_mm=1.5, tol=5.0):
+    """점 P(매트 mm)를 이 카메라 사진에 투영해 (보이는 점 mask, 색 RGB). 같은 화면 칸에 더 가까운 점이 있으면 가려진 것으로 본다(점 z-버퍼)."""
+    Xc = P.dot(R.T) + t
+    zc = Xc[:, 2]
+    px, _ = cv2.projectPoints(P.reshape(-1, 1, 3).astype(np.float64), cv2.Rodrigues(R)[0], t, K, dist)
+    px = px.reshape(-1, 2)
+    h, w = img.shape[:2]
+    inside = (zc > 30) & (px[:, 0] >= 0) & (px[:, 0] < w - 1) & (px[:, 1] >= 0) & (px[:, 1] < h - 1)
+    if inside.sum() == 0:
+        return inside, np.zeros((len(P), 3), np.uint8)
+    cell = max(2.0, cell_mm * float(K[0, 0]) / float(np.median(zc[inside])))        # 화면에서 점 간격 한 칸
+    gw, gh = int(w / cell) + 2, int(h / cell) + 2
+    gi = (px[inside, 1] / cell).astype(int) * gw + (px[inside, 0] / cell).astype(int)
+    zb = np.full(gw * gh, np.inf)
+    np.minimum.at(zb, gi, zc[inside])
+    zb = cv2.erode(zb.reshape(gh, gw).astype(np.float32), np.ones((3, 3), np.uint8)).reshape(-1)   # 이웃 칸의 더 가까운 점도 가림으로
+    vis = inside.copy()
+    vis[inside] = zc[inside] <= zb[gi] + tol
+    col = np.zeros((len(P), 3), np.uint8)
+    u, v = np.round(px[vis, 0]).astype(int), np.round(px[vis, 1]).astype(int)
+    col[vis] = img[v, u][:, ::-1]
+    return vis, col
+
+
+def skin_models(folder, models, fr, step=1.5):
+    """맞춘 품목 모델의 표면에 사진을 입힌다: 표면 점마다 태블릿 사진, 안 보이면 팔 스캔 사진(가운데·좌·우)에서 색을 가져온다. 어디서도 안 보이는 점은 회색.
+    (점 (N,3), 색 (N,3) RGB, 기록) 또는 None."""
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "laptop"))
+    import model_fit as MF
+    surfs = []
+    for m in models or []:
+        if not m.get("fitted"):
+            continue
+        shape = [s for s in MF.SHAPES.get(m["cls"], []) if s[0] == m["variant"]]
+        if shape:
+            surfs.append(MF.place(MF.surface_of(shape[0][1], shape[0][2], step), m["center_xy"][0], m["center_xy"][1], m.get("yaw_deg") or 0.0))
+    if not surfs:
+        return None
+    P = np.concatenate(surfs)
+    col = np.full((len(P), 3), 150, np.uint8)
+    done = np.zeros(len(P), bool)
+    used = {}
+    views = [("tablet", cv2.imread(os.path.join(folder, "frame.jpg")), np.asarray(fr["calib"]["K"], float), np.asarray(fr["calib"]["dist"], float),
+              np.asarray(fr["pose"]["R"], float), np.asarray(fr["pose"]["t"], float))]
+    sp = os.path.join(folder, "stereo.json")
+    if os.path.exists(sp):
+        try:
+            sys.path.insert(0, os.path.join(SRC, "motion_stereo"))
+            import jetson_adapter
+            cam, _ = jetson_adapter.load_defaults()
+            st = json.load(open(sp, encoding="utf-8"))["folder"]
+            for c in ("c+00", "c-18", "c+18"):
+                d = os.path.join(st, "scan", c)
+                if os.path.exists(os.path.join(d, "A.jpg")):
+                    pf = json.load(open(os.path.join(d, "poses_fit.json")))["A"]
+                    views.append(("arm " + c, cv2.imread(os.path.join(d, "A.jpg")), np.asarray(cam.K, float), np.asarray(cam.dist, float).ravel(), np.asarray(pf["R"], float), np.asarray(pf["t"], float)))
+        except Exception as e:
+            print("팔 스캔 사진을 읽지 못함 (%s) → 태블릿 사진만 입힘" % e)
+    for name, img, K, dist, R, t in views:
+        vis, c = _visible_colors(P, img, K, dist, R, t)
+        take = vis & ~done
+        col[take] = c[take]
+        done |= take
+        used[name] = int(take.sum())
+    return P, col, {"points": int(len(P)), "from": used, "unseen": int((~done).sum())}
+
+
 def build(folder, tag, markers):
     ply = os.path.join(folder, "depth_points_%s.ply" % tag)
     if not os.path.exists(ply):
@@ -127,6 +194,14 @@ def build(folder, tag, markers):
         mxyz = np.clip(np.round(mz["pts"] * 2.0), -32000, 32000).astype("<i2")
         cloud_model = {"n": int(len(mxyz)), "scale": 0.5, "xyz": base64.b64encode(mxyz.tobytes()).decode("ascii")}
     fr = json.load(open(os.path.join(folder, "frame.json"), encoding="utf-8"))
+    skin_info = None
+    if cloud_model is not None:
+        sk = skin_models(folder, summ.get("models"), fr)
+        if sk is not None:
+            mxyz = np.clip(np.round(sk[0] * 2.0), -32000, 32000).astype("<i2")
+            cloud_model = {"n": int(len(mxyz)), "scale": 0.5, "xyz": base64.b64encode(mxyz.tobytes()).decode("ascii"), "rgb": base64.b64encode(sk[1].tobytes()).decode("ascii")}
+            skin_info = sk[2]
+            print("  모델에 사진 입힘: 점 %d개, %s, 안 보이는 점 %d개" % (sk[2]["points"], ", ".join("%s %d" % kv for kv in sk[2]["from"].items()), sk[2]["unseen"]))
     xyz = np.clip(np.round(np.c_[a["x"], a["y"], a["z"]] * 2.0), -32000, 32000).astype("<i2")
     rgb = np.c_[a["r"], a["g"], a["b"]].astype(np.uint8)
     K = np.asarray(fr["calib"]["K"], float)
@@ -153,7 +228,7 @@ def build(folder, tag, markers):
         "cloud": {"n": int(len(a)), "scale": 0.5, "xyz": base64.b64encode(xyz.tobytes()).decode("ascii"),
                   "rgb": base64.b64encode(rgb.tobytes()).decode("ascii")},
         "objects": summ.get("objects", []),
-        "upright": summ.get("upright"), "cloud_arm": cloud_arm, "arm": arm_meta, "cloud_model": cloud_model, "models": summ.get("models"),
+        "upright": summ.get("upright"), "cloud_arm": cloud_arm, "arm": arm_meta, "cloud_model": cloud_model, "models": summ.get("models"), "skin": skin_info,
         "detections": [{"id": d.get("id"), "cls": d.get("cls"), "mat": d.get("mat"), "h": d.get("h")} for d in dets],
         "markers": {k: {"c": v, "seen": int(k) in seen} for k, v in markers.items()},
         "cam": {"center": [round(float(x), 1) for x in C], "corners": corners},
