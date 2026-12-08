@@ -85,7 +85,8 @@ def reconstruct(size, K, dist, R, t, pred, ww, floor):
 
 # 품목별 겉모양 (바닥 반지름, 윗 반지름, 높이 mm). l2_sort_v2/sort_core.DIM 과 같은 값(실측 2026-12-04). 노트북은 sort_core 를 import 하지 못해 여기 둔다.
 DIMS = {"battery": (7, 2.5, 49), "eraser": (10, 10, 11), "wood_cube": (15, 15, 30), "pingpong_ball": (19.5, 19.5, 39),
-        "vita500": (21.5, 14, 140), "paper_cup": (25.5, 36, 71)}
+        "vita500": (21.5, 14, 140), "paper_cup": (25.5, 36, 71),
+        "ref_tower": (15, 15, 120)}       # 기준 물체: 원목 큐브 4단 탑 (정확도 확인용, 2026-12-08)
 ROUND = ("pingpong_ball",)             # 둥근 품목: 서 있는 면이 없어 세움 보정을 하지 않는다
 REGION_R = {"eraser": 32.0}            # 원기둥으로 보기 어려운 긴 물체가 놓임새와 무관하게 들어가는 반지름 (지우개 60 x 19.5 의 대각선 절반)
 ALT_W = {"eraser": (11.0, 19.5, 60.0)}  # 놓임새·보는 방향에 따라 달라지는 폭
