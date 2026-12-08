@@ -177,6 +177,11 @@ Ollama qwen2.5:3b 는 호출당 7~55초가 걸리고 칸·history 를 잘 못 �
   3. 작은 창의 입력칸을 누르고 Win + H 로 말한 뒤 Enter 또는 [보내기]. Windows 받아쓰기는 인터넷·마이크 권한이 필요하고 한국어는 Win + Space 로 고른다.
   - Jetson 에서 손으로 넣어 볼 때: `python3 voice_input.py --send "지우개를 왼쪽에"`. 시험: `Inbox` 단위 시험(시작 전 글 무시, 평문·반쪽 줄·새 파일), `agent_ui --sim` 에서 받은편지함 글이 대화 칸에 들어감. **Windows 쪽 창·받아쓰기는 미시험.**
 - 장치 확인: `python3 voice_input.py --list` (2026-12-06: USB 카메라의 마이크 `plughw:2,0` 이 보임. `device` 를 그 값으로 두면 된다), `python3 voice_input.py --record 3` 으로 녹음·인식 시험.
+- **마이크 단추 → 노트북 받아쓰기 (2026-12-08, 기본)**: Jetson 의 USB 카메라 마이크는 최대 이득에서도 무음이라(최대 진폭 46/32767) 쓸 수 없다. `voice.remote: true`(현재 기본) 면 화면의 '마이크' 단추가 녹음 대신 `runs/voice_request.txt` 에 `<시각> start` 한 줄을 적고, 노트북의 `voice_bridge.ps1` 이 SSH `tail -F` 로 그 줄을 받아 자기 입력칸에 초점을 두고 Win + H 를 눌러 받아쓴다. 글이 1.8초(`-SilenceMs`) 동안 바뀌지 않으면 Win + H 로 닫고 받은편지함으로 보내며, agent_ui 가 입력 칸에 넣는다. 다시 누르면 `stop`(지금까지의 글을 바로 보냄). 20초(`remote_wait_s`) 안에 글이 안 오면 단추가 되돌아간다.
+  1. 노트북: `X:\src\vla_agent\Start_VoiceBridge.cmd` 더블클릭 (PowerShell `-STA`). 창이 "Jetson 과 연결됨" 이면 준비된 것. 창은 맨 앞에 떠 있어야 하고(받아쓰기 초점), 다른 창에서 일하는 동안에는 닫아 둔다.
+  2. Jetson 화면 '마이크' → 노트북 창에 받아쓰기 패널이 열림 → 말함 → 1.8초 뒤 자동 전송 → Jetson 입력 칸에 글 → 확인 후 Enter(`auto_send` 가 false).
+  - 받아쓰기 패널이 이미 열려 있으면 Win + H 가 오히려 닫으므로, 15초(`-TimeoutS`) 동안 글이 없으면 한 번 더 누른다. Windows 설정 > 개인 정보 > 음성 의 '온라인 음성 인식' 과 한국어 음성 팩이 필요하다. **노트북 쪽 스크립트는 미시험.**
+  - Jetson 에 vosk 로 직접 인식하려면 `remote: false`, `stt: vosk`, 마이크가 있는 `device`. vosk 0.3.45 는 GCC 9 이상 libstdc++ 가 필요해 `~/.local/lib/stdcxx10`(Ubuntu 20.04 libstdc++6·libgcc-s1 을 `dpkg-deb -x` 로 푼 것)을 `voice_input.preload_stdcxx` 가 cv2 보다 먼저 올린다.
 - Ctrl+C 는 정지 요청: 읽은 위치에 멈춘다.
 - LLM 백엔드 둘 중 하나. 기본은 규칙 우선(`llm.order: rules_first`, 위 '대화형 명령')이라 규칙 파서가 모르는 말일 때만 LLM 을 부른다. 없거나 `llm.timeout_s`(6초)를 넘기거나 JSON 이 아니면 규칙 파서로 넘어가고 기록에 `plan_source` 로 남는다. `--no-llm` 이면 처음부터 규칙 파서.
   - **Claude (Messages API 직접 호출)**: `export ANTHROPIC_API_KEY="sk-ant-..."` 만 있으면 된다. 모델 기본 `claude-opus-5-5`(`DOFBOT_LLM_MODEL` 로 바꿈), 생각 깊이 `llm.effort`(기본 low: 빨리 답해야 함).

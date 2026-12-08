@@ -114,7 +114,7 @@
     "show_cells": true
   },
   "voice": {
-    "_설명": "음성 명령 준비(voice_input.py). enabled: 화면의 '마이크' 단추 사용. device: arecord 장치(default 또는 plughw:1,0). stt: none(미설정) / http(OpenAI 호환 /v1/audio/transcriptions, stt_url·stt_model, 키는 환경 변수 DOFBOT_STT_KEY) / cmd(stt_cmd 의 {wav}) / vosk(stt_model = 모델 폴더). auto_send: 인식한 글을 바로 보낼지(false 면 입력 칸에 넣고 Enter 를 기다림). inbox: 받은편지함(runs/voice_inbox.txt, inbox_path 로 바꿈)을 1초마다 읽어 대화 칸에 넣기 - Windows 받아쓰기(Win+H)를 voice_send.ps1 로 SSH 전송하는 방식이라 Jetson 에 STT 가 필요 없다",
+    "_설명": "음성 명령 준비(voice_input.py). enabled: 화면의 '마이크' 단추 사용. device: arecord 장치(default 또는 plughw:1,0). stt: none(미설정) / http(OpenAI 호환 /v1/audio/transcriptions, stt_url·stt_model, 키는 환경 변수 DOFBOT_STT_KEY) / cmd(stt_cmd 의 {wav}) / vosk(stt_model = 모델 폴더). auto_send: 인식한 글을 바로 보낼지(false 면 입력 칸에 넣고 Enter 를 기다림). inbox: 받은편지함(runs/voice_inbox.txt, inbox_path 로 바꿈)을 1초마다 읽어 대화 칸에 넣기 - Windows 받아쓰기(Win+H)를 voice_send.ps1 로 SSH 전송하는 방식이라 Jetson 에 STT 가 필요 없다. remote(2026-12-08): 마이크 단추가 Jetson 녹음 대신 노트북 받아쓰기를 깨운다(runs/voice_request.txt 에 start/stop 한 줄 → 노트북 voice_bridge.ps1 이 Win+H 를 누르고 받아쓴 글을 받은편지함으로 보냄). remote_wait_s 안에 글이 안 오면 단추를 되돌린다. Jetson 에 마이크가 없을 때(USB 카메라 마이크는 무음)",
     "enabled": true,
     "device": "plughw:2,0",
     "rate": 16000,
@@ -127,6 +127,9 @@
     "auto_send": false,
     "timeout_s": 20.0,
     "inbox": true,
-    "inbox_path": ""
+    "inbox_path": "",
+    "remote": true,
+    "request_path": "",
+    "remote_wait_s": 20.0
   }
 }

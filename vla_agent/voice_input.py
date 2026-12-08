@@ -60,7 +60,26 @@ def preload_stdcxx(log=None):
             log("[주의] 새 libstdc++ 를 올리지 못함 (%s). vosk 가 안 될 수 있음" % e)
         return False
 DEFAULTS = {"enabled": False, "device": "default", "rate": 16000, "max_s": 8.0, "stt": "none", "stt_url": "", "stt_model": "whisper-1",
-            "stt_cmd": "", "language": "ko", "auto_send": False, "timeout_s": 20.0, "inbox": True, "inbox_path": ""}
+            "stt_cmd": "", "language": "ko", "auto_send": False, "timeout_s": 20.0, "inbox": True, "inbox_path": "",
+            "remote": False, "request_path": "", "remote_wait_s": 20.0}
+# remote(2026-12-08): 마이크 단추가 Jetson 에서 녹음하지 않고 노트북의 받아쓰기(Win + H)를 깨운다. runs/voice_request.txt 에 "<시각> start|stop" 한 줄을
+#   붙이면 노트북의 voice_bridge.ps1 이 SSH tail -F 로 그 줄을 받아 Win + H 를 누르고, 받아쓴 글을 받은편지함(inbox)으로 보낸다. Jetson 에 마이크가 없어도 된다.
+REQUEST_DEFAULT = os.path.join(HERE, "runs", "voice_request.txt")
+
+
+def request_path(s):
+    return os.path.expanduser(s.get("request_path") or "") or REQUEST_DEFAULT
+
+
+def send_request(s, kind):
+    """노트북 받아쓰기 요청 한 줄("<epoch> start|stop")을 요청 파일에 붙인다. 반환 파일 경로."""
+    p = request_path(s)
+    d = os.path.dirname(p)
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    with open(p, "a", encoding="utf-8") as f:
+        f.write("%d %s\n" % (int(time.time()), kind))
+    return p
 
 
 class VoiceError(RuntimeError):

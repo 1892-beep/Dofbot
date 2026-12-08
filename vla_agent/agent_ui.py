@@ -508,6 +508,9 @@ class AgentUI(object):
     def mic(self):
         """누르면 녹음 시작, 다시 누르면 끝내고 인식 → 입력 칸에 넣는다 (voice.auto_send 면 바로 보냄)."""
         v = self.worker.voice
+        if v.s.get("remote"):                                # 노트북 받아쓰기를 깨운다 (voice_bridge.ps1 이 노트북에서 떠 있어야 함)
+            self.mic_remote()
+            return
         if not self.mic_on:
             if not v.s.get("enabled"):
                 self.log("음성 입력이 꺼져 있습니다. agent_config.json voice.enabled 를 true 로, voice.stt 를 설정하세요 (voice_input.py --list 로 장치 확인).")
@@ -535,6 +538,35 @@ class AgentUI(object):
         if self.mic_on and not self.worker.voice.recording():
             self.mic_stop()
 
+    def mic_remote(self):
+        """voice.remote: 누르면 노트북에 'start' 요청(받아쓰기 켜짐), 다시 누르면 'stop'. 글은 받은편지함으로 돌아와 입력 칸에 들어간다."""
+        v = self.worker.voice
+        if not self.mic_on:
+            try:
+                p = VI.send_request(v.s, "start")
+            except OSError as e:
+                self.log("노트북 받아쓰기 요청 실패: %s" % e)
+                return
+            self.mic_on = True
+            self.btn_mic.configure(text="노트북 듣는 중…", bg="#b03030", fg="#ffffff")
+            self.log("노트북 받아쓰기를 켰습니다 (%s). 노트북 쪽에 말하세요. 글이 오지 않으면 노트북의 voice_bridge.ps1 이 떠 있는지 확인" % os.path.basename(p))
+            self.root.after(int(float(v.s.get("remote_wait_s") or 20) * 1000), self.mic_remote_timeout)
+            return
+        try:
+            VI.send_request(v.s, "stop")
+        except OSError as e:
+            self.log("노트북 받아쓰기 정지 요청 실패: %s" % e)
+        self.mic_remote_reset()
+
+    def mic_remote_timeout(self):
+        if self.mic_on and self.worker.voice.s.get("remote"):
+            self.log("노트북에서 글이 오지 않아 '마이크' 를 되돌립니다 (받아쓰기는 노트북에서 계속될 수 있음)")
+            self.mic_remote_reset()
+
+    def mic_remote_reset(self):
+        self.mic_on = False
+        self.btn_mic.configure(text="마이크", bg=self.btn_send.cget("bg"), fg=self.btn_send.cget("fg"))
+
     def mic_stop(self):
         self.mic_on = False
         self.btn_mic.configure(text="마이크", bg=self.btn_send.cget("bg"), fg=self.btn_send.cget("fg"))
@@ -554,6 +586,8 @@ class AgentUI(object):
 
     def show_voice(self, data):
         if data.get("text"):
+            if self.mic_on and self.worker.voice.s.get("remote"):
+                self.mic_remote_reset()
             self.cmd_var.set(data["text"])
             self.log("음성 → 글%s: %s" % ((" (%s)" % data["src"]) if data.get("src") else "", data["text"]))
             if self.worker.voice.s.get("auto_send"):
