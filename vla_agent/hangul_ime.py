@@ -115,8 +115,8 @@ class HangulEntry(object):
     """tk.Entry 에 붙여 한글을 조합해 넣는다. 조합 중 글자는 Entry 안에 바로 쓰고 다음 키에서 바꾼다."""
 
     TOGGLE_KEYSYMS = ("Hangul", "Alt_R", "Hangul_Hanja")
-    PASS_KEYSYMS = ("Left", "Right", "Home", "End", "Up", "Down", "Tab", "Escape", "Delete", "Insert",
-                    "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Caps_Lock", "Super_L", "Super_R")
+    PASS_KEYSYMS = ("Left", "Right", "Home", "End", "Up", "Down", "Tab", "Escape", "Delete", "Insert")
+    MODIFIER_KEYSYMS = ("Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Caps_Lock", "Super_L", "Super_R")   # 누르는 것만으로는 조합을 끝내지 않는다 (2026-12-08: Shift 를 누르는 순간 '이' 가 확정돼 '이ㅆ')
 
     def __init__(self, entry, enabled=True, on_change=None):
         self.entry, self.enabled, self.on_change = entry, enabled, on_change
@@ -172,6 +172,8 @@ class HangulEntry(object):
                     self.comp.reset()
                 return "break"
             self.commit()
+            return None
+        if ks in self.MODIFIER_KEYSYMS:                      # Shift 등 조합키 자체: 아무것도 하지 않는다 (다음 글자 키에서 ㅆ·ㅒ 등을 처리)
             return None
         if ks in self.PASS_KEYSYMS:
             self.commit()
