@@ -158,7 +158,13 @@ $listener = [powershell]::Create()
         $rec.Timeouts.EndSilenceTimeout = [TimeSpan]::FromSeconds(1.2)
         $iq.Enqueue('#engine winrt ok')
     } catch {
-        $iq.Enqueue('#engine winrt fail ' + $_.Exception.Message)
+        $msg = $_.Exception.Message
+        try {
+            $langs = @([Windows.Media.SpeechRecognition.SpeechRecognizer]::SupportedTopicLanguages | ForEach-Object { $_.LanguageTag })
+            $msg += ' | 설치된 음성 인식 언어: ' + $(if ($langs.Count) { $langs -join ', ' } else { '없음' })
+            if (-not ($langs -match '^ko')) { $msg += ' → 한국어 음성 팩 필요: 설정 > 시간 및 언어 > 언어 및 지역 > 한국어 > 언어 옵션 > 음성 인식 설치' }
+        } catch { }
+        $iq.Enqueue('#engine winrt fail ' + $msg)
         $rec = $null
     }
     while ($true) {
