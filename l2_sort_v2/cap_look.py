@@ -33,6 +33,11 @@ DEFAULT = {
     "match_px": 80,         # 예상 꼭대기 픽셀과 판정한 끝의 허용 거리
     "min_tip_z": 100,       # 확인 자세에서 그리퍼 끝 최소 높이 (mm) - 물체와 부딪히지 않게
     "open_orange": 0.45,    # 위쪽 끝의 주황 비율이 이 이하면 뚜껑 없음. CAP_ORANGE(0.78) 이상이면 뚜껑 있음, 사이는 모름
+    "yolo": "fill",         # 확인 자세 화면의 YOLO 분류(vita500 / defect_cap)를 함께 쓰는 법 (2026-12-08):
+                            #   fill: 색 판정이 모름일 때만 YOLO 가 정한다 (색 판정과 어긋나면 색 판정을 쓰고 비고에 적음)
+                            #   vote: 색 판정과 YOLO 가 어긋나면 모름으로 둔다 (보수적), 모름이면 YOLO 가 정한다
+                            #   off:  YOLO 를 보지 않는다 (이전 동작)
+    "yolo_conf": 0.6,       # YOLO 분류를 믿는 최소 신뢰도. 모델은 관측 자세 사진으로만 학습해 확인 자세 화면은 학습 분포 밖이다
 }
 BOTTLE_H = 140.0
 _FR = {}
@@ -149,10 +154,49 @@ def _go(run, P, start, s5_to, grip, label, log):
 
 
 # ------------------------------------------------------------------ 판정
-def judge(frame, boxes, top_uv, s=None):
-    """확인 자세 촬영에서 병의 '위쪽 끝'을 보고 뚜껑을 정한다. boxes: 그 화면의 병 검출 박스들(없으면 예상 픽셀로 박스를 만든다).
-    반환 dict(verdict, reason)."""
+def _yolo_vote(votes, top_uv, s):
+    """확인 자세 화면의 YOLO 검출 중 예상 꼭대기를 품는 병 박스의 분류 -> ("cap"|"open", 분류, 신뢰도). 없으면 None."""
+    mp = float(s["match_px"])
+    tu, tv = top_uv
+    hits = [(box, cls, sc) for box, cls, sc in (votes or []) if cls in ("vita500", "defect_cap")
+            and box[0] - mp <= tu <= box[2] + mp and box[1] - mp <= tv <= box[3] + mp]
+    if not hits:
+        return None
+    box, cls, sc = max(hits, key=lambda h: h[2])
+    return ("open" if cls == "defect_cap" else "cap"), cls, float(sc)
+
+
+def with_yolo(res, votes, top_uv, s=None):
+    """색 판정(res)에 확인 자세 화면의 YOLO 분류를 결합한다. votes: [(box, 모델 분류, 신뢰도)]. 설정 yolo(fill/vote/off)·yolo_conf."""
     s = s or DEFAULT
+    mode = str(s.get("yolo", "fill")).lower()
+    if mode == "off":
+        return res
+    got = _yolo_vote(votes, top_uv, s)
+    if got is None:
+        return res
+    yv, cls, sc = got
+    tag = "YOLO %s %.0f%%" % (cls, sc * 100)
+    if sc < float(s.get("yolo_conf", 0.6)):
+        return dict(res, reason=res["reason"] + " / %s 는 신뢰도 낮아 무시" % tag)
+    if res["verdict"] == "unknown":
+        return dict(verdict=yv, reason=res["reason"] + " / %s 로 정함" % tag)
+    if res["verdict"] == yv:
+        return dict(res, reason=res["reason"] + " / %s 일치" % tag)
+    if mode == "vote":
+        return dict(verdict="unknown", reason=res["reason"] + " / %s 와 어긋나 모름" % tag)
+    return dict(res, reason=res["reason"] + " / %s 와 어긋남(색 판정 우선)" % tag)
+
+
+def judge(frame, boxes, top_uv, s=None, votes=None):
+    """확인 자세 촬영에서 병의 '위쪽 끝'을 보고 뚜껑을 정한다. boxes: 그 화면의 병 검출 박스들(없으면 예상 픽셀로 박스를 만든다).
+    votes: [(박스, 모델 분류, 신뢰도)] 를 주면 with_yolo 로 YOLO 분류를 결합한다. 반환 dict(verdict, reason)."""
+    s = s or DEFAULT
+    res = _judge_color(frame, boxes, top_uv, s)
+    return with_yolo(res, votes, top_uv, s) if votes is not None else res
+
+
+def _judge_color(frame, boxes, top_uv, s):
     P = C.load_pick()
     cc = P.cap_check
     H, W = frame.shape[:2]
@@ -261,8 +305,10 @@ def confirm(run, vision, items, cfg, log, mode, tscale=1.0, speed=20.0):
                     items2, frame = vision.snapshot(2)
                 finally:
                     vision.refresh_off = False
-                boxes = [i["box"] for i in items2 if (i.get("base") or i["cls"]) in P.cap_check.BOTTLE_CLASSES]
-                cap = judge(frame, boxes, top_uv, s)
+                bottles = [i for i in items2 if (i.get("base") or i["cls"]) in P.cap_check.BOTTLE_CLASSES]
+                boxes = [i["box"] for i in bottles]
+                votes = [(i["box"], i.get("yolo") or i["cls"], i["score"]) for i in bottles]   # 모델 분류(색 판정이 덮기 전)
+                cap = judge(frame, boxes, top_uv, s, votes)
             it["cap"], it["cap_unknown"] = cap, cap["verdict"] == "unknown"
             log("  뚜껑 확인 결과 (X %.0f, Y %.0f): %s - %s" % (X, Y, {"cap": "뚜껑 있음", "open": "뚜껑 없음", "unknown": "여전히 모름"}[cap["verdict"]], cap["reason"]))
             out.append((list(it["box"]), cap))

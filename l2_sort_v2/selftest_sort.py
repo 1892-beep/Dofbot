@@ -654,6 +654,21 @@ def test_cap(cfg):
     f2, _ = scene(True)                                   # 박스가 그대로면 미리보기에서는 앞 판정을 다시 쓴다
     o = C.merge([], [{"class": "vita500", "score": 0.9, "box": [b + 2 for b in box]}], cfg["conf"], cfg["cap_edge_px"], f2, cache)[0]
     check("뚜껑 판정: 미리보기에서 박스가 그대로면 판정 재사용", o["cap"]["verdict"] == "open")
+    check("뚜껑 판정: 모델 분류를 yolo 로 남김", o.get("yolo") == "vita500", o.get("yolo"))
+    # 확인 자세: 색 판정에 YOLO 분류 결합 (cap_look.with_yolo, 2026-12-08)
+    import cap_look as L
+    top = (320, 185)
+    vote_open = [([280, 170, 360, 470], "defect_cap", 0.9)]
+    vote_cap = [([280, 170, 360, 470], "vita500", 0.9)]
+    unk = dict(verdict="unknown", reason="확인 자세: 끝을 못 찾음")
+    capv = dict(verdict="cap", reason="확인 자세: 끝 주황 90%")
+    s_fill, s_vote, s_off = dict(L.DEFAULT), dict(L.DEFAULT, yolo="vote"), dict(L.DEFAULT, yolo="off")
+    got = (L.with_yolo(unk, vote_open, top, s_fill)["verdict"], L.with_yolo(capv, vote_cap, top, s_fill)["verdict"],
+           L.with_yolo(capv, vote_open, top, s_fill)["verdict"], L.with_yolo(capv, vote_open, top, s_vote)["verdict"],
+           L.with_yolo(unk, vote_open, top, s_off)["verdict"], L.with_yolo(unk, [([280, 170, 360, 470], "defect_cap", 0.3)], top, s_fill)["verdict"],
+           L.with_yolo(unk, [([10, 10, 100, 100], "defect_cap", 0.9)], top, s_fill)["verdict"])
+    check("확인 자세 YOLO 결합: 모름+YOLO 없음->없음, 일치->유지, fill 어긋남->색 우선, vote 어긋남->모름, off->모름, 낮은 신뢰도->모름, 먼 박스->모름",
+          got == ("open", "cap", "cap", "unknown", "unknown", "unknown", "unknown"), got)
 
 
 def test_step(cfg):

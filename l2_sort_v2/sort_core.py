@@ -407,6 +407,7 @@ def merge(found, objects, conf, cap_edge, frame=None, cache=None):
         o = dict(o)
         hit = []
         if o["class"] in P.cap_check.BOTTLE_CLASSES:
+            o["yolo"] = o["class"]                            # 모델이 낸 분류(vita500 / defect_cap). 뚜껑 판정이 덮어써도 남긴다 (cap_look 의 보조 표)
             hit = [c for c in (cache or []) if max(abs(a - b) for a, b in zip(c[0], o["box"])) <= LYING_CACHE_PX]
         if frame is None and hit and cap_edge and o["class"] in ("vita500", "defect_cap"):
             cap = hit[0][1]                                   # 뚜껑 확인 자세(cap_look)에서 정한 판정 (가상 장면 포함)
@@ -554,7 +555,7 @@ def analyse(dets, rules, cfg, frame=None, cache=None):
         if cls == "defect":
             base, guessed = guess_base(o["box"]), True
         it = dict(cls=cls, score=float(o["score"]), box=[float(v) for v in o["box"]], status=status, base=base,
-                  guessed=guessed, cap_unknown=bool(o.get("cap_unknown")), cap=o.get("cap"), xy=None, mat=None, gp=None, dest=None,
+                  guessed=guessed, cap_unknown=bool(o.get("cap_unknown")), cap=o.get("cap"), yolo=o.get("yolo"), xy=None, mat=None, gp=None, dest=None,
                   ok=False, note="", cost=None, spec=None, h=DIM.get(base, (0, 0, 30))[2])
         items.append(it)
         src = P.OBJ.get(cls) or P.OBJ.get(base)
