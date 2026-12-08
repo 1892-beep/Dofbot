@@ -33,7 +33,9 @@ DEFAULT = {
     "match_px": 80,         # 예상 꼭대기 픽셀과 판정한 끝의 허용 거리
     "min_tip_z": 100,       # 확인 자세에서 그리퍼 끝 최소 높이 (mm) - 물체와 부딪히지 않게
     "open_orange": 0.45,    # 위쪽 끝의 주황 비율이 이 이하면 뚜껑 없음. CAP_ORANGE(0.78) 이상이면 뚜껑 있음, 사이는 모름
-    "yolo": "fill",         # 확인 자세 화면의 YOLO 분류(vita500 / defect_cap)를 함께 쓰는 법 (2026-12-08):
+    "yolo": "yolo",         # 확인 자세 화면의 YOLO 분류(vita500 / defect_cap)를 함께 쓰는 법 (2026-12-08):
+                            #   yolo: 신뢰도 yolo_conf 이상이면 YOLO 가 정하고, 없거나 낮을 때만 색 판정 (기본. 실물에서 호박색 병목을 색 판정이
+                            #         주황 100 % 로 재어 '뚜껑 있음' 으로 틀렸고 YOLO 는 defect_cap 97 % 로 맞았다 - 2026-12-08 13:45)
                             #   fill: 색 판정이 모름일 때만 YOLO 가 정한다 (색 판정과 어긋나면 색 판정을 쓰고 비고에 적음)
                             #   vote: 색 판정과 YOLO 가 어긋나면 모름으로 둔다 (보수적), 모름이면 YOLO 가 정한다
                             #   off:  YOLO 를 보지 않는다 (이전 동작)
@@ -167,25 +169,17 @@ def _yolo_vote(votes, top_uv, s):
 
 
 def with_yolo(res, votes, top_uv, s=None):
-    """색 판정(res)에 확인 자세 화면의 YOLO 분류를 결합한다. votes: [(box, 모델 분류, 신뢰도)]. 설정 yolo(fill/vote/off)·yolo_conf."""
+    """색 판정(res)에 확인 자세 화면의 YOLO 분류를 결합한다. votes: [(box, 모델 분류, 신뢰도)]. 설정 yolo(yolo/fill/vote/off)·yolo_conf.
+    규칙은 관측 자세의 merge 와 같다(sort_core.yolo_cap)."""
     s = s or DEFAULT
-    mode = str(s.get("yolo", "fill")).lower()
+    mode = str(s.get("yolo", "yolo")).lower()
     if mode == "off":
         return res
     got = _yolo_vote(votes, top_uv, s)
     if got is None:
         return res
-    yv, cls, sc = got
-    tag = "YOLO %s %.0f%%" % (cls, sc * 100)
-    if sc < float(s.get("yolo_conf", 0.6)):
-        return dict(res, reason=res["reason"] + " / %s 는 신뢰도 낮아 무시" % tag)
-    if res["verdict"] == "unknown":
-        return dict(verdict=yv, reason=res["reason"] + " / %s 로 정함" % tag)
-    if res["verdict"] == yv:
-        return dict(res, reason=res["reason"] + " / %s 일치" % tag)
-    if mode == "vote":
-        return dict(verdict="unknown", reason=res["reason"] + " / %s 와 어긋나 모름" % tag)
-    return dict(res, reason=res["reason"] + " / %s 와 어긋남(색 판정 우선)" % tag)
+    _yv, cls, sc = got
+    return C.yolo_cap(res, cls, sc, mode, float(s.get("yolo_conf", 0.6)))
 
 
 def judge(frame, boxes, top_uv, s=None, votes=None):

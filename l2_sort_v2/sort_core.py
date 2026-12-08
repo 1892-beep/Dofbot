@@ -395,12 +395,39 @@ def dump_objects():
 
 
 # ------------------------------------------------------------------ 검출 정리
-def merge(found, objects, conf, cap_edge, frame=None, cache=None):
+def yolo_setting(cfg):
+    """cap_look.yolo(yolo/fill/vote/off)·yolo_conf -> (mode, conf). merge 와 cap_look 이 같은 규칙으로 YOLO 분류를 쓴다 (2026-12-08)."""
+    cl = cfg.get("cap_look") or {}
+    return str(cl.get("yolo", "yolo")).lower(), float(cl.get("yolo_conf", 0.6))
+
+
+def yolo_cap(cap, cls, score, mode, conf):
+    """색 판정 cap(dict verdict·reason)에 YOLO 분류(cls: vita500 / defect_cap, score)를 결합한다.
+    yolo: 신뢰도 conf 이상이면 YOLO 가 정한다. fill: 색 판정이 모름일 때만. vote: 어긋나면 모름. off: 색 판정 그대로."""
+    if mode == "off" or cls not in ("vita500", "defect_cap"):
+        return cap
+    yv = "open" if cls == "defect_cap" else "cap"
+    tag = "YOLO %s %.0f%%" % (cls, score * 100)
+    if score < conf:
+        return dict(cap, reason=cap["reason"] + " / %s 는 신뢰도 낮아 무시" % tag)
+    if cap["verdict"] == yv:
+        return dict(cap, reason=cap["reason"] + " / %s 일치" % tag)
+    if mode == "yolo":
+        return dict(verdict=yv, reason="%s 로 정함 (색 판정: %s)" % (tag, cap["reason"]))
+    if cap["verdict"] == "unknown":
+        return dict(verdict=yv, reason=cap["reason"] + " / %s 로 정함" % tag)
+    if mode == "vote":
+        return dict(verdict="unknown", reason=cap["reason"] + " / %s 와 어긋나 모름" % tag)
+    return dict(cap, reason=cap["reason"] + " / %s 와 어긋남(색 판정 우선)" % tag)
+
+
+def merge(found, objects, conf, cap_edge, frame=None, cache=None, yolo=None):
     """프레임 하나의 검출을 found 에 합친다 (같은 물체는 겹침으로 판단해 신뢰도 높은 쪽).
     frame 을 주면 병(vita500 / defect_cap)의 뚜껑 유무를 YOLO 대신 dataset_v2/cap_check.py 로 정한다 (병 끝의 주황 비율과 폭):
       cap -> vita500, open -> defect_cap, unknown(한쪽 끝이 화면 밖) -> vita500 + 판정 보류.
     frame 이 없으면 이전 규칙(박스 윗변이 화면 위 cap_edge 픽셀 안이면 판정 보류)을 쓴다 (가상 장면).
-    cache(list)를 주면 박스가 거의 그대로인 병은 앞 프레임의 판정을 다시 쓴다 (화면 미리보기용. 판정 한 번에 약 50 ms)."""
+    cache(list)를 주면 박스가 거의 그대로인 병은 앞 프레임의 판정을 다시 쓴다 (화면 미리보기용. 판정 한 번에 약 50 ms).
+    yolo=(mode, conf) 를 주면(yolo_setting) 관측 자세에서도 모델 분류를 색 판정과 결합한다(yolo_cap, 2026-12-08). 없으면 색 판정만."""
     P = load_pick()
     fresh = []
     for o in objects:
@@ -421,6 +448,8 @@ def merge(found, objects, conf, cap_edge, frame=None, cache=None):
             else:
                 res = P.cap_check.check_cap(frame, o["box"])
                 cap = dict(verdict=res["verdict"], reason=res["reason"])
+                if yolo:
+                    cap = yolo_cap(cap, o["class"], float(o["score"]), yolo[0], yolo[1])
             fresh.append((list(o["box"]), cap))
             o["cap"] = cap
             o["cap_unknown"] = cap["verdict"] == "unknown"
@@ -1576,7 +1605,8 @@ class VisionThread(threading.Thread):
                             raw = det.infer(f)
                             self.last_raw = raw
                             # cap_override 는 merge 가 cache 를 그 프레임 것으로 바꿔 쓰므로(cache[:] = fresh) 사본을 준다 - 확인 자세 판정은 분류가 끝날 때까지 남긴다
-                            merge(found, raw, self.cfg["conf"], self.cfg["cap_edge_px"], f if cap_on else None, list(self.cap_override) or None)
+                            merge(found, raw, self.cfg["conf"], self.cfg["cap_edge_px"], f if cap_on else None, list(self.cap_override) or None,
+                                  yolo_setting(self.cfg))
                         if frame is None:
                             reply.put(RuntimeError("카메라 프레임 없음"))
                         else:
@@ -1590,7 +1620,8 @@ class VisionThread(threading.Thread):
                         f, count, _, _ = self.camera.latest()
                         if f is not None and count != last:
                             last = count
-                            found = merge([], det.infer(f), self.cfg["conf"], self.cfg["cap_edge_px"], f if cap_on else None, self._cap_cache)
+                            found = merge([], det.infer(f), self.cfg["conf"], self.cfg["cap_edge_px"], f if cap_on else None, self._cap_cache,
+                                          yolo_setting(self.cfg))
                             if refresh_pose(f, self.cfg, lambda s: self.events.put(("log", s)), min_gap=1.0):
                                 self._lying_cache = []
                             self.items, self.items_count = analyse(found, self.get_rules(), self.cfg, f, self._lying_cache), count

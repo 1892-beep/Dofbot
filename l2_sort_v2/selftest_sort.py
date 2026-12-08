@@ -646,6 +646,15 @@ def test_cap(cfg):
         got.append((o["class"], o["cap"]["verdict"], bool(o.get("cap_unknown"))))
     check("뚜껑 판정(cap_check 연결): 뚜껑 있음 -> 정상, 없음 -> 결함, 끝이 화면 밖 -> 보류(정상)",
           got == [("vita500", "cap", False), ("defect_cap", "open", False), ("vita500", "unknown", True)], got)
+    # 관측 자세도 YOLO 우선(2026-12-08): 끝이 화면 밖(색 판정 모름)·색 판정이 '있음' 이어도 신뢰도 높은 defect_cap 은 결함, 낮으면 색 판정
+    ys = C.yolo_setting(cfg)
+    got = []
+    for cap, x0, yolo, sc in ((True, 420, "defect_cap", 0.9), (True, 150, "defect_cap", 0.9), (True, 150, "defect_cap", 0.55), (False, 150, "vita500", 0.9)):
+        f, box = scene(cap, x0)
+        o = C.merge([], [{"class": yolo, "score": sc, "box": box}], min(cfg["conf"], 0.5), cfg["cap_edge_px"], f, None, ys)[0]   # 0.55 가 검출 문턱(0.6)에 걸리지 않게
+        got.append((o["class"], o["cap"]["verdict"], bool(o.get("cap_unknown"))))
+    check("관측 자세 YOLO 우선: 모름+YOLO 결함->결함, 색 '있음'+YOLO 결함->결함, 낮은 신뢰도->색 판정, 색 '없음'+YOLO 정상->정상",
+          ys[0] == "yolo" and got == [("defect_cap", "open", False), ("defect_cap", "open", False), ("vita500", "cap", False), ("vita500", "cap", False)], got)
     f, box = scene(False)
     o = C.merge([], [{"class": "vita500", "score": 0.9, "box": box}], cfg["conf"], cfg["cap_edge_px"])[0]
     check("뚜껑 판정: 영상을 안 주면 모델 판정 그대로 (가상 장면)", o["class"] == "vita500" and "cap" not in o)
@@ -662,13 +671,18 @@ def test_cap(cfg):
     vote_cap = [([280, 170, 360, 470], "vita500", 0.9)]
     unk = dict(verdict="unknown", reason="확인 자세: 끝을 못 찾음")
     capv = dict(verdict="cap", reason="확인 자세: 끝 주황 90%")
-    s_fill, s_vote, s_off = dict(L.DEFAULT), dict(L.DEFAULT, yolo="vote"), dict(L.DEFAULT, yolo="off")
+    s_fill, s_vote, s_off, s_yolo = dict(L.DEFAULT, yolo="fill"), dict(L.DEFAULT, yolo="vote"), dict(L.DEFAULT, yolo="off"), dict(L.DEFAULT)
     got = (L.with_yolo(unk, vote_open, top, s_fill)["verdict"], L.with_yolo(capv, vote_cap, top, s_fill)["verdict"],
            L.with_yolo(capv, vote_open, top, s_fill)["verdict"], L.with_yolo(capv, vote_open, top, s_vote)["verdict"],
            L.with_yolo(unk, vote_open, top, s_off)["verdict"], L.with_yolo(unk, [([280, 170, 360, 470], "defect_cap", 0.3)], top, s_fill)["verdict"],
            L.with_yolo(unk, [([10, 10, 100, 100], "defect_cap", 0.9)], top, s_fill)["verdict"])
     check("확인 자세 YOLO 결합: 모름+YOLO 없음->없음, 일치->유지, fill 어긋남->색 우선, vote 어긋남->모름, off->모름, 낮은 신뢰도->모름, 먼 박스->모름",
           got == ("open", "cap", "cap", "unknown", "unknown", "unknown", "unknown"), got)
+    got = (L.with_yolo(capv, vote_open, top, s_yolo)["verdict"], L.with_yolo(capv, vote_cap, top, s_yolo)["verdict"],
+           L.with_yolo(unk, vote_open, top, s_yolo)["verdict"], L.with_yolo(capv, [([280, 170, 360, 470], "defect_cap", 0.3)], top, s_yolo)["verdict"],
+           L.with_yolo(capv, [], top, s_yolo)["verdict"], L.DEFAULT["yolo"])
+    check("확인 자세 YOLO 우선(기본 yolo): 색 '있음'+YOLO 없음->없음, 일치->있음, 모름+YOLO->없음, 낮은 신뢰도->색, YOLO 없으면 색",
+          got == ("open", "cap", "open", "cap", "cap", "yolo"), got)
 
 
 def test_step(cfg):
