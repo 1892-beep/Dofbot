@@ -117,6 +117,7 @@ def main():
     ap.add_argument("--edge", type=float, default=0.02, help="이웃 화소와 깊이가 이 비율 넘게 다르면 경계로 보고 버림 (0 이면 끔)")
     ap.add_argument("--upright", choices=["off", "vertical", "arm"], default="off",
                     help="물체 면을 세운 점군을 따로 저장(꼬리표 뒤에 _up 또는 _uparm). vertical: 밑점 위로 품목 모양대로, arm: 꼭대기를 팔 카메라 검출 자리에 맞춤. 측정값은 그대로")
+    ap.add_argument("--fit", action="store_true", help="품목 모델 맞춤(model_fit.py): 품목 도형을 태블릿 윤곽과 팔 스캔 점군(폴더의 stereo.json)에 맞춰 depth_models_<꼬리표>.npz 로 저장")
     ap.add_argument("--pred", default=None, help="저장해 둔 모델 출력(depth_pred_*.npy)을 다시 씀: 모델 없이 뒤 단계만 다시 계산")
     ap.add_argument("--tag", default=None, help="출력 파일 이름에 붙일 꼬리표 (기본: 모델 이름의 Small/Base/Large, fake)")
     ap.add_argument("--fake", action="store_true", help="모델 없이 바닥 평면에서 만든 가짜 깊이로 계산 경로 시험")
@@ -159,7 +160,7 @@ def main():
         dets = json.load(open(dpath, encoding="utf-8"))
         dets = dets.get("objects", dets) if isinstance(dets, dict) else dets
         log("검출 목록 %d개 사용: %s" % (len(dets), dpath))
-    objs, owner, _ = G.measure(rec3, bounds=args.objects, edge=args.edge if args.edge > 0 else 0.02, detections=dets)
+    objs, owner, _mask = G.measure(rec3, bounds=args.objects, edge=args.edge if args.edge > 0 else 0.02, detections=dets)
     summary["objects"] = objs
     log("물체 %d개 (윤곽으로 잰 값. 높이는 깊이 점 / 윤곽 두 가지):" % len(objs))
     f1 = lambda x: "  -  " if x is None else "%5.1f" % x
@@ -181,6 +182,29 @@ def main():
         for q in up:
             log("  %s: %s" % (q["id"], q.get("note") if q["mode"] == "none" else "[%s] %s밀림 %+.1f (%+.0f°) → 옮김 %+.1f → 남음 %s | 높이 %s → %s %s"
                 % (q["mode"], ("자리 %+.1f mm, " % q["anchor_shift_mm"]) if q["mode"] == "anchor" else "", q["lean_before_mm"], q["tilt_before_deg"], q["shift_top_mm"], q["lean_after_mm"], q["height_before_mm"], q["height_after_mm"], (("| 곡선: 휨 %+.1f → %s mm " % (q["bend_before_mm"], q["bend_after_mm"])) if q.get("curve") else "") + q["note"])))
+
+    if args.fit:
+        import model_fit as MF
+        arm = None
+        sp = os.path.join(folder, "stereo.json")
+        if os.path.exists(sp):
+            arm = np.load(os.path.join(json.load(open(sp, encoding="utf-8"))["folder"], "points_table.npy"))
+            arm = arm[np.isfinite(arm).all(1)]
+        t1 = time.time()
+        models, surfs = MF.fit_objects(rec3, objs, owner, _mask, arm, edge=args.edge if args.edge > 0 else 0.02)
+        summary["models"] = models
+        log("품목 모델 맞춤 (%s, %.1f초):" % ("태블릿 윤곽 + 팔 스캔 점군" if arm is not None else "태블릿 윤곽만", time.time() - t1))
+        fitted = [m for m in models if m.get("fitted")]
+        for m in models:
+            if not m.get("fitted"):
+                log("  %s: %s" % (m["id"], "; ".join(m["flags"])))
+                continue
+            log("  %s: %s, 중심 (X %.1f, Y %.1f)%s | 윤곽 겹침 %.0f %% | 팔 검출과 %s mm | 점군까지 팔 %s·태블릿 %s mm%s"
+                % (m["id"], m["variant"], m["center_xy"][0], m["center_xy"][1], "" if m["yaw_deg"] is None else ", 방향 %.0f°" % m["yaw_deg"], m["iou"] * 100,
+                   m["offset_from_det_mm"], m["arm_dist_mm"], m["tablet_dist_mm"], (" | " + "; ".join(m["flags"])) if m["flags"] else ""))
+        if surfs:
+            np.savez(os.path.join(folder, "depth_models_%s.npz" % tag), pts=np.concatenate(surfs).astype(np.float32),
+                     obj=np.concatenate([np.full(len(s), i, np.int16) for i, s in enumerate(surfs)]), ids=np.array([m["id"] for m in fitted]))
 
     vx0, vx1, vy0, vy1, vz0, vz1 = args.volume
     ok = np.isfinite(pm).all(1) & (pm[:, 0] > vx0) & (pm[:, 0] < vx1) & (pm[:, 1] > vy0) & (pm[:, 1] < vy1) & (pm[:, 2] > vz0) & (pm[:, 2] < vz1)

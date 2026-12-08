@@ -110,8 +110,14 @@ def build(folder, tag, markers):
     if not os.path.exists(ply):
         return build_arm_only(folder, markers) if tag == "arm" else None
     a = read_ply(ply)
-    cloud_arm, arm_meta = arm_cloud(folder)
     summ = json.load(open(os.path.join(folder, "depth_summary_%s.json" % tag), encoding="utf-8"))
+    cloud_arm, arm_meta = arm_cloud(folder)
+    cloud_model = None
+    mp = os.path.join(folder, "depth_models_%s.npz" % tag)
+    if os.path.exists(mp) and summ.get("models"):                    # 품목 모델 맞춤(depth_probe.py --fit)의 표면 점
+        mz = np.load(mp)
+        mxyz = np.clip(np.round(mz["pts"] * 2.0), -32000, 32000).astype("<i2")
+        cloud_model = {"n": int(len(mxyz)), "scale": 0.5, "xyz": base64.b64encode(mxyz.tobytes()).decode("ascii")}
     fr = json.load(open(os.path.join(folder, "frame.json"), encoding="utf-8"))
     xyz = np.clip(np.round(np.c_[a["x"], a["y"], a["z"]] * 2.0), -32000, 32000).astype("<i2")
     rgb = np.c_[a["r"], a["g"], a["b"]].astype(np.uint8)
@@ -139,7 +145,7 @@ def build(folder, tag, markers):
         "cloud": {"n": int(len(a)), "scale": 0.5, "xyz": base64.b64encode(xyz.tobytes()).decode("ascii"),
                   "rgb": base64.b64encode(rgb.tobytes()).decode("ascii")},
         "objects": summ.get("objects", []),
-        "upright": summ.get("upright"), "cloud_arm": cloud_arm, "arm": arm_meta,
+        "upright": summ.get("upright"), "cloud_arm": cloud_arm, "arm": arm_meta, "cloud_model": cloud_model, "models": summ.get("models"),
         "detections": [{"id": d.get("id"), "cls": d.get("cls"), "mat": d.get("mat"), "h": d.get("h")} for d in dets],
         "markers": {k: {"c": v, "seen": int(k) in seen} for k, v in markers.items()},
         "cam": {"center": [round(float(x), 1) for x in C], "corners": corners},

@@ -12,17 +12,17 @@
 :root{
   --bg:#eef0f3; --panel:#fbfcfd; --stage:#dfe3e8; --fg:#182028; --muted:#5a6673; --line:#cdd3da;
   --accent:#1f5fbf; --accent-soft:#dbe7f8; --warn:#a8530a; --warn-soft:#f8e8d4;
-  --grid:#b4bcc6; --work:#1f5fbf; --det:#c2410c; --cam:#0f766e; --marker:#39424d; --srcT:#2563eb; --srcA:#d97706;
+  --grid:#b4bcc6; --work:#1f5fbf; --det:#c2410c; --cam:#0f766e; --marker:#39424d; --srcT:#2563eb; --srcA:#d97706; --model:#c026d3;
   --font:"IBM Plex Sans KR",system-ui,"Segoe UI","Noto Sans KR",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
 }
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
   --bg:#12161b; --panel:#1a2027; --stage:#0d1014; --fg:#e4e8ed; --muted:#93a0ae; --line:#2e3742;
   --accent:#7fb0f5; --accent-soft:#1d3050; --warn:#f0a35a; --warn-soft:#3a2a17;
-  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; --srcT:#60a5fa; --srcA:#fbbf24; color-scheme:dark } }
+  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; --srcT:#60a5fa; --srcA:#fbbf24; --model:#e879f9; color-scheme:dark } }
 :root[data-theme="dark"]{
   --bg:#12161b; --panel:#1a2027; --stage:#0d1014; --fg:#e4e8ed; --muted:#93a0ae; --line:#2e3742;
   --accent:#7fb0f5; --accent-soft:#1d3050; --warn:#f0a35a; --warn-soft:#3a2a17;
-  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; --srcT:#60a5fa; --srcA:#fbbf24; color-scheme:dark }
+  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; --srcT:#60a5fa; --srcA:#fbbf24; --model:#e879f9; color-scheme:dark }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:15px;line-height:1.5;padding:16px}
 header{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;margin-bottom:12px}
@@ -64,6 +64,7 @@ td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:now
 td small{color:var(--muted)}
 tr.hf td{border-bottom:0}
 tr.fr td{padding-top:0}
+.md{display:inline-block;padding:1px 6px;border-radius:3px;border:1px solid var(--model);color:var(--model);font-size:.78rem}
 .up{display:inline-block;padding:1px 6px;border-radius:3px;background:var(--accent-soft);color:var(--accent);font-size:.78rem}
 .flag{display:inline-block;padding:1px 6px;border-radius:3px;background:var(--warn-soft);color:var(--warn);font-size:.78rem}
 .photos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -95,6 +96,7 @@ tr.fr td{padding-top:0}
       </div>
       <label for="showT"><input type="checkbox" id="showT" checked> 태블릿 점군</label>
       <label for="showA"><input type="checkbox" id="showA" checked> 팔 점군</label>
+      <label for="showM"><input type="checkbox" id="showM" checked> 맞춘 모델</label>
       <label for="psize">점 크기 <input type="range" id="psize" min="1" max="6" step="0.5" value="2.5"></label>
       <label for="floor"><input type="checkbox" id="floor"> 바닥 숨기기 (6 mm 아래)</label>
       <label for="labels"><input type="checkbox" id="labels" checked> 치수 표시</label>
@@ -108,6 +110,7 @@ tr.fr td{padding-top:0}
       <span style="--k:var(--det)">팔 카메라 검출 위치</span>
       <span style="--k:var(--srcT)">출처 색: 태블릿</span>
       <span style="--k:var(--srcA)">출처 색: 팔</span>
+      <span style="--k:var(--model)">맞춘 품목 모델</span>
       <span style="--k:var(--cam)">태블릿 카메라</span>
       <span style="--k:var(--marker)">매트 마커 (굵은 것은 태블릿이 본 마커)</span>
     </div>
@@ -118,6 +121,7 @@ tr.fr td{padding-top:0}
       <p>태블릿 사진 한 장의 깊이 추정으로 만든 점군입니다. 태블릿이 본 면만 있어서, 팔 쪽에서 보면 물체가 껍질처럼 보이고 뒤는 비어 있습니다.</p>
       <p>태블릿은 팔 맞은편(Y 583 mm)에 있으므로 이 면이 팔 카메라가 못 보는 뒷면입니다.</p>
       <p>이름에 "팔 스캔"이 붙은 장면은 팔 카메라의 모션 스테레오 점군이 함께 들어 있습니다. 위에서 본 윗면과 팔 쪽 면이며, 높이 분해능이 약 8 mm라 층이 보입니다. "출처 색"으로 어느 카메라의 점인지 구분합니다.</p>
+      <p>"맞춘 모델"은 품목마다 정해진 도형(상자·원기둥·공)을 태블릿 윤곽과 팔 점군에 맞춘 것입니다. 깊이를 잰 것이 아니라 품목 모양을 아는 것으로 뒷면까지 채운 형상입니다.</p>
       <p>이름에 세움 보정이 붙은 장면은 물체 면을 품목 모양대로 세운 것입니다. 같은 시점에서 원본과 번갈아 골라 비교할 수 있습니다.</p>
       <p class="note" id="scnote"></p></div>
     <div class="card"><h2>촬영 조건</h2><dl class="kv" id="meta"></dl></div>
@@ -140,7 +144,7 @@ let cam = { az:0, el:0.5, dist:620, t:[0,225,30] }, colorMode = 0;
 function b64(s, T){ const bin = atob(s), u = new Uint8Array(bin.length); for (let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return new T(u.buffer); }
 
 // ---------- WebGL
-let prog, bufP, bufC, bufLP, bufLC, bufAP, bufAC, nArm = 0, loc = {};
+let prog, bufP, bufC, bufLP, bufLC, bufAP, bufAC, bufMP, bufMC, nArm = 0, nMod = 0, loc = {};
 function initGL(){
   if (!gl) { $("msg").textContent = "이 브라우저는 WebGL 을 쓸 수 없어 점군을 그릴 수 없습니다."; return false; }
   const vs = "attribute vec3 p;attribute vec3 c;uniform mat4 m;uniform float ps,cut,mode;uniform vec3 tint;varying vec3 v;" +
@@ -155,7 +159,7 @@ function initGL(){
   ["m","ps","cut","mode","tint"].forEach(k => loc[k] = gl.getUniformLocation(prog, k));
   loc.p = gl.getAttribLocation(prog, "p"); loc.c = gl.getAttribLocation(prog, "c");
   gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.c);
-  bufP = gl.createBuffer(); bufC = gl.createBuffer(); bufLP = gl.createBuffer(); bufLC = gl.createBuffer(); bufAP = gl.createBuffer(); bufAC = gl.createBuffer();
+  bufP = gl.createBuffer(); bufC = gl.createBuffer(); bufLP = gl.createBuffer(); bufLC = gl.createBuffer(); bufAP = gl.createBuffer(); bufAC = gl.createBuffer(); bufMP = gl.createBuffer(); bufMC = gl.createBuffer();
   gl.enable(gl.DEPTH_TEST);
   return true;
 }
@@ -206,6 +210,8 @@ function draw(){
   const tint = n => { const c = rgbOf(n); gl.uniform3f(loc.tint, c[0]/255, c[1]/255, c[2]/255); };
   if (nArm && $("showA").checked) { bind(bufAP, bufAC); tint("--srcA"); gl.drawArrays(gl.POINTS, 0, nArm); }
   if (nPts && $("showT").checked) { bind(bufP, bufC); tint("--srcT"); gl.drawArrays(gl.POINTS, 0, nPts); }
+  if (nMod && $("showM").checked) { bind(bufMP, bufMC); tint("--model"); gl.uniform1f(loc.mode, 2); gl.uniform1f(loc.cut, -1e6);
+    gl.uniform1f(loc.ps, Math.max(1, 1.6 * dpr * 620 / cam.dist)); gl.drawArrays(gl.POINTS, 0, nMod); }
   bind(bufLP, bufLC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6); gl.disable(gl.DEPTH_TEST); gl.drawArrays(gl.LINES, nLineA, nLine - nLineA); gl.enable(gl.DEPTH_TEST);
 
   o2.clearRect(0, 0, ov.width, ov.height);
@@ -239,8 +245,11 @@ function fillPanel(entry){
     ["팔 카메라 검출", m.arm_detections + "개"], ["세움 보정", S.upright ? (S.upright.mode === "arm" ? "팔 카메라 검출 자리에 맞춤" : "밑점 위로 품목 모양대로 세움") : "없음 (원본)"], ["경계 필터", m.edge == null ? "-" : (m.edge*100).toFixed(0) + " %"]])
     .map(([k, v]) => "<dt>" + k + "</dt><dd>" + v + "</dd>").join("");
   const UP = {}; ((S.upright || {}).objects || []).forEach(u => UP[u.id] = u);
+  const MD = {}; (S.models || []).forEach(u => MD[u.id] = u);
+  const mtxt = u => !u ? [] : ['<span class="md">' + (!u.fitted ? u.flags.join("; ") : "모델: " + u.variant + ", 중심 (" + u.center_xy[0].toFixed(0) + ", " + u.center_xy[1].toFixed(0) + ")" + (u.yaw_deg == null ? "" : ", 방향 " + u.yaw_deg.toFixed(0) + "°") +
+    ", 윤곽 겹침 " + (u.iou * 100).toFixed(0) + " %" + (u.arm_dist_mm == null ? "" : ", 팔 점군까지 " + u.arm_dist_mm + " mm") + (u.flags.length ? " · " + u.flags.join("; ") : "")) + "</span>"];
   const rows = S.objects.map(o => { const e = o.expected || {}, name = NAMES[o.cls] || "검출에 없는 덩어리";
-    const fl = (o.flags || []).map(x => '<span class="flag">' + x + "</span>").concat(UP[o.id] ? ['<span class="up">' + (UP[o.id].mode === "none" ? UP[o.id].note : UP[o.id].mode === "anchor" ? "밑동이 가려 점군을 팔 카메라 자리로 " + UP[o.id].anchor_shift_mm + " mm 옮김, 깊이 점 높이 " + f(UP[o.id].height_before_mm) + " → " + f(UP[o.id].height_after_mm) : "면 꼭대기 밀림 " + UP[o.id].lean_before_mm + " → " + UP[o.id].lean_after_mm + " mm" + (UP[o.id].curve ? ", 곡선으로 폄(휨 " + UP[o.id].bend_before_mm + " → " + UP[o.id].bend_after_mm + " mm)" : "") + ", 깊이 점 높이 " + f(UP[o.id].height_before_mm) + " → " + f(UP[o.id].height_after_mm)) + "</span>"] : []).join(" "), flags = fl ? '<tr class="fr"><td colspan=4>' + fl + "</td></tr>" : "";
+    const fl = (o.flags || []).map(x => '<span class="flag">' + x + "</span>").concat(UP[o.id] ? ['<span class="up">' + (UP[o.id].mode === "none" ? UP[o.id].note : UP[o.id].mode === "anchor" ? "밑동이 가려 점군을 팔 카메라 자리로 " + UP[o.id].anchor_shift_mm + " mm 옮김, 깊이 점 높이 " + f(UP[o.id].height_before_mm) + " → " + f(UP[o.id].height_after_mm) : "면 꼭대기 밀림 " + UP[o.id].lean_before_mm + " → " + UP[o.id].lean_after_mm + " mm" + (UP[o.id].curve ? ", 곡선으로 폄(휨 " + UP[o.id].bend_before_mm + " → " + UP[o.id].bend_after_mm + " mm)" : "") + ", 깊이 점 높이 " + f(UP[o.id].height_before_mm) + " → " + f(UP[o.id].height_after_mm)) + "</span>"] : []).concat(mtxt(MD[o.id])).join(" "), flags = fl ? '<tr class="fr"><td colspan=4>' + fl + "</td></tr>" : "";
     if (!o.base_xy) return '<tr' + (fl ? ' class="hf"' : '') + '><td>' + name + "<br><small>" + (o.id || "") + "</small></td><td class=num colspan=3>-</td></tr>" + flags;
     const w = o.width_mm || {};
     return '<tr' + (fl ? ' class="hf"' : '') + '><td>' + name + "<br><small>" + (o.id || "") + '</small></td><td class=num>' + f(o.base_xy[0]) + ", " + f(o.base_xy[1]) + "</td><td class=num>" + f(o.height_depth_mm) + " / " + f(o.height_outline_mm) +
@@ -254,8 +263,8 @@ function show(entry){
   $("msg").hidden = false; $("msg").textContent = "점군을 읽는 중 (" + entry.label + ")";
   const load = (c, bp, bc) => { if (!c) return 0; const q = b64(c.xyz, Int16Array), f = new Float32Array(q.length); for (let i=0;i<q.length;i++) f[i] = q[i]*c.scale;
     gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.bufferData(gl.ARRAY_BUFFER, f, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.bufferData(gl.ARRAY_BUFFER, b64(c.rgb, Uint8Array), gl.STATIC_DRAW); return c.n; };
-  const use = sc => { S = sc; nPts = load(sc.cloud, bufP, bufC); nArm = load(sc.cloud_arm, bufAP, bufAC);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.bufferData(gl.ARRAY_BUFFER, c.rgb ? b64(c.rgb, Uint8Array) : new Uint8Array(q.length), gl.STATIC_DRAW); return c.n; };
+  const use = sc => { S = sc; nPts = load(sc.cloud, bufP, bufC); nArm = load(sc.cloud_arm, bufAP, bufAC); nMod = load(sc.cloud_model, bufMP, bufMC);
     buildLines(); fillPanel(entry); $("msg").hidden = true; draw(); };
   if (cache[entry.key]) return use(cache[entry.key]);
   fetch("data/" + entry.file).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(sc => { cache[entry.key] = sc; if ($("scene").value === entry.key) use(sc); })
@@ -267,7 +276,7 @@ const VIEWS = { arm:[0,0.5,620,[0,225,30]], tablet:[Math.PI,0.32,560,[0,225,40]]
 function setView(k){ const v = VIEWS[k]; cam = { az:v[0], el:v[1], dist:v[2], t:v[3].slice() }; [...$("views").children].forEach(b => b.setAttribute("aria-pressed", b.dataset.v === k)); draw(); }
 $("views").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setView(b.dataset.v); });
 $("colors").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; colorMode = +b.dataset.c; [...$("colors").children].forEach(x => x.setAttribute("aria-pressed", x === b)); draw(); });
-["psize","floor","labels","showT","showA"].forEach(id => $(id).addEventListener("input", draw));
+["psize","floor","labels","showT","showA","showM"].forEach(id => $(id).addEventListener("input", draw));
 $("scene").addEventListener("change", () => show(INDEX.find(e => e.key === $("scene").value)));
 const ptr = new Map(); let pinch = 0;
 const cvs = $("gl");
