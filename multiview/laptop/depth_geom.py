@@ -352,12 +352,44 @@ def wall_lean(rec, o, idx, core_ok, dims=None):
     return float(q0), float(m), float(m_t), float(h), n
 
 
-def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.0, max_shift=35.0, max_tilt=25.0):
+def wall_curve(rec, o, idx, core_ok, dims=None, min_h=50.0):
+    """면이 높이에 따라 휘는 모양 q = q0 + m z + c z² 의 (q0, m, c, h). 맞출 수 없거나 맞지 않는 물체면 None.
+    단안 깊이는 바닥에서 멀수록 틀어져 면이 직선으로 기울기보다 위쪽에서 더 꺾인다(기준 탑 실측: 60 mm 아래 ±2.5, 꼭대기 -7 ~ +11 mm).
+    옆면이 곧게 서지 않은 품목(병 목, 벌어지는 컵), 낮은 물체(min_h 미만), 밑동이 가려진 물체는 직선만 쓴다."""
+    dim = (dims or DIMS).get(o.get("cls"))
+    h = o.get("height_depth_mm") or o.get("height_outline_mm")
+    if not h or h < min_h or o.get("base_from") == "arm" or (dim and dim[1] != dim[0]):
+        return None                                                    # 옆면이 곧게 선 품목만: 벌어지는 컵은 2차식이 안쪽·테두리 점에 끌려 불안정했다(04:08 장면)
+    pm, C = rec["pm"], rec["C"]
+    B = np.asarray(o["base_xy"], float)
+    n = C[:2] - B
+    n /= np.linalg.norm(n)
+    perp = np.array([-n[1], n[0]])
+    P = pm[idx[core_ok[idx]]]
+    q, u, z = (P[:, :2] - B).dot(n), (P[:, :2] - B).dot(perp), P[:, 2]
+    w = (o.get("width_mm") or {}).get("low") or 20.0
+    band = np.isfinite(q) & (z > 0.08 * h) & (z < 0.93 * h) & (np.abs(u - np.median(u)) < max(4.0, 0.3 * w))
+    if band.sum() < 60:
+        return None
+    zb, qb = z[band], q[band]
+    keep = np.ones(len(zb), bool)
+    for _ in range(4):                                                # 벗어난 점(윗면·경계의 번진 점)을 빼 가며 2차식
+        co = np.polyfit(zb[keep], qb[keep], 2)
+        r = qb - np.polyval(co, zb)
+        sd = 1.4826 * np.median(np.abs(r[keep] - np.median(r[keep]))) + 1e-6
+        keep = np.abs(r) < 2.5 * sd
+        if keep.sum() < 40:
+            return None
+    return float(co[2]), float(co[1]), float(co[0]), float(h)
+
+
+def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.0, max_shift=35.0, max_tilt=25.0, curve=True, max_bend=15.0):
     """물체마다 태블릿 쪽 면을 세운 점군(pm 사본)과 물체별 기록. 측정값(measure)은 바꾸지 않는다.
 
     단안 깊이는 바닥에만 눈금을 맞췄으므로 물체 면이 태블릿 시선 방향으로 밀려 기울어 보인다. 점을 자기 시선을 따라 옮겨 고친다(옮김량은 높이에 비례, 밑점은 그대로).
       mode "vertical": 면이 밑점 위로 품목 모양대로 서 있다고 본다(컵은 위로 벌어짐, 나머지는 수직).
       mode "arm":      꼭대기에서 면이 팔 카메라 검출 자리(det_xy) + 품목 반지름에 오게 한다. 두 카메라의 위치 차이가 pos_tol 을 넘거나 검출이 없으면 vertical 로 한다.
+    curve: 높이 50 mm 넘고 위가 좁아지지 않는 물체는 직선 대신 2차 곡선으로 맞춰 위쪽에서 꺾이는 것까지 편다(휨 1~max_bend mm 일 때만).
     실제로 기운 물체도 세워지므로 형상 확인용이다. 둥근 품목(ROUND), 검출에 없는 덩어리, 기울기가 max_tilt 를 넘는 물체는 그대로 둔다."""
     ww, hh, pm, dm, C = rec["ww"], rec["hh"], rec["pm"], rec["dm"], rec["C"]
     core_ok = ~edge_mask(rec["z"], hh, ww, edge) if edge > 0 else np.ones(len(pm), bool)
@@ -392,6 +424,15 @@ def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.
             continue
         top = (m_t - m) * h                                           # 꼭대기에서 옮길 수평 거리 (태블릿 쪽 +)
         used = "vertical"
+        cv_fit = wall_curve(rec, o, idx, core_ok, dims) if (curve and anchor == 0.0 and mode != "arm") else None
+        bend = 0.0
+        if cv_fit is not None:
+            _, m2, c2, _ = cv_fit
+            bend = c2 * h * h / 4.0                                   # 휨: 곡선이 밑과 꼭대기를 잇는 직선에서 가장 벗어나는 거리
+            if 1.0 <= abs(bend) <= max_bend and abs(np.degrees(np.arctan(m2 + c2 * h - m_t))) <= max_tilt:
+                top = (m_t - m2) * h - c2 * h * h
+            else:
+                cv_fit = None
         dim = dims.get(o.get("cls"))
         if mode == "arm" and o.get("det_xy") and dim and (o.get("center_offset_mm") or 0.0) <= pos_tol:
             top += (np.asarray(o["det_xy"], float) - np.asarray(o["base_xy"], float)).dot(n) + dim[0] - q0
@@ -401,16 +442,23 @@ def upright(rec, objs, owner, mode="vertical", dims=None, edge=0.02, pos_tol=12.
             top, note = float(np.sign(top) * max_shift), "옮김량이 커서 %d mm 로 제한" % max_shift
         den = dm[idx, :2].dot(n)
         tfrac = np.clip(pm[idx, 2] / h, 0.0, 1.15)
-        dz = np.where(np.abs(den) > 1e-6, (anchor + top * tfrac) / np.where(np.abs(den) > 1e-6, den, 1.0), 0.0)
+        prof = top * tfrac                                            # 높이별로 옮길 수평 거리
+        if cv_fit is not None and abs(top) <= max_shift:
+            zc = np.clip(pm[idx, 2], 0.0, 1.05 * h)
+            prof = (m_t - cv_fit[1]) * zc - cv_fit[2] * zc * zc
+        dz = np.where(np.abs(den) > 1e-6, (anchor + prof) / np.where(np.abs(den) > 1e-6, den, 1.0), 0.0)
         good = np.isfinite(dz) & np.isfinite(pm[idx, 2])
         out[idx[good]] = pm[idx[good]] + dm[idx[good]] * dz[good, None]
         rec2 = dict(rec, pm=out)
         after = wall_lean(rec2, o, idx, core_ok, dims)
+        cv_after = wall_curve(rec2, o, idx, core_ok, dims) if cv_fit is not None else None
         ci = idx[core_ok[idx]]
         r1 = lambda x: round(float(x), 1)
         info.append({"id": o.get("id"), "mode": used if anchor == 0.0 else "anchor", "anchor_shift_mm": r1(anchor), "lean_before_mm": r1((m - m_t) * h), "tilt_before_deg": r1(np.degrees(np.arctan(m - m_t))),
                      "shift_top_mm": r1(top), "lean_after_mm": None if after is None else r1((after[1] - after[2]) * h),
-                     "height_before_mm": o.get("height_depth_mm"), "height_after_mm": r1(np.percentile(out[ci, 2], 99)) if len(ci) >= 20 else None, "note": note})
+                     "height_before_mm": o.get("height_depth_mm"), "height_after_mm": r1(np.percentile(out[ci, 2], 99)) if len(ci) >= 20 else None, "note": note,
+                     "curve": cv_fit is not None, "bend_before_mm": r1(bend) if cv_fit is not None else None,
+                     "bend_after_mm": None if cv_after is None else r1(cv_after[2] * h * h / 4.0)})
     return out, info
 
 

@@ -140,7 +140,8 @@ def show(res):
                   % ("", u["anchor_shift_mm"], f1(u.get("height_before_mm")).strip(), f1(u.get("height_after_mm")).strip()))
         elif u and u.get("mode") != "none":
             print("  %-13s   세움 보정(%s): 꼭대기 밀림 %+.1f mm (%+.0f°) → 남음 %s | 깊이 점 높이 %s → %s"
-                  % ("", u["mode"], u["lean_before_mm"], u["tilt_before_deg"], f1(u.get("lean_after_mm")).strip(), f1(u.get("height_before_mm")).strip(), f1(u.get("height_after_mm")).strip()))
+                  % ("", u["mode"], u["lean_before_mm"], u["tilt_before_deg"], f1(u.get("lean_after_mm")).strip(), f1(u.get("height_before_mm")).strip(), f1(u.get("height_after_mm")).strip())
+                  + ((" | 곡선: 휨 %+.1f → %s mm" % (u["bend_before_mm"], f1(u.get("bend_after_mm")).strip())) if u.get("curve") else ""))
 
 
 def main():

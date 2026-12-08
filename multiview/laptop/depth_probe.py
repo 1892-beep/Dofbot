@@ -180,7 +180,7 @@ def main():
         log("세움 보정(%s): 꼭대기에서 면이 밀린 거리 → 옮긴 거리 → 남은 거리 mm, 깊이 점 높이" % args.upright)
         for q in up:
             log("  %s: %s" % (q["id"], q.get("note") if q["mode"] == "none" else "[%s] %s밀림 %+.1f (%+.0f°) → 옮김 %+.1f → 남음 %s | 높이 %s → %s %s"
-                % (q["mode"], ("자리 %+.1f mm, " % q["anchor_shift_mm"]) if q["mode"] == "anchor" else "", q["lean_before_mm"], q["tilt_before_deg"], q["shift_top_mm"], q["lean_after_mm"], q["height_before_mm"], q["height_after_mm"], q["note"])))
+                % (q["mode"], ("자리 %+.1f mm, " % q["anchor_shift_mm"]) if q["mode"] == "anchor" else "", q["lean_before_mm"], q["tilt_before_deg"], q["shift_top_mm"], q["lean_after_mm"], q["height_before_mm"], q["height_after_mm"], (("| 곡선: 휨 %+.1f → %s mm " % (q["bend_before_mm"], q["bend_after_mm"])) if q.get("curve") else "") + q["note"])))
 
     vx0, vx1, vy0, vy1, vz0, vz1 = args.volume
     ok = np.isfinite(pm).all(1) & (pm[:, 0] > vx0) & (pm[:, 0] < vx1) & (pm[:, 1] > vy0) & (pm[:, 1] < vy1) & (pm[:, 2] > vz0) & (pm[:, 2] < vz1)
