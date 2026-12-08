@@ -25,16 +25,16 @@
     "verify": false
   },
   "grip": {
-    "_설명": "집게 열림 계획(grip_plan.choose_open). 기본은 끝까지 열고, 집게 축 방향의 이웃(윗면이 손가락 끝보다 높음)이 있으면 그 앞에서 멈추는 폭으로 줄인다. 폭↔서보6 은 40 mm 122°·30 mm 139° 의 선형 외삽이라 open_max_mm 로 막는다. open_max_mm 90 = 끝까지 열었을 때 관절부가 벌어지는 폭(2026-12-08 사용자 측정): 이웃이 그 안에 들면 좁혀 들어가고, 그래도 안 되면 치운다. pad_mm 손가락 바깥 두께, finger_w_mm 손가락이 쓸고 가는 띠 폭, release_margin_mm 놓을 때 물체 폭에 더해 여는 폭",
-    "open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 90, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20,
+    "_설명": "집게 열림 계획(grip_plan.choose_open). 기본은 끝까지 열고, 집게 축 방향의 이웃(윗면이 손가락 끝보다 높음)이 있으면 그 앞에서 멈추는 폭으로 줄인다. 폭↔서보6 은 40 mm 122°·30 mm 139° 의 선형 외삽이라 open_max_mm 로 막는다. knuckle_extra_mm 20(2026-12-08 사용자 측정: 끝 70 → 관절부 90): 이웃까지의 폭에서 이만큼 뺀 것이 쓸 수 있는 끝 폭. 그 폭이 물체 폭+min_margin 보다 작으면 좁혀도 안 되므로 잠시 치운다(가운데 컵 옆의 큐브·공·지우개), 크면 좁혀 들어간다(건전지). pad_mm 손가락 바깥 두께, finger_w_mm 손가락이 쓸고 가는 띠 폭, release_margin_mm 놓을 때 물체 폭에 더해 여는 폭",
+    "open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 70, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20, "knuckle_extra_mm": 20,
     "_width_check": "집은 직후 서보6 각도로 계획한 높이를 잡았는지 검사(grip_plan.width_check). 기대 각도 = 122 - (쥐는 높이의 폭 - 40) x 1.8. 읽은 값이 기대보다 tol_deg 넘게 작으면(더 두꺼운 아래쪽을 잡음) 열고 up_mm 올려 다시 잡는다(최대 max 회). 비타500: 목 25.5 mm → 약 148°, 어깨를 잡으면 약 130° 이하",
     "width_check": {"classes": ["vita500"], "tol_deg": 10, "up_mm": 12, "max": 2},
     "_drop_min_deg": "물체별 놓침 판정 하한(agent.SafeTrajRunner.drop_min). 읽은 각도가 이보다 작으면 '쥔 직후보다 더 닫힘' 을 놓침으로 보지 않는다. 비타500 은 목 아래로 미끄러져도 뚜껑 턱(Ø28)에 걸리므로 목보다 얇은 폭(약 152°)에 가야 놓침",
     "drop_min_deg": {"vita500": 152}
   },
   "carry": {
-    "_설명": "들고 가는 길(grip_plan.plan_carry). 곧장 가는 길의 물체는 들고 가는 물체 반지름+장애물 반지름+여유로 부풀려 보고, 필요한 이동 높이가 max_safe_mm 를 넘거나 닿지 않으면 radii_mm 의 반지름(1번 축 기준)으로 먼저 옮겨 돌아가는 우회로를 고른다",
-    "radii_mm": [165, 190, 215, 240, 265, 290], "max_safe_mm": 240
+    "_설명": "들고 가는 길(grip_plan.plan_carry). inner_first(2026-12-08): 곧장 가는 길 옆에 물체가 있으면 넘어가지 않고 1번 축 쪽으로 먼저 당겨(시작·목적지 반지름 - inner_gap_mm 보다 작은 radii_mm) 아무것도 없는 반지름에서 돌아간다(1열에서 집어 상자로 갈 때 든 물체 끝이 2열 물체에 닿던 문제). 곧장 가는 길의 물체는 들고 가는 물체 반지름+장애물 반지름+여유로 부풀려 보고, 필요한 이동 높이가 max_safe_mm 를 넘거나 닿지 않으면 radii_mm 의 반지름(1번 축 기준)으로 먼저 옮겨 돌아가는 우회로를 고른다",
+    "radii_mm": [165, 190, 215, 240, 265, 290], "max_safe_mm": 240, "inner_first": true, "inner_gap_mm": 10, "side_margin_mm": 25
   },
   "relocate": {
     "_설명": "앞줄의 키 큰 물체 잠시 치우기(agent.add_relocations). min_h_mm 100(2026-12-08, 전 60): 종이컵(71)은 들고 넘을 수 있어 앞줄 통로에서는 치우지 않고 비타500(140)만 치운다. 집게 옆을 막는 물체(grip_plan.side_blockers)는 높이와 상관없이 치운다. 대상보다 가까운 쪽(row_gap_mm 안)에 높이 min_h_mm 이상의 물체가 통로 폭(corridor_mm + 반지름) 안에 있으면 빈 칸으로 옮겨 두고 대상을 처리한 뒤 원래 자리로 되돌린다. 치울 물체가 계획의 뒷 대상이면 그것부터 옮긴다",

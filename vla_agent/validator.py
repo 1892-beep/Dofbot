@@ -107,7 +107,7 @@ def validate(plan, scene, command=None):
             if extra:
                 return None, "명령이 지목하지 않은 물체를 옮기려 함: %s" % ", ".join(extra)
     rep = plan.get("report")
-    return {"status": "ok", "steps": out, "report": rep.strip() if _text(rep) else "", "understanding": und}, None
+    return {"status": "ok", "steps": out, "report": rep.strip() if _text(rep) else "", "understanding": und, "ordered": bool(plan.get("ordered"))}, None
 
 
 def pairs(plan):

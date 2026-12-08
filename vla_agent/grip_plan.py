@@ -18,9 +18,9 @@ import math
 import sort_core as C
 import stereo_bridge as SB
 
-CARRY = {"radii_mm": [165, 190, 215, 240, 265, 290], "max_safe_mm": 240, "margin_mm": 15}
+CARRY = {"radii_mm": [165, 190, 215, 240, 265, 290], "max_safe_mm": 240, "margin_mm": 15, "inner_first": True, "inner_gap_mm": 10, "side_margin_mm": 25}
 RELOCATE = {"enabled": True, "min_h_mm": 100, "corridor_mm": 75, "row_gap_mm": 120}   # min_h 100: 앞줄 통로는 비타500(140)만 치운다. 컵(71)은 넘어간다 (2026-12-08)
-GRIP = {"open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 90, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20}   # open_max 90: 끝까지 열면 관절부가 90 mm 까지 벌어진다 (2026-12-08 사용자)
+GRIP = {"open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 70, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20, "knuckle_extra_mm": 20}   # 관절부는 손가락 끝보다 20 mm 더 벌어진다(끝 70 → 관절부 90, 2026-12-08 사용자 측정)   # open_max 90: 끝까지 열면 관절부가 90 mm 까지 벌어진다 (2026-12-08 사용자)
 PLACE = {"low": True, "floor_z": 0.0}
 
 
@@ -120,7 +120,7 @@ def _limit(gx, gy, roll, tip_z, others, g):
         along, across = abs(dx * axis[0] + dy * axis[1]), abs(dx * perp[0] + dy * perp[1])
         r = 2.5 if o.get("cls") == "box_wall" else SB.object_radius(o)
         if across - r < g["finger_w_mm"] / 2.0:
-            w = 2.0 * (along - r - g["pad_mm"])
+            w = 2.0 * (along - r - g["pad_mm"]) - float(g.get("knuckle_extra_mm", 0))   # 관절부가 끝보다 넓은 만큼 뺀 '끝 폭'
             if w < limit:
                 limit, who = w, (C.KO.get(o.get("cls"), o.get("cls")) if o.get("cls") != "box_wall" else "상자 벽")
     return limit, who
@@ -166,13 +166,15 @@ def side_blockers(it, others, spec, cfg=None):
         dx, dy = o["xy"][0] - gx, o["xy"][1] - gy
         along, across = abs(dx * axis[0] + dy * axis[1]), abs(dx * perp[0] + dy * perp[1])
         r = SB.object_radius(o)
-        if across - r < g["finger_w_mm"] / 2.0 and 2.0 * (along - r - g["pad_mm"]) < need:
+        room = 2.0 * (along - r - g["pad_mm"]) - float(g.get("knuckle_extra_mm", 0))   # 끝 폭 기준 (관절부 여유를 뺀 값). 컵(r 36)이 67 mm 옆이면 26 → 큐브(42)·공(51)·지우개(32)는 치움, 건전지(26)는 좁혀 집음
+        if across - r < g["finger_w_mm"] / 2.0 and room < need:
             out.append(o)
     return out
 
 
-def _leg_safe(it, p0, p1, items, cfg):
-    """p0 → p1 (반지름·방향각 보간) 구간을 들고 지날 때 필요한 이동 높이와 걸리는 물체 이름. 들고 가는 물체 반지름 + 장애물 반지름 + 여유로 부풀린다."""
+def _leg_safe(it, p0, p1, items, cfg, away_ok=False):
+    """p0 → p1 (반지름·방향각 보간) 구간을 들고 지날 때 필요한 이동 높이와 걸리는 물체 이름. 들고 가는 물체 반지름 + 장애물 반지름 + 여유로 부풀린다.
+    away_ok: 시작점 옆에 있던 물체(집을 때 이미 이웃)로부터 멀어지는 구간이면 그 물체는 세지 않는다 (안쪽으로 당기는 첫 구간)."""
     c, spec = cfg["clearance"], it["spec"]
     r_me = SB.object_radius(it)
     safe, hit = float(spec["safe"]), []
@@ -181,8 +183,10 @@ def _leg_safe(it, p0, p1, items, cfg):
         if o is it or o.get("xy") is None or (it.get("xy") is not None and o.get("cls") != "box_wall" and C.same_object(o, it)):
             continue
         ox, oy = o["xy"]
+        if away_ok and o.get("cls") != "box_wall" and math.hypot(ox - p1[0], oy - p1[1]) > math.hypot(ox - p0[0], oy - p0[1]) + 5:
+            continue
         r_o = 2.5 if o.get("cls") == "box_wall" else SB.object_radius(o)
-        near = max(float(c["track_mm"]), r_me + r_o + float(c["margin_mm"]))
+        near = max(float(c["track_mm"]), r_me + r_o + max(float(c["margin_mm"]), float(settings(cfg, "carry", CARRY).get("side_margin_mm", 25))))
         if min(math.hypot(ox - tx, oy - ty) for tx, ty in track) < near:
             need = spec["z"] + o["h"] + c["margin_mm"]
             if need > safe:
@@ -216,9 +220,33 @@ def plan_carry(it, items, cfg):
     def reach(x, y, z):
         return P.reachable(x, y, z, z, roll)
 
+    a0, a1 = math.atan2(start[1], start[0]), math.atan2(dst[1], dst[0])
+    if hit and k.get("inner_first", True):
+        # 곧장 가는 길 옆에 물체가 있으면(넘어가야 함) 1번 축 쪽으로 먼저 당겨(안쪽 반지름) 아무것도 없는 반지름에서 돌아간 뒤 목적지로 간다.
+        # 2026-12-08 실물: 1열에서 집어 상자로 가는 동안 든 물체의 끝이 2열 물체에 닿았다. 안쪽 반지름 중 가장 바깥(이동이 적은) 것을 고른다
+        r_lim = min(math.hypot(*start), math.hypot(*dst)) - float(k.get("inner_gap_mm", 10))
+        best_in = None
+        for r in sorted((float(v) for v in k["radii_mm"]), reverse=True):
+            if r >= r_lim:
+                continue
+            v0 = (r * math.cos(a0), r * math.sin(a0))
+            v1 = (r * math.cos(a1), r * math.sin(a1))
+            need, names = float(spec["safe"]), []
+            for i_, (p_, q_) in enumerate(((start, v0), (v0, v1), (v1, dst))):
+                s_, h_ = _leg_safe(it, p_, q_, items, cfg, away_ok=(i_ == 0))
+                need = max(need, s_)
+                names += h_
+            if names or need > float(k["max_safe_mm"]):
+                continue
+            if not all(reach(x, y, need) for x, y in (start, v0, v1, dst)):
+                continue
+            best_in = ([v0, v1], need, r)
+            break
+        if best_in is not None:
+            via, need, r = best_in
+            return via, need, "안쪽 반지름 %.0f 으로 당겨 돌아감 (곧장 가면 %s 옆을 지남; 높이 %.0f)" % (r, ", ".join(hit), need)
     if direct <= float(k["max_safe_mm"]) and reach(start[0], start[1], direct) and reach(dst[0], dst[1], direct):
         return [], direct, ("곧장 (높이 %.0f, 넘는 물체: %s)" % (direct, ", ".join(hit))) if hit else "곧장"
-    a0, a1 = math.atan2(start[1], start[0]), math.atan2(dst[1], dst[0])
     best = None
     for r in [float(v) for v in k["radii_mm"]]:
         v0 = (r * math.cos(a0), r * math.sin(a0))

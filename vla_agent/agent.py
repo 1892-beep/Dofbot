@@ -284,7 +284,7 @@ class Agent(object):
         targets = [o for o, b in VL.pairs(plan) if o and b in ("left", "right")]
         deferred = []
         for oid, (spec, p, why) in list(phys.items()):
-            if p is not None or oid.endswith("#back") or "#" in oid:
+            if p is not None or oid.endswith("#back") or "#" in oid or plan.get("ordered"):   # 순서 명령(먼저·그다음)은 뒤로 미루지 않는다: 막는 뒤 대상은 잠시 치운다 (add_relocations)
                 continue
             others_ = [o for o in targets if o != oid]
             it = self._item(oid)
@@ -434,8 +434,16 @@ class Agent(object):
                 steps.append({"skill": "go_home"})
                 continue
             it = self._item(oid)
-            bl = [b for b in self.blockers_for(it, exclude=parked | done)] if it is not None else []
+            was_parked = oid in parked                       # 순서 명령에서 앞서 잠시 치워 둔 대상: 치운 자리에서 집는다 (실행 직전 계획)
+            bl = [b for b in self.blockers_for(it, exclude=parked | done)] if it is not None and not was_parked else []
             later = [b for b in bl if any(b["id"] == o for o, _ in order)]
+            remaining = [self._item(o) for o, _ in order if o] + [it]
+            rem = [t for t in remaining if t is not None]
+            if later and plan.get("ordered"):                # 순서 명령(먼저·그다음)은 바꾸지 않고 막는 뒤 대상을 잠시 치운다 (2026-12-08 실물: 종이컵이 큐브보다 먼저 감).
+                later = [b for b in later if not (self.parking_cells(b, rem, exclude_ids=parked | done, taken_cells=parked_cells)
+                                                  or self.parking_cells(b, [it], exclude_ids=parked | done, taken_cells=parked_cells))]
+                if later:                                    # 치울 칸이 없을 때만 순서를 바꾸고 그 사실을 알린다 (제외하는 것보다 낫다)
+                    self.log("[%s] 순서 명령이지만 앞의 %s 를 치울 빈 칸이 없어 그것부터 옮깁니다" % (oid, ", ".join(b["id"] for b in later)))
             if later and hops < 8:                           # 막는 물체가 뒤에 올 대상이면 그것부터
                 hops += 1
                 order.insert(0, (oid, dest))
@@ -444,8 +452,6 @@ class Agent(object):
                     order.insert(0, order.pop(k))
                 self.log("[%s] 앞의 %s 가 계획에 있어 그것부터 옮깁니다" % (oid, ", ".join(b["id"] for b in later)))
                 continue
-            remaining = [self._item(o) for o, _ in order if o] + [it]
-            rem = [t for t in remaining if t is not None]
             moved_now = []
             # 이미 치워 둔 물체가 그 칸에서 이 대상을 막으면(앞줄 통로·집게 옆) 다른 빈 칸으로 한 번 더 옮긴다. 상자로 간 앞 대상의 칸은 비어 있다고 본다
             # (2026-12-08 실물: P2 컵을 P5 로 치우면 P4 탁구공을 막아 '치울 빈 칸이 없다' 고 지우개·탁구공을 포기했다. 이제 컵 → P5, 지우개, 컵 → P3, 탁구공, 컵 → P2)
@@ -496,14 +502,32 @@ class Agent(object):
                 parked_cells.add(park)
                 parked_pos[b["id"]] = cell_xy(park)
                 moved_now.append("%s → %s 칸" % (b["id"], park))
-            if stuck:
+            if was_parked:
+                new_phys[oid] = (None, "lazy", None)
+                restore = [(b, m) for b, m in restore if b != oid]
+                parked.discard(oid)
+                X, Y = parked_pos.pop(oid, (None, None))
+                for c in [c for c in parked_cells if X is not None and cell_xy(c) == (X, Y)]:
+                    parked_cells.discard(c)
+                self.log("[%s] 잠시 치워 둔 자리에서 집어 %s 로 (순서 명령이라 되돌리지 않음)" % (oid, PL.dest_ko(dest)))
+            elif stuck:
                 new_phys[oid] = (None, None, stuck)
             elif moved_now:
                 self.log("[%s] 앞의 키 큰 물체를 잠시 치웁니다: %s (끝나면 원래 자리로)" % (oid, ", ".join(moved_now)))
                 why, spec, p = self.plan_pick(it, dest, ignore=parked)
                 new_phys[oid] = (spec, None, why) if why else (spec, p, None)
             else:
-                new_phys[oid] = phys.get(oid, (None, None, "계획 없음"))
+                spec0, p0, why0 = phys.get(oid, (None, None, "계획 없음"))
+                if p0 is None and done and it is not None:  # 앞에 보낸 물체(예: 순서를 바꿔 먼저 상자로 간 막는 물체)가 없는 셈 치고 다시 계획 (2026-12-08)
+                    why2, spec2, p2 = self.plan_pick(it, dest, log=False, ignore=done)
+                    if why2 is None:
+                        spec2["assumed_gone"] = sorted(done)
+                        new_phys[oid] = (spec2, p2, None)
+                        self.log("[%s] 앞의 %s 가 옮겨진 뒤에 집을 수 있어 그 뒤에 집습니다 (전: %s)" % (oid, ", ".join(sorted(done)), why0))
+                    else:
+                        new_phys[oid] = (spec0, None, why0)
+                else:
+                    new_phys[oid] = (spec0, p0, why0)
             steps.append({"skill": "pick", "object_id": oid})
             steps.append(PL.place_step(dest) if not PL.parse_at(dest) else {"skill": "place", "at": list(PL.parse_at(dest))})
             done.add(oid)
@@ -862,18 +886,19 @@ class Agent(object):
         used = set(o for o, _ in VL.pairs(plan) if o)       # 계획에 든 물체는 다른 물체의 재시도 후보가 되지 않는다
         temp_ids = set(s.get("object_id") for s in plan["steps"] if s.get("temp") and s.get("object_id"))
         fresh = False                                        # 이번 실행에서 다시 검출했는가 (첫 물체 집기 전 한 번)
-        queue_ = list(VL.pairs(plan))
+        temp_flags = [bool(s.get("temp")) for s in plan["steps"] if s["skill"] in ("pick", "go_home")]
+        queue_ = [(o, b, t) for (o, b), t in zip(VL.pairs(plan), temp_flags)]
         deferred = set()
-        hop_seen = {}                                        # 임시 물체를 칸으로 옮긴 횟수: 두 번째부터는 phys 의 '#hopN' (add_relocations)
+        hop_seen = {}                                        # 임시 물체를 칸으로 옮긴 횟수: 두 번째부터는 phys 의 '#hopN' (add_relocations). 자기 차례(temp 아님)는 oid 키
         while queue_:
-            oid, box = queue_.pop(0)
+            oid, box, is_temp = queue_.pop(0)
             if oid is None:
                 self.go_look()
                 results.append(dict(id=None, skill="go_home", result="ok"))
                 continue
             if PL.parse_at(box):
                 key = oid + "#back"
-            elif oid in temp_ids:
+            elif is_temp:
                 n = hop_seen.get(oid, 0)
                 hop_seen[oid] = n + 1
                 key = oid if n == 0 else "%s#hop%d" % (oid, n)
@@ -891,14 +916,14 @@ class Agent(object):
                 results.append(dict(id=oid, cls="?", name=oid, box=box, result="skip", why="장면에 없음", tries=0, mat=None))
                 continue
             rec = dict(id=oid, row=key, cls=it["cls"], name=C.KO.get(it["cls"], it["cls"]), box=box, result=None, tries=0, mat=[round(v) for v in it["mat"]],
-                       temp=oid in temp_ids)
+                       temp=bool(is_temp))                     # 단계의 temp 표시 그대로 (앞서 잠시 치워진 대상의 자기 차례는 temp 가 아니다, 2026-12-08)
             results.append(rec)
             if p is None:
                 if p is None and key.endswith("#back") and "자리에" in (why or "") and key not in deferred \
-                        and any(PL.parse_at(b2) for o2, b2 in queue_ if o2):
+                        and any(PL.parse_at(b2) for o2, b2, _ in queue_ if o2):
                     deferred.add(key)                         # 다른 임시 물체를 먼저 되돌린 뒤 다시 해 본다
                     results.pop()
-                    queue_.append((oid, box))
+                    queue_.append((oid, box, is_temp))
                     self.log("[%s] 되돌리기 자리가 막혀 뒤로 미룸: %s" % (oid, why))
                     continue
                 rec.update(result="skip", why=why)

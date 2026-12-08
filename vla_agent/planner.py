@@ -944,10 +944,20 @@ def combine_answer(prev, answer):
 
 
 # ------------------------------------------------------------------ 계획 (규칙 → LLM, 2026-12-07 순서 바꿈)
+ORDER_RE = re.compile(r"(먼저|그\s*다음|다음에|다음으로|그리고 나서|그런 다음|이어서|그\s*후에|마지막)")
+
+
+def is_ordered(command):
+    """'먼저 … 그다음 …' 처럼 순서를 말한 명령인가 (R4). 이런 계획은 잠시 치우기 때문에 순서를 바꾸지 않는다 (2026-12-08)."""
+    return bool(ORDER_RE.search(command or ""))
+
+
 def clarify_options(out, scene, command=""):
     """되묻기(clarify)에 사용자가 고를 답 후보를 붙인다 (2026-12-08). 질문의 종류로 정한다: 상자를 묻는 질문 → 왼쪽/오른쪽 상자·빈 칸,
     물체를 묻는 질문 → 장면의 물체 이름(같은 종류가 여럿이면 칸 이름을 붙임), 여럿 중 어느 것 → 그 칸들·전부. 답은 규칙 파서가 읽을 수 있는 짧은 말.
     LLM 이 options 를 이미 주었으면 그대로 둔다(빈 것·문자열 아닌 것은 지운다)."""
+    if isinstance(out, dict) and out.get("status") == "ok" and is_ordered(command):
+        out["ordered"] = True
     if out.get("status") != "clarify":
         out.pop("options", None)
         return out
