@@ -27,16 +27,37 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 Add-Type -Namespace DofbotWin -Name Key -MemberDefinition @'
-[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+[StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+[StructLayout(LayoutKind.Explicit)] public struct INPUTUNION { [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public long pad1; [FieldOffset(8)] public long pad2; [FieldOffset(16)] public long pad3; }
+[StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION u; }
+[DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
+[DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
+[DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+public static void Key(ushort scan, bool ext, bool up) {
+    INPUT[] a = new INPUT[1]; a[0].type = 1; a[0].u.ki.wScan = scan;
+    a[0].u.ki.dwFlags = (uint)(0x0008 | (ext ? 0x0001 : 0) | (up ? 0x0002 : 0));   // SCANCODE | EXTENDEDKEY | KEYUP
+    SendInput(1, a, Marshal.SizeOf(typeof(INPUT)));
+}
+public static bool Foreground(IntPtr h) {
+    IntPtr fg = GetForegroundWindow(); if (fg == h) return true;
+    uint me = GetCurrentThreadId(); uint other = GetWindowThreadProcessId(fg, IntPtr.Zero);
+    AttachThreadInput(me, other, true); bool ok = SetForegroundWindow(h); AttachThreadInput(me, other, false);
+    return ok;
+}
 '@
 
 function Press-WinH {
-    # Win + H: 받아쓰기 패널 열기/닫기 (SendKeys 는 Windows 키를 못 보내므로 keybd_event)
-    [DofbotWin.Key]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
-    [DofbotWin.Key]::keybd_event(0x48, 0, 0, [UIntPtr]::Zero)
+    # Win + H: 받아쓰기 패널 열기/닫기. keybd_event 대신 SendInput + 스캔코드(LWIN 0x5B 확장키, H 0x23) 로 보낸다 (2026-12-08: keybd_event 로는 패널이 글을 안 받음)
+    [DofbotWin.Key]::Key(0x5B, $true, $false)
+    Start-Sleep -Milliseconds 40
+    [DofbotWin.Key]::Key(0x23, $false, $false)
     Start-Sleep -Milliseconds 60
-    [DofbotWin.Key]::keybd_event(0x48, 0, 2, [UIntPtr]::Zero)
-    [DofbotWin.Key]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+    [DofbotWin.Key]::Key(0x23, $false, $true)
+    Start-Sleep -Milliseconds 40
+    [DofbotWin.Key]::Key(0x5B, $true, $true)
 }
 
 $sshOpts = "-T -o ConnectTimeout=6 -o ConnectionAttempts=1 -o AddressFamily=inet -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
@@ -149,8 +170,13 @@ function Queue-Send([string]$text) {
 
 function Begin-Listen([string]$why) {
     $field.Clear()
+    $form.TopMost = $true
+    $fgOk = [DofbotWin.Key]::Foreground($form.Handle)       # 다른 창이 앞에 있으면 받아쓰기가 그 창에 글을 넣는다 → 이 창을 앞으로 (AttachThreadInput)
     $form.Activate()
     $field.Focus()
+    $field.Select($field.Text.Length, 0)
+    for ($i = 0; $i -lt 10 -and -not $form.ContainsFocus; $i++) { Start-Sleep -Milliseconds 50; [System.Windows.Forms.Application]::DoEvents() }
+    Write-Host ('초점: 창 앞 ' + $fgOk + ', 입력칸 초점 ' + $field.Focused)
     Start-Sleep -Milliseconds 150
     Press-WinH
     $state.listening = $true
