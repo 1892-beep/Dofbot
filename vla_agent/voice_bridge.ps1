@@ -22,24 +22,30 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+trap {                                                        # 시작 중 오류(Add-Type 컴파일 등)로 창이 바로 닫히지 않게: 내용을 보여 주고 Enter 를 기다린다
+    Write-Host ('오류: ' + $_.Exception.Message)
+    Write-Host ($_.InvocationInfo.PositionMessage)
+    Read-Host 'Enter 를 누르면 닫힙니다'
+    exit 1
+}
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 Add-Type -Namespace DofbotWin -Name Key -MemberDefinition @'
-[StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
-[StructLayout(LayoutKind.Explicit)] public struct INPUTUNION { [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public long pad1; [FieldOffset(8)] public long pad2; [FieldOffset(16)] public long pad3; }
-[StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION u; }
+[StructLayout(LayoutKind.Sequential)]
+public struct INPUT { public uint type; public uint pad; public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; public long pad2; }
 [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
 [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
 [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-public static void Key(ushort scan, bool ext, bool up) {
-    INPUT[] a = new INPUT[1]; a[0].type = 1; a[0].u.ki.wScan = scan;
-    a[0].u.ki.dwFlags = (uint)(0x0008 | (ext ? 0x0001 : 0) | (up ? 0x0002 : 0));   // SCANCODE | EXTENDEDKEY | KEYUP
-    SendInput(1, a, Marshal.SizeOf(typeof(INPUT)));
+public static uint Key(ushort scan, bool ext, bool up) {
+    INPUT[] a = new INPUT[1];
+    a[0].type = 1; a[0].wScan = scan;
+    a[0].dwFlags = (uint)(0x0008 | (ext ? 0x0001 : 0) | (up ? 0x0002 : 0));
+    return SendInput(1, a, Marshal.SizeOf(typeof(INPUT)));
 }
 public static bool Foreground(IntPtr h) {
     IntPtr fg = GetForegroundWindow(); if (fg == h) return true;
