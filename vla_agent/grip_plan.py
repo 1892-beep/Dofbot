@@ -19,8 +19,8 @@ import sort_core as C
 import stereo_bridge as SB
 
 CARRY = {"radii_mm": [165, 190, 215, 240, 265, 290], "max_safe_mm": 240, "margin_mm": 15}
-RELOCATE = {"enabled": True, "min_h_mm": 60, "corridor_mm": 75, "row_gap_mm": 120}
-GRIP = {"open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 70, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20}
+RELOCATE = {"enabled": True, "min_h_mm": 100, "corridor_mm": 75, "row_gap_mm": 120}   # min_h 100: 앞줄 통로는 비타500(140)만 치운다. 컵(71)은 넘어간다 (2026-12-08)
+GRIP = {"open_margin_mm": 30, "min_margin_mm": 12, "open_max_mm": 90, "pad_mm": 8, "finger_w_mm": 20, "release_margin_mm": 20}   # open_max 90: 끝까지 열면 관절부가 90 mm 까지 벌어진다 (2026-12-08 사용자)
 PLACE = {"low": True, "floor_z": 0.0}
 
 

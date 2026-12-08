@@ -75,8 +75,11 @@ def describe(plan, scene, phys=None, confirm=False):
     lines.append("계획:")
     lines.extend("  " + l for l in step_lines(plan, scene))
     skipped = [(oid, why) for oid, (spec, p, why) in (phys or {}).items() if p is None]
-    for oid, why in skipped:
-        lines.append("  건너뜀: %s - %s" % (oid, why))
+    names = dict((o["id"], PL.KO_NAME.get(o["class"], o["class"])) for o in (scene or {}).get("objects", []))
+    for oid, why in skipped:                                 # 집을 수 없는 물체는 미리 알리고 나머지만 한다 (2026-12-08 사용자 요청)
+        lines.append("  제외(집을 수 없음): %s - %s" % (names.get(oid, oid), why))
+    if skipped and len(skipped) < len([s for s in plan["steps"] if s.get("skill") == "pick" and not s.get("temp")]):
+        lines.append("  → 제외한 물체는 두고 나머지만 옮깁니다.")
     lines.append("실행할까요? (네 / 아니오)" if confirm else "실행합니다.")
     return "\n".join(lines)
 

@@ -383,6 +383,10 @@ class Agent(object):
             tx, ty = mat_to_base(X, Y)
             if not P.reachable(tx, ty, b["spec"]["z"], b["spec"]["safe"], b["spec"]["roll"]):
                 continue
+            r_me = SB.object_radius(b)                   # 이웃 칸의 물체와 반지름 합 + 10 mm 안이면 놓기 계획(plan_place_point)이 거절하므로 미리 거른다 (2026-12-08)
+            if any(o is not b and o.get("mat") is not None and o.get("id") not in exclude_ids and not C.same_object(o, b)
+                   and math.hypot(o["mat"][0] - X, o["mat"][1] - Y) < r_me + SB.object_radius(o) + self.PARK_MARGIN for o in self.items):
+                continue
             ghost = dict(b, mat=[X, Y], id=None)
             if any(ghost in self.blockers_for(t, exclude=()) or self._would_block(ghost, t) for t in targets):
                 continue
@@ -416,6 +420,14 @@ class Agent(object):
         order = [(oid, dest) for oid, dest in VL.pairs(plan)]
         steps, new_phys, restore, parked, hops = [], {}, [], set(), 0
         parked_cells, done = set(), set()                    # done: 이미 앞에 넣은 대상 (상자로 가므로 뒤 대상을 막지 않는다. 2026-12-08: 컵이 대상이자 막는 물체로 두 번 잡힘)
+        parked_pos, hopn = {}, {}                            # 치워 둔 물체의 지금 칸 가운데(매트), 물체별 '다시 옮김' 횟수
+        cells_cfg = {k: v for k, v in (self.cfg.get("cells") or {}).items() if not k.startswith("_")}
+
+        def cell_xy(name):
+            x0, y0, x1, y1 = cells_cfg[name]
+            return ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
+
+        from calib_bridge import mat_to_base
         while order:
             oid, dest = order.pop(0)
             if oid is None:
@@ -433,15 +445,45 @@ class Agent(object):
                 self.log("[%s] 앞의 %s 가 계획에 있어 그것부터 옮깁니다" % (oid, ", ".join(b["id"] for b in later)))
                 continue
             remaining = [self._item(o) for o, _ in order if o] + [it]
+            rem = [t for t in remaining if t is not None]
             moved_now = []
+            # 이미 치워 둔 물체가 그 칸에서 이 대상을 막으면(앞줄 통로·집게 옆) 다른 빈 칸으로 한 번 더 옮긴다. 상자로 간 앞 대상의 칸은 비어 있다고 본다
+            # (2026-12-08 실물: P2 컵을 P5 로 치우면 P4 탁구공을 막아 '치울 빈 칸이 없다' 고 지우개·탁구공을 포기했다. 이제 컵 → P5, 지우개, 컵 → P3, 탁구공, 컵 → P2)
+            stuck = None                                     # 치워 둔 물체가 막는데 옮길 칸이 없음: 이 대상은 '없는 셈' 계획으로 가지 않고 제외한다
+            for bid in sorted(parked):
+                bo = self._item(bid)
+                if it is None or bo is None or bid not in parked_pos:
+                    continue
+                X, Y = parked_pos[bid]
+                ghost = dict(bo, mat=[X, Y], xy=list(mat_to_base(X, Y)))
+                if not self._would_block(ghost, it):
+                    continue
+                cands = self.parking_cells(ghost, rem, exclude_ids=parked | done, taken_cells=parked_cells) \
+                    or self.parking_cells(ghost, [it], exclude_ids=parked | done, taken_cells=parked_cells)
+                if not cands:
+                    stuck = "치워 둔 %s 가 %s 칸에서 막는데 옮길 빈 칸이 없음" % (C.KO.get(bo["cls"], bo["cls"]), PL.cell_of(cells_cfg, [X, Y]) or "?")
+                    self.log("[%s] %s → 이 물체는 제외" % (oid, stuck))
+                    continue
+                park = cands[0]
+                hopn[bid] = hopn.get(bid, 0) + 1
+                steps += [{"skill": "pick", "object_id": bid, "temp": True}, {"skill": "place", "cell": park, "temp": True}]
+                new_phys["%s#hop%d" % (bid, hopn[bid])] = (None, "lazy", None)      # 치워 둔 자리에서 집는 계획은 실행 직전에
+                for c in [c for c in parked_cells if cell_xy(c) == (X, Y)]:
+                    parked_cells.discard(c)
+                parked_cells.add(park)
+                parked_pos[bid] = cell_xy(park)
+                moved_now.append("%s → %s 칸 (다시)" % (bid, park))
+                self.log("[%s] 치워 둔 %s 가 길을 막아 %s 칸으로 다시 옮깁니다" % (oid, bid, park))
             for b in bl:
-                cands = self.parking_cells(b, [t for t in remaining if t is not None], exclude_ids=parked, taken_cells=parked_cells)
+                cands = self.parking_cells(b, rem, exclude_ids=parked | done, taken_cells=parked_cells)
+                if not cands:
+                    cands = self.parking_cells(b, [it], exclude_ids=parked | done, taken_cells=parked_cells)   # 뒤 대상을 막는 칸이라도 두고, 그때 다시 옮긴다
                 if not cands:
                     self.log("[%s] 앞의 %s 를 치울 빈 칸이 없습니다" % (oid, b["id"]))
                     continue
                 park, why, spec, p = None, None, None, None
                 for park in cands:                           # 가까운 칸부터, 놓기 계획이 서는 칸 (2026-12-08: 첫 칸이 옆 물체와 가까우면 다음 칸)
-                    why, spec, p = self.plan_pick(b, park, log=False, ignore=parked)
+                    why, spec, p = self.plan_pick(b, park, log=False, ignore=parked | done, margin=self.PARK_MARGIN)   # done: 앞서 상자로 간 대상의 칸은 비어 있다
                     if not why:
                         break
                     self.log("[%s] 앞의 %s 를 %s 칸으로 치우지 못함: %s" % (oid, b["id"], park, why))
@@ -452,8 +494,11 @@ class Agent(object):
                 restore.append((b["id"], [round(float(b["mat"][0]), 1), round(float(b["mat"][1]), 1)]))
                 parked.add(b["id"])
                 parked_cells.add(park)
+                parked_pos[b["id"]] = cell_xy(park)
                 moved_now.append("%s → %s 칸" % (b["id"], park))
-            if moved_now:
+            if stuck:
+                new_phys[oid] = (None, None, stuck)
+            elif moved_now:
                 self.log("[%s] 앞의 키 큰 물체를 잠시 치웁니다: %s (끝나면 원래 자리로)" % (oid, ", ".join(moved_now)))
                 why, spec, p = self.plan_pick(it, dest, ignore=parked)
                 new_phys[oid] = (spec, None, why) if why else (spec, p, None)
@@ -488,7 +533,9 @@ class Agent(object):
                 and not (o.get("xy") is not None and it.get("xy") is not None and C.same_object(o, it))] \
             + SB.wall_items(self.cfg, it["gp"], c["neighbor_mm"])
 
-    def plan_place_cell(self, it, cell, log=True, ignore=()):
+    PARK_MARGIN = 2.0      # 잠시 치울 칸에서 이웃과 반지름 합에 더해 비워 둘 거리. 칸 간격(60·67 mm)에 컵(36)+공(19.5) 이 들어가게 놓기 기본(10)보다 작다 (2026-12-08)
+
+    def plan_place_cell(self, it, cell, log=True, ignore=(), margin=10.0):
         """물체 하나를 매트 칸(P1~P6) 가운데에 내려놓는 계획 (2026-12-07). 칸이 비어 있어야 하고 팔이 닿아야 한다."""
         cells = {k: v for k, v in (self.cfg.get("cells") or {}).items() if not k.startswith("_")}
         rect = cells.get(cell)
@@ -501,7 +548,7 @@ class Agent(object):
                and PL.cell_of(cells, o["mat"]) == cell]
         if occ:
             return "%s 칸에 %s 있음" % (cell, PL.josa(C.KO.get(occ[0]["cls"], occ[0]["cls"]), "이", "가")), None, None
-        return self.plan_place_point(it, X, Y, "%s 칸" % cell, cell=cell, log=log, ignore=ignore)
+        return self.plan_place_point(it, X, Y, "%s 칸" % cell, cell=cell, log=log, ignore=ignore, margin=margin)
 
     def plan_place_point(self, it, X, Y, label, cell=None, log=True, ignore=(), margin=10.0):
         """물체 하나를 매트 좌표 (X, Y) 에 내려놓는 계획: 칸 가운데(plan_place_cell) 또는 임시로 치운 물체의 원래 자리(at). 반환 (막힌 이유 또는 None, spec, plan).
@@ -552,22 +599,22 @@ class Agent(object):
                      ("; 집게: " + how) if open_deg != P.GRIP_OPEN else "", ("; 길: " + route) if (via or "넘는" in route) else ""))
         return None, spec, plan
 
-    def plan_pick(self, it, box, log=True, ignore=()):
+    def plan_pick(self, it, box, log=True, ignore=(), margin=10.0):
         """plan_pick 본체(_plan_pick)를 그 물체의 바닥 검사 하한(floor_mm, 큐브)으로 감싼다."""
         P = C.load_pick()
         tok = P.floor_push(it.get("spec") or {})
         try:
-            return self._plan_pick(it, box, log, ignore)
+            return self._plan_pick(it, box, log, ignore, margin)
         finally:
             P.floor_pop(tok)
 
-    def _plan_pick(self, it, box, log=True, ignore=()):
+    def _plan_pick(self, it, box, log=True, ignore=(), margin=10.0):
         """물체 하나를 box 로 옮기는 계획 (sort_core.plan_next 의 한 후보 부분과 같은 호출: clearance → grasp_point → plan_path → with_orders → check_traj).
         상자 벽은 stereo_bridge.wall_items 로 items 에 끼워 clearance 가 보게 하고, 상자 자리는 벽 여유(box_geom.margin)로 거른다.
         box 가 칸 이름(P1~P6)이면 plan_place_cell, "at:X,Y" 면 plan_place_point(원래 자리). ignore: 없는 셈 치는 물체 id (임시로 치울 것).
         반환 (막힌 이유 또는 None, spec, plan)."""
         if PL.is_cell(box):
-            return self.plan_place_cell(it, box, log, ignore)
+            return self.plan_place_cell(it, box, log, ignore, margin)
         at = PL.parse_at(box)
         if at is not None:
             return self.plan_place_point(it, at[0], at[1], "원래 자리", log=log, ignore=ignore, margin=-5.0)
@@ -817,13 +864,21 @@ class Agent(object):
         fresh = False                                        # 이번 실행에서 다시 검출했는가 (첫 물체 집기 전 한 번)
         queue_ = list(VL.pairs(plan))
         deferred = set()
+        hop_seen = {}                                        # 임시 물체를 칸으로 옮긴 횟수: 두 번째부터는 phys 의 '#hopN' (add_relocations)
         while queue_:
             oid, box = queue_.pop(0)
             if oid is None:
                 self.go_look()
                 results.append(dict(id=None, skill="go_home", result="ok"))
                 continue
-            key = oid + "#back" if PL.parse_at(box) else oid
+            if PL.parse_at(box):
+                key = oid + "#back"
+            elif oid in temp_ids:
+                n = hop_seen.get(oid, 0)
+                hop_seen[oid] = n + 1
+                key = oid if n == 0 else "%s#hop%d" % (oid, n)
+            else:
+                key = oid
             it = self._item(oid)
             spec, p, why = phys.get(key) or (None, None, "계획 없음")
             if p == "lazy":                                    # 임시로 치운 물체를 원래 자리로: 지금 자리에서 계획
@@ -831,7 +886,7 @@ class Agent(object):
                     results.append(dict(id=oid, cls="?", name=oid, box=box, result="skip", why="치운 자리에서 보이지 않음", tries=0, mat=None))
                     self.log("[%s] 치운 자리에서 보이지 않아 되돌리지 못함" % oid)
                     continue
-                why, spec, p = self.plan_pick(it, box)
+                why, spec, p = self.plan_pick(it, box, margin=self.PARK_MARGIN)
             if it is None:
                 results.append(dict(id=oid, cls="?", name=oid, box=box, result="skip", why="장면에 없음", tries=0, mat=None))
                 continue
