@@ -71,32 +71,32 @@ $reader = [powershell]::Create()
 }).AddArgument($inQ).AddArgument($Target).AddArgument($Request).AddArgument($sshOpts)
 [void]$reader.BeginInvoke()
 
-# ---- 2) 보내기: 원격에서 read 루프를 돌리는 상시 SSH. $outQ 의 글(base64)을 stdin 으로 넣고 'ok' 응답을 8초까지 기다린다. 결과는 $inQ 로 ('#sent' / '#sendfail').
+# ---- 2) 보내기: 별도 runspace 가 $outQ 의 글(base64)마다 ssh 를 한 번 띄워(printf >> 받은편지함) 10초 안에 끝나기를 기다린다. 결과는 $inQ 로 ('#sent' / '#sendfail').
+#      (처음 판의 '원격 read 루프 상시 세션' 은 실물에서 원격 명령이 뜨지 않아(세션만 열림) 글이 전달되지 않았다 → 보낼 때마다 새 ssh, 2026-12-08)
 $outQ = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
 $sender = [powershell]::Create()
 [void]$sender.AddScript({
     param($oq, $iq, $target, $inbox, $opts)
-    $p = $null
     while ($true) {
         $b64 = $null
         if (-not $oq.TryDequeue([ref]$b64)) { Start-Sleep -Milliseconds 100; continue }
         $ok = $false
         for ($try = 0; $try -lt 2 -and -not $ok; $try++) {
             try {
-                if ($null -eq $p -or $p.HasExited) {
-                    $psi = New-Object System.Diagnostics.ProcessStartInfo
-                    $psi.FileName = 'ssh'
-                    $psi.Arguments = "$opts $target `"mkdir -p `$(dirname $inbox); while IFS= read -r l; do printf '%s\n' \`"`$l\`" >> $inbox && echo ok; done`""
-                    $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
-                    $p = [System.Diagnostics.Process]::Start($psi)
-                    $iq.Enqueue('#pid ' + $p.Id)
-                    $p.StandardInput.AutoFlush = $true
+                $psi = New-Object System.Diagnostics.ProcessStartInfo
+                $psi.FileName = 'ssh'
+                $psi.Arguments = "$opts $target `"mkdir -p `$(dirname $inbox); printf '%s\n' $b64 >> $inbox && echo ok`""
+                $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+                $p = [System.Diagnostics.Process]::Start($psi)
+                $iq.Enqueue('#pid ' + $p.Id)
+                if ($p.WaitForExit(10000)) {
+                    $out = $p.StandardOutput.ReadToEnd()
+                    if ($p.ExitCode -eq 0 -and $out.Trim() -eq 'ok') { $ok = $true } else { $iq.Enqueue('#error 보내기 ssh 종료코드 ' + $p.ExitCode + ' ' + $p.StandardError.ReadToEnd().Trim()) }
+                } else {
+                    try { $p.Kill() } catch { }
+                    $iq.Enqueue('#error 보내기 ssh 10초 응답 없음')
                 }
-                $p.StandardInput.WriteLine($b64)
-                $task = $p.StandardOutput.ReadLineAsync()
-                if ($task.Wait(8000) -and $task.Result -eq 'ok') { $ok = $true }
-                else { try { $p.Kill() } catch { }; $p = $null }
-            } catch { try { if ($p) { $p.Kill() } } catch { }; $p = $null }
+            } catch { $iq.Enqueue('#error 보내기 실패 ' + $_.Exception.Message) }
         }
         if ($ok) { $iq.Enqueue('#sent ' + $b64) } else { $iq.Enqueue('#sendfail ' + $b64) }
     }
@@ -183,7 +183,7 @@ $timer.Add_Tick({
         elseif ($line.StartsWith('#error ')) { Set-Status ('SSH 오류: ' + $line.Substring(7)) }
         elseif ($line.StartsWith('#sent ')) { $state.pending = [Math]::Max(0, $state.pending - 1); Set-Status ('보냄 ' + (Get-Date -Format 'HH:mm:ss') + ' | ' + (From-B64 $line.Substring(6))) }
         elseif ($line.StartsWith('#sendfail ')) { $state.pending = [Math]::Max(0, $state.pending - 1); $t = From-B64 $line.Substring(10); $field.Text = $t; Set-Status ('보내지 못했습니다 (SSH 응답 없음). 글을 되돌려 놓았습니다 - [보내기] 로 다시') }
-        elseif ($line -match '^\d+\s+start') { Begin-Listen 'Jetson 마이크 단추' }
+        elseif ($line -match '^\d+\s+start') { Write-Host ('요청 수신: ' + $line); Begin-Listen 'Jetson 마이크 단추' }
         elseif ($line -match '^\d+\s+stop') { if ($state.listening) { Finish-Listen $true } }
     }
     if (-not $state.listening) { return }
