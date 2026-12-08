@@ -41,6 +41,10 @@
     "enabled": true, "min_h_mm": 100, "corridor_mm": 75, "row_gap_mm": 120,
     "park_spots": {"PL": [-140, 200], "PR": [140, 200]}
   },
+  "spot_look": {
+    "_설명": "바깥 자리(relocate.park_spots)에 잠시 치운 물체를 되돌리기 전에 카메라를 그 자리로 돌려 실제 위치를 다시 잰다(spot_look.py, 2026-12-08, 실물 미시험). 종이컵은 놓을 때 앞으로 더 나가므로 기억한 좌표로 집으면 빗나간다. match_mm 기억한 자리와의 허용 차이(넘으면 기억한 좌표), settle_s 도착 뒤 촬영 대기, speed 이동 속도. enable false 면 기억한 좌표로 집는다",
+    "enable": true, "match_mm": 70, "settle_s": 0.8, "speed": 20
+  },
   "place": {
     "_설명": "놓기 높이(grip_plan.place_height). low=true 면 물체 바닥이 상자 바닥(floor_z) + 그 자리에 쌓인 높이 + box_geom.floor_clear 에 오도록 내려 놓는다(집을 때의 z 만큼 매달린 것을 고려). 손가락이 벽에 닿으면 벽 위에서 놓는다. false 면 물체 값 drop 그대로",
     "low": true, "floor_z": 0.0

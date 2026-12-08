@@ -933,6 +933,24 @@ class Agent(object):
             blind = False                                      # 화면 밖 바깥 자리에서 기억한 좌표로 집을 때 True: 집기 전 확인(재검출)을 하지 않는다
             if p == "lazy" and oid in self.moved:              # 치워 둔 물체: 기억한 자리 근처에서 찾고, 없으면(화면 밖) 기억한 좌표 그대로 (원래 자리의 관측 항목으로 돌아가지 않는다)
                 X, Y = self.moved[oid]
+                if self.mode == "execute" and any(abs(X - sx) < 1 and abs(Y - sy) < 1 for sx, sy in self.park_spots().values()):
+                    # 바깥 자리에 둔 물체는 되돌리기 전에 그 자리를 카메라로 보고 실제 위치를 다시 잰다 (2026-12-08 사용자: 컵이 놓을 때 앞으로 더 나간다)
+                    orig = next((o for o in self.scene_items if o.get("id") == oid), None)
+                    if orig is not None:
+                        import spot_look as SL
+                        try:
+                            got = SL.locate(self._need_run(), self.vision, orig.get("base") or orig["cls"], X, Y, float(orig.get("h") or 60),
+                                            self.cfg, self.log, self.mode, self.tscale, self.speed)
+                        except C.Stopped:
+                            raise
+                        except RuntimeError as e:
+                            self.log("[주의] 치운 자리 확인 실패: %s" % e)
+                            if not C.at_look(self._need_run().angles()):
+                                raise
+                            got = None
+                        if got is not None:
+                            X, Y = got[0], got[1]
+                            self.moved[oid] = (X, Y)
                 base = oid.rsplit("_", 1)[0]
                 cand = [o for o in self.items if (o.get("base") or o.get("cls")) == base and o.get("mat") is not None
                         and math.hypot(o["mat"][0] - X, o["mat"][1] - Y) < 40]
