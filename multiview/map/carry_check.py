@@ -113,15 +113,17 @@ def check_scene(scene, vm=None, cfg=None, log=print):
         r_me = SB.object_radius(me)
         far = track_mat[1:]                               # 첫 점(집는 자리에서 수직으로 드는 구간)은 뺀다
         # 자기 자신의 셀은 장애물이 아니다: 팔 카메라 검출 중심과 태블릿이 잰 밑점(있으면) 둘레를 뺀다 (둘은 2~20 mm 어긋날 수 있다)
-        self_zone = [((me["mat"][0], me["mat"][1]), r_me + SKIP_START)]
+        gpm = base_to_mat(start[0], start[1])                 # 집는 점은 검출 중심에서 25 mm 까지 떨어질 수 있다 (04:08 병: 중심 (-145, 252), 집는 점 (-156, 230))
+        self_zone = [((me["mat"][0], me["mat"][1]), r_me + SKIP_START), ((gpm[0], gpm[1]), r_me + SKIP_START)]
         obj = next((o for o in scene.objects if o.get("id") == me["id"] and o.get("base_xy")), None)
         if obj:
             self_zone.append(((obj["base_xy"][0], obj["base_xy"][1]), r_me + SKIP_START))
+        self_mask = vm.self_blob([c for c, _ in self_zone], r_me + SKIP_START)   # 자기 자리에서 이어진 장애물 열 (태블릿 깊이가 민 윗부분까지)
         z_bot = float(safe) - float(spec["z"])          # 든 물체 바닥 높이 (쥐는 면 가운데 z 에서 spec z 만큼 아래)
         z_top = z_bot + float(me["h"])
-        sw = vm.sweep(far, r_me + SWEEP_MARGIN, z_bot - 5.0, z_top, exclude=self_zone)
+        sw = vm.sweep(far, r_me + SWEEP_MARGIN, z_bot - 5.0, z_top, exclude=self_zone, exclude_mask=self_mask)
         need_vox = (sw["top_solid"] or 0.0) + SWEEP_MARGIN + float(spec["z"])
-        m = vm.footprint(far, r_me + SWEEP_MARGIN, exclude=self_zone)
+        m = vm.footprint(far, r_me + SWEEP_MARGIN, exclude=self_zone, exclude_mask=self_mask)
         hc = hm_cons.height[m]
         hc = hc[np.isfinite(hc)]
         top_cons = float(hc.max()) if hc.size else 0.0
@@ -129,7 +131,8 @@ def check_scene(scene, vm=None, cfg=None, log=print):
         reach = P.reachable(dst[0], dst[1], max(safe, need_cons), max(safe, need_cons), float(spec["roll"]))
         # 팔 스캔만 찍은 셀(태블릿 그림자 안)은 스테레오가 틀린 곳일 수 있어(08:31 병 앞 Y 142~170 의 가짜 면) 충돌과 따로 "팔 스캔 걸림" 으로 둔다
         verdict = "충돌" if (sw["occ"] + sw["prior"]) > 0 else ("팔 스캔 걸림" if sw.get("weak", 0) > 0 else ("그림자 통과" if sw["unknown"] > 0 else "통과"))
-        row = dict(id=me["id"], cls=me["cls"], ko=C.KO.get(me["cls"], me["cls"]), mat=[round(v, 1) for v in me["mat"]],
+        me["_self_zone"], me["_self_mask"] = self_zone, self_mask                  # route_plan 이 같은 자기 자리 제외를 쓴다
+        row = dict(id=me["id"], cls=me["cls"], ko=C.KO.get(me["cls"], me["cls"]), mat=[round(v, 1) for v in me["mat"]], self_cols=int(self_mask.sum()),
                    h=round(float(me["h"]), 1), h_measured=me.get("h_measured"), h_class=me.get("h_class"), r=r_me, box=spec["box"],
                    route=route, via_base=[[round(v, 1) for v in p] for p in via], safe_plan=round(float(safe), 1), safe_spec=float(spec["safe"]),
                    z_bottom=round(z_bot, 1), sweep=sw, need_voxel=round(need_vox, 1), need_conservative=round(need_cons, 1),
@@ -142,7 +145,7 @@ def check_scene(scene, vm=None, cfg=None, log=print):
     obstacles = [dict(mat=[round(v, 1) for v in o["mat"]], h=round(float(o["h"]), 1), cells=o.get("cells"),
                       cls=(o.get("cls") if o.get("fixed") else None), id=(o.get("id") if o.get("fixed") else None))
                  for o in items if o.get("cls") == "obstacle" or o.get("fixed")]
-    return dict(scene=scene.key(), rows=rows, obstacles=obstacles, map=vm.summary())
+    return dict(scene=scene.key(), rows=rows, obstacles=obstacles, map=vm.summary(), items=items)
 
 
 def main():

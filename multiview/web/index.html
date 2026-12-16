@@ -126,6 +126,7 @@ tr.fr td{padding-top:0}
       <span style="--k:#e69628">길: 그림자 통과</span>
       <span style="--k:#c86ec8">길: 팔 스캔만 걸림</span>
       <span style="--k:#dc3232">길: 충돌</span>
+      <span style="--k:#3278e6">동시 이동 계획기가 고른 길</span>
     </div>
     <p class="hint">끌어서 회전, 휠·두 손가락으로 확대, Shift+끌기 또는 오른쪽 단추로 이동. 좌표는 매트 기준 mm (원점 로봇 베이스, X 오른쪽, Y 정면, Z 위). 눈금 간격 50 mm.</p>
   </div>
@@ -143,7 +144,7 @@ tr.fr td{padding-top:0}
     <div class="card"><h2>물체별 측정</h2><div class="tw"><table id="objs"></table></div>
       <p class="note">높이는 깊이 점 / 윤곽 두 방식, 폭은 윤곽의 아래·가운데·위. 괄호는 품목의 기준 치수.</p></div>
     <div class="card" id="carrycard" hidden><h2>들고 가는 길 검사 (3D 맵)</h2><div class="tw"><table id="carry"></table></div>
-      <p class="note">계획 높이는 기존 계획기(grip_plan.plan_carry)의 이동 높이(쥐는 면 가운데). 쓸기는 든 물체의 원기둥(반지름 + 15 mm)이 지나는 셀 수. "팔만"은 팔 스캔 점군만 찍은 장애물 셀(태블릿이 못 보는 그림자 안)로, 스테레오가 틀린 곳일 수 있어 충돌과 따로 "팔 스캔 걸림"으로 둔다. 필요 높이는 발자국 안 장애물 꼭대기 + 15 mm + 쥐는 높이로, "보수"는 그림자도 장애물로 친 값.</p></div>
+      <p class="note">계획 높이는 기존 계획기(grip_plan.plan_carry)의 이동 높이(쥐는 면 가운데). 쓸기는 든 물체의 원기둥(반지름 + 15 mm)이 지나는 셀 수. "팔만"은 팔 스캔 점군만 찍은 장애물 셀(태블릿이 못 보는 그림자 안)로, 스테레오가 틀린 곳일 수 있어 충돌과 따로 "팔 스캔 걸림"으로 둔다. 동시 이동 계획기(map/route_plan.py)는 곧장·반지름 우회 후보를 세 가지 높이(실측, 팔만 포함, 그림자 포함)로 검사해 시간 + 팔만 셀 0.2 s + 그림자 셀 0.005 s 가 가장 작은 길을 고른다. 팔 링크(어깨-팔꿈치-손목-끝, 반지름 20 mm)가 닿는 길은 뺀다. 실물 미시험. 필요 높이는 발자국 안 장애물 꼭대기 + 15 mm + 쥐는 높이로, "보수"는 그림자도 장애물로 친 값.</p></div>
     <div class="card"><h2>원본 사진</h2><div class="photos" id="photos"></div></div>
   </div>
 </div>
@@ -153,7 +154,8 @@ tr.fr td{padding-top:0}
 const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const rgbOf = n => { const c = document.createElement("canvas").getContext("2d"); c.fillStyle = css(n); const h = c.fillStyle; return [1,3,5].map(i => parseInt(h.substr(i,2),16)); };
-const VERDICT = { "통과": [60,160,90], "그림자 통과": [230,150,40], "팔 스캔 걸림": [200,110,200], "충돌": [220,50,50] };
+const VERDICT = { "통과": [60,160,90], "그림자 통과": [230,150,40], "팔 스캔 걸림": [200,110,200], "충돌": [220,50,50], "길 없음": [220,50,50] };
+const ROUTE_C = [50, 120, 230];   // 동시 이동 계획기가 고른 길
 const NAMES = { vita500:"비타500", paper_cup:"종이컵", wood_cube:"원목 큐브", battery:"건전지", eraser:"지우개", pingpong_ball:"탁구공", ref_tower:"기준 탑(큐브 4단)" };
 const gl = $("gl").getContext("webgl", { antialias:true }), ov = $("ov"), o2 = ov.getContext("2d"), box = $("box");
 let S = null, nPts = 0, nLine = 0, nLineA = 0, cache = {}, INDEX = [];
@@ -214,7 +216,10 @@ function buildLines(){
   if ($("showP").checked) (S.carry || []).forEach(r => { const c = VERDICT[r.verdict] || VERDICT["통과"], z = r.z_bottom, t = r.track_mat || [];
     for (let i = 1; i < t.length; i++) L([t[i-1][0], t[i-1][1], z], [t[i][0], t[i][1], z], c);
     if (t.length) { L([t[0][0], t[0][1], 0], [t[0][0], t[0][1], z], c); for (let i = 0; i < 12; i++) { const a = i/12*6.283, b = (i+1)/12*6.283;
-      L([t[0][0] + r.r*Math.cos(a), t[0][1] + r.r*Math.sin(a), z], [t[0][0] + r.r*Math.cos(b), t[0][1] + r.r*Math.sin(b), z], c); } } });
+      L([t[0][0] + r.r*Math.cos(a), t[0][1] + r.r*Math.sin(a), z], [t[0][0] + r.r*Math.cos(b), t[0][1] + r.r*Math.sin(b), z], c); } }
+    const q = r.route; if (q && q.track_mat) { const u = q.track_mat, zq = q.z_bottom;             // 동시 이동 계획기가 고른 길 (파랑)
+      for (let i = 1; i < u.length; i++) L([u[i-1][0], u[i-1][1], zq], [u[i][0], u[i][1], zq], ROUTE_C);
+      L([u[0][0], u[0][1], z], [u[0][0], u[0][1], zq], ROUTE_C); } });
   nLine = P.length / 3;
   gl.bindBuffer(gl.ARRAY_BUFFER, bufLP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW);
   gl.bindBuffer(gl.ARRAY_BUFFER, bufLC); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(C), gl.STATIC_DRAW);
@@ -250,7 +255,9 @@ function draw(){
   if ($("labels").checked && !S.objects.length) (S.detections || []).forEach(d => { if (d.mat) text(screen(M, d.mat[0], d.mat[1], (d.h || 30) + 14), (NAMES[d.cls] || d.cls) + (d.h ? " · 높이 " + Math.round(d.h) : ""), fg, true); });
   text(screen(M, 0, -6, 0), "로봇 베이스 (0, 0)", muted);
   if ($("labels").checked && $("showP").checked) (S.carry || []).forEach(r => { const t = r.track_mat || []; if (t.length < 3) return; const k = Math.floor(t.length * 0.35);
-    text(screen(M, t[k][0], t[k][1], r.z_bottom + 8), (NAMES[r.cls] || r.cls) + " → " + (r.box === "left" ? "왼쪽" : "오른쪽") + " · " + r.verdict + " · 높이 " + Math.round(r.safe_plan), "rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")", true); });
+    text(screen(M, t[k][0], t[k][1], r.z_bottom + 8), (NAMES[r.cls] || r.cls) + " → " + (r.box === "left" ? "왼쪽" : "오른쪽") + " · " + r.verdict + " · 높이 " + Math.round(r.safe_plan), "rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")", true);
+    const q = r.route; if (q && q.track_mat && q.track_mat.length > 3) { const u = q.track_mat, j = Math.floor(u.length * 0.6);
+      text(screen(M, u[j][0], u[j][1], q.z_bottom + 8), "계획기: " + q.name + " · 높이 " + q.height + " · " + q.time + " s · " + q.verdict, "rgb(" + ROUTE_C.join(",") + ")", true); } });
   if ($("labels").checked) S.objects.forEach(o => {
     const name = NAMES[o.cls] || (o.id || "").replace(/^unassigned_\d+$/, "검출에 없는 덩어리");
     if (!o.base_xy) { if (o.det_xy) text(screen(M, o.det_xy[0], o.det_xy[1], 30), name + " · 가려 못 잼", warn, true); return; }
@@ -286,11 +293,13 @@ function fillPanel(entry){
   $("objs").innerHTML = "<tr><th>물체</th><th>밑점 X, Y</th><th>높이 mm</th><th>폭 mm</th></tr>" + (rows.join("") || "<tr><td colspan=4>물체 없음</td></tr>");
   const cr = S.carry || [];
   $("carrycard").hidden = !cr.length;
-  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·팔만·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th></tr>" + cr.map(r =>
+  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·팔만·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th><th>동시 이동 계획기: 길 · 높이 · 시간 · 판정</th></tr>" + cr.map(r =>
     "<tr><td>" + (NAMES[r.cls] || r.cls) + "<br><small>" + r.id + "</small></td><td>" + (r.box === "left" ? "왼쪽" : "오른쪽") + "</td><td class=num>" + r.h + (r.h_class != null && Math.abs(r.h - r.h_class) > 5 ? "<br><small>(상수 " + r.h_class + ")</small>" : "") +
     "</td><td class=num>" + r.safe_plan + (r.safe_plan !== r.safe_spec ? "<br><small>(물체값 " + r.safe_spec + ")</small>" : "") + "</td><td class=num>" + r.sweep.occ + " · " + (r.sweep.weak || 0) + " · " + r.sweep.prior + " · " + r.sweep.unknown +
     "</td><td class=num>" + r.need_voxel + " / " + r.need_conservative + (r.reachable_at_need ? "" : "<br><small>보수 높이에 닿지 않음</small>") + "</td><td><span style=\"color:rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")\">" + r.verdict + "</span>" +
-    (r.sweep.hits && r.sweep.hits.length ? "<br><small>걸린 자리 (" + r.sweep.hits[0][0] + ", " + r.sweep.hits[0][1] + ") 높이 " + r.sweep.hits[0][2] + "</small>" : "") + "</td></tr>").join("");
+    (r.sweep.hits && r.sweep.hits.length ? "<br><small>걸린 자리 (" + r.sweep.hits[0][0] + ", " + r.sweep.hits[0][1] + ") 높이 " + r.sweep.hits[0][2] + "</small>" : "") + "</td><td>" +
+    (r.route ? (r.route.name ? r.route.name + " · " + r.route.height + " mm · " + r.route.time + " s · " : "") + "<span style=\"color:rgb(" + (VERDICT[r.route.verdict] || VERDICT["통과"]).join(",") + ")\">" + r.route.verdict + "</span>" +
+      "<br><small>후보 " + r.route.n_candidates + "개 중 가능 " + r.route.n_ok + (r.route.sweep ? " · 쓸기 팔만 " + r.route.sweep.weak + "·그림자 " + r.route.sweep.shadow + " · 링크 " + (r.route.link.occ + r.route.link.prior) : "") + "</small>" : "-") + "</td></tr>").join("");
   $("photos").innerHTML = [["tablet","태블릿 사진"],["arm","팔 카메라 사진"]].filter(([k]) => S.photos && S.photos[k])
     .map(([k, t]) => '<figure><img src="' + S.photos[k] + '" alt="' + t + '"><figcaption>' + t + "</figcaption></figure>").join("") || '<p class="note">사진 없음</p>';
 }

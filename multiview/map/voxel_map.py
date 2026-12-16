@@ -336,8 +336,9 @@ class VoxelMap(object):
             return _HeightMapLike(self.x0, self.y0, self.cell, h, count)
 
     # ------------------------------------------------------------ 경로 쓸기
-    def footprint(self, track_xy, radius, exclude=None):
-        """수평 경로(점 목록) 둘레 radius 안의 열 마스크 (ny, nx). exclude=((X, Y), r) 또는 그 목록: 그 둘레는 뺀다 (든 물체 자신의 자리)."""
+    def footprint(self, track_xy, radius, exclude=None, exclude_mask=None):
+        """수평 경로(점 목록) 둘레 radius 안의 열 마스크 (ny, nx). exclude=((X, Y), r) 또는 그 목록: 그 둘레는 뺀다 (든 물체 자신의 자리).
+        exclude_mask: (ny, nx) 불 마스크로 뺄 열 (self_blob 의 결과)."""
         xs, ys = self.centers_xy()
         X, Y = np.meshgrid(xs, ys)
         m = np.zeros((self.ny, self.nx), bool)
@@ -347,14 +348,47 @@ class VoxelMap(object):
             zones = exclude if isinstance(exclude, list) else [exclude]
             for (ex, ey), er in zones:
                 m &= (X - ex) ** 2 + (Y - ey) ** 2 > er ** 2
+        if exclude_mask is not None:
+            m &= ~exclude_mask
         return m
 
-    def sweep(self, track_xy, radius, z_lo, z_hi, exclude=None):
+    def self_blob(self, seeds_xy, seed_r, max_r=70.0, min_h=10.0):
+        """든 물체 자신의 열: seeds_xy(검출 중심·밑점·집는 점) 둘레 seed_r 안의 장애물 열에서 8-이웃으로 이어진 장애물 열(높이 > min_h)을
+        가장 가까운 씨앗에서 max_r 까지 모은다. 태블릿 단안 깊이는 물체 윗부분을 로봇 쪽으로 밀어 놓을 수 있어(04:08 병: 중심에서 50 mm 앞에
+        높이 130 열) 둘레 반지름만으로는 자기 자신을 다 빼지 못한다. 반환 (ny, nx) 마스크."""
+        height, _, _, _ = self.height_maps()
+        solid = np.nan_to_num(height) > min_h
+        xs, ys = self.centers_xy()
+        X, Y = np.meshgrid(xs, ys)
+        near = np.zeros_like(solid)
+        far = np.ones_like(solid)
+        for sx, sy in seeds_xy:
+            d2 = (X - sx) ** 2 + (Y - sy) ** 2
+            near |= d2 <= seed_r ** 2
+            far &= d2 > max_r ** 2
+        blob = solid & near
+        allowed = solid & ~far
+        while True:
+            grown = blob.copy()
+            grown[1:, :] |= blob[:-1, :]
+            grown[:-1, :] |= blob[1:, :]
+            grown[:, 1:] |= blob[:, :-1]
+            grown[:, :-1] |= blob[:, 1:]
+            grown[1:, 1:] |= blob[:-1, :-1]
+            grown[:-1, :-1] |= blob[1:, 1:]
+            grown[1:, :-1] |= blob[:-1, 1:]
+            grown[:-1, 1:] |= blob[1:, :-1]
+            grown &= allowed
+            if (grown == blob).all():
+                return blob
+            blob = grown
+
+    def sweep(self, track_xy, radius, z_lo, z_hi, exclude=None, exclude_mask=None):
         """경로를 따라 반지름 radius, 높이 z_lo~z_hi 의 원기둥이 쓸고 지나는 셀의 상태 수와 그 안 장애물·미관측의 윗면 최대.
-        exclude: footprint 와 같다 (든 물체 자신의 자리를 뺀다)."""
+        exclude·exclude_mask: footprint 와 같다 (든 물체 자신의 자리를 뺀다)."""
         if self.state is None:
             self.finalize()
-        m = self.footprint(track_xy, radius, exclude)
+        m = self.footprint(track_xy, radius, exclude, exclude_mask)
         iz0 = max(0, int(math.floor((z_lo - self.z0) / self.cell)))
         iz1 = min(self.nz, int(math.ceil((z_hi - self.z0) / self.cell)))
         out = {"cells": 0, "occ": 0, "weak": 0, "prior": 0, "unknown": 0, "sky": 0, "free": 0, "top_solid": None, "top_unknown": None, "hits": [], "z_range": (z_lo, z_hi)}

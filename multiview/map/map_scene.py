@@ -27,6 +27,7 @@ from scene_io import Scene, pack_cloud           # noqa: E402
 from voxel_map import OCC, PRIOR, UNKNOWN        # noqa: E402
 import build_map                                 # noqa: E402
 import carry_check                               # noqa: E402
+import route_plan                                # noqa: E402
 
 KO = {"vita500": "비타500", "paper_cup": "종이컵", "wood_cube": "원목 큐브", "battery": "건전지", "eraser": "지우개", "pingpong_ball": "탁구공", "ref_tower": "기준 탑"}
 
@@ -91,6 +92,16 @@ def make(folder, d, out_dir, log=print):
     log("== %s: 점군 %s, 모델 %s, 팔 스캔 %s" % (folder, sc.src["cloud"], sc.src["models"], sc.src["arm"] or "없음"))
     vm = build_map.build(sc, log=log)
     res = carry_check.check_scene(sc, vm, log=log)
+    log("동시 이동 계획기 (route_plan):")
+    plans = route_plan.plan_scene(sc, vm, res, log=log)
+    for r in res["rows"]:
+        p = plans.get(r["id"])
+        if p is None:
+            continue
+        ch = p.get("chosen")
+        r["route"] = dict(verdict=p["verdict"], n_candidates=p["n_candidates"], n_ok=p["n_ok"],
+                          **(dict(name=ch["route"], height=ch["height"], z_bottom=ch["z_bottom"], time=ch["time"], n_via=ch["n_via"], jumps=ch["jumps"],
+                                  sweep=ch["sweep"], link=ch["link"], track_mat=ch["track_mat"], need=ch["need"]) if ch else {}))
     height, height_cons, unknown_top, observed = vm.height_maps()
     shadow, _, _ = vm.shadow_mask()
     # 맵 셀 점군: 실측·모델 전부, 그림자는 바닥 위 150 mm 까지
@@ -124,10 +135,12 @@ def make(folder, d, out_dir, log=print):
     n_hit = sum(1 for r in res["rows"] if r["verdict"] == "충돌")
     n_sh = sum(1 for r in res["rows"] if r["verdict"] == "그림자 통과")
     n_wk = sum(1 for r in res["rows"] if r["verdict"] == "팔 스캔 걸림")
-    note = "3D 맵: 실측 장애물 %d열, 그림자 %d열. 들고 가는 길 %d개 중 충돌 %d, %s그림자 통과 %d (점군 %s, 모델 %s%s)" % (
+    rv = [r["route"]["verdict"] for r in res["rows"] if r.get("route")]
+    note = "3D 맵: 실측 장애물 %d열, 그림자 %d열. 들고 가는 길 %d개 중 충돌 %d, %s그림자 통과 %d (점군 %s, 모델 %s%s). 동시 이동 계획기: 통과 %d, 그림자 통과 %d, 팔 스캔 걸림 %d, 길 없음 %d" % (
         scene["map"]["obstacle_cols_10mm"], scene["map"]["shadow_cols"], len(res["rows"]), n_hit, ("팔 스캔 걸림 %d, " % n_wk) if n_wk else "",
         n_sh, sc.src["cloud"], sc.src["models"],
-        (", 팔 스캔 %s" % sc.src["arm"]) if sc.src.get("arm") else "")
+        (", 팔 스캔 %s" % sc.src["arm"]) if sc.src.get("arm") else "",
+        rv.count("통과"), rv.count("그림자 통과"), rv.count("팔 스캔 걸림"), rv.count("길 없음"))
     return {"key": "%s_map" % folder, "label": None, "time": scene["meta"].get("time", ""), "file": fname, "note": note}
 
 
