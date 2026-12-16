@@ -320,9 +320,14 @@ const note = s => { $("msg").hidden = false; $("msg").textContent = s; };
 const dlFile = async f => { const r = await fetch("data/" + f); if (!r.ok) throw new Error("HTTP " + r.status); const b = await r.blob(); return DL.save({ filename: f, data: b }); };
 $("dl").addEventListener("click", async () => { const e = INDEX.find(e => e.key === $("scene").value); if (!e || !DL) return;
   try { await dlFile(e.file); note(e.file + " 저장함"); } catch (err) { note("내려받기 실패 (" + e.file + ", " + (err.code || err.message) + ")"); } });
-$("dlall").addEventListener("click", async () => { if (!DL) return; const list = INDEX.filter(e => e.key.indexOf("scan_") === 0); let n = 0;
-  for (const e of list) { note("내려받는 중 " + (n + 1) + " / " + list.length + ": " + e.file); try { await dlFile(e.file); n++; } catch (err) { if (err && err.code === "declined") break; } }
-  note("팔 스캔 장면 " + n + " / " + list.length + "개 저장함"); });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+$("dlall").addEventListener("click", async () => { if (!DL) return; const list = INDEX.filter(e => e.key.indexOf("scan_") === 0); let n = 0; const failed = [];
+  for (let i = 0; i < list.length; i++) { const e = list[i]; let ok = false, last = "";
+    for (let tryN = 0; tryN < 4 && !ok; tryN++) { note("내려받는 중 " + (i + 1) + " / " + list.length + ": " + e.file + (tryN ? " (재시도 " + tryN + ")" : ""));
+      try { await dlFile(e.file); ok = true; } catch (err) { last = (err && (err.code || err.message)) || "?"; if (last === "declined") break; await sleep(2500 * (tryN + 1)); } }
+    if (ok) n++; else failed.push(e.file + " (" + last + ")");
+    await sleep(1200); }
+  note("팔 스캔 장면 " + n + " / " + list.length + "개 저장함" + (failed.length ? " · 실패: " + failed.join(", ") + " → 장면을 골라 \"이 장면 파일 내려받기\" 로 다시 받으세요" : "")); });
 $("dl").hidden = $("dlall").hidden = true;
 if (window.claude && window.claude.use) window.claude.use("downloads").then(d => { if (d) { DL = d; $("dl").hidden = $("dlall").hidden = false; } });
 const ptr = new Map(); let pinch = 0;
