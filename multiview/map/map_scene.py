@@ -3,8 +3,8 @@
 
     python3 map_scene.py <scene_*.json ...> --out <web/data 폴더>
 
-같은 촬영(폴더)의 장면이 여러 개면(원본 base, 세움 보정 base_up, 팔 매끈 _as) 점군은 **원본(base)** 에서, 품목 모델·검출은 보정 장면에서
-가져온다. 세움 보정은 점을 시선 방향으로 옮긴 것이라 물체 앞에 가짜 조각을 남길 수 있다 (04:27 장면: 병 앞 Y 196~224 에 472점).
+같은 촬영(폴더)의 장면이 여러 개면(원본 base, 세움 보정 base_up, 팔 매끈 _as) 태블릿 점군은 **원본(base)** 에서, 품목 모델·검출은 보정 장면에서,
+팔 스캔 점군은 **매끈한 장면(_as)** 이 있으면 그것에서 가져온다. 세움 보정은 점을 시선 방향으로 옮긴 것이라 물체 앞에 가짜 조각을 남길 수 있다 (04:27 장면: 병 앞 Y 196~224 에 472점).
 결과 장면 `scene_<폴더>_map.json` 에는 원본 장면의 점군·검출·마커·사진에 더해
   cloud_map : 맵 셀 점군 (실측 장애물 주황, 모델 채움 자주, 그림자 미관측 회색)
   map       : 격자 정보·셀 수·높이 맵 통계
@@ -37,7 +37,9 @@ def group(paths):
     for p in paths:
         sc = Scene(p)
         folder, tag = sc.meta.get("folder"), sc.meta.get("tag", "")
-        kind = "base" if tag == "base" else ("up_as" if tag.endswith("_as") else "up")
+        # 매끈한 팔 스캔 장면(_as)은 meta.tag 가 base_up 그대로라 파일 이름으로 가린다
+        as_file = os.path.basename(p).endswith("_as.json")
+        kind = "base" if tag == "base" else ("up_as" if (as_file or tag.endswith("_as")) else "up")
         g.setdefault(folder, {})[kind] = sc
     return g
 
@@ -52,12 +54,15 @@ def pick(d):
 class Merged(object):
     """build_map.build / carry_check.check_scene 가 읽는 속성만 갖춘 합성 장면"""
 
-    def __init__(self, cloud_sc, model_sc):
+    def __init__(self, cloud_sc, model_sc, arm_sc=None):
         self.raw = cloud_sc.raw
         self.meta = dict(cloud_sc.meta)
         self.tablet, self.tablet_rgb = cloud_sc.tablet, cloud_sc.tablet_rgb
-        self.arm, self.arm_rgb = cloud_sc.arm, cloud_sc.arm_rgb
+        # 팔 스캔 점군: 매끈한 장면(_as, 깊이 모델 + 스테레오 눈금)이 있으면 그것. 원본 스테레오는 바닥 점 8 % 가 10 mm 위에 뜬다.
+        arm_sc = arm_sc if (arm_sc is not None and arm_sc.arm is not None) else cloud_sc
+        self.arm, self.arm_rgb = arm_sc.arm, arm_sc.arm_rgb
         if self.arm is None and model_sc.arm is not None:
+            arm_sc = model_sc
             self.arm, self.arm_rgb = model_sc.arm, model_sc.arm_rgb
         self.model = model_sc.model
         self.cam = cloud_sc.cam
@@ -65,16 +70,25 @@ class Merged(object):
         self.objects = cloud_sc.objects
         self.models = model_sc.models
         self.arm_info = cloud_sc.arm_info or model_sc.arm_info
-        self.src = {"cloud": cloud_sc.meta.get("tag"), "models": model_sc.meta.get("tag")}
+        self.src = {"cloud": cloud_sc.meta.get("tag"), "models": model_sc.meta.get("tag"),
+                    "arm": (arm_sc.meta.get("tag") if self.arm is not None else None)}
 
     def key(self):
         return "%s_map" % self.meta.get("folder", "scene")
 
 
+def self_cells(vm, x_half=60.0, y_max=150.0):
+    """관측 자세의 팔 자체로 보이는 실측 셀 수: 1번 축 가까이(|X| < x_half, Y < y_max)의 장애물 셀. 태블릿이 팔(손목·그리퍼)을 본다
+    (09:09 장면: X -42~18, Y 62~118, 높이 110 mm). 작업 영역(Y 150~300) 밖이라 들고 가는 길 검사에는 들어가지 않는다."""
+    iz, iy, ix = np.nonzero(vm.state == OCC)
+    xs, ys = vm.centers_xy()
+    return int(((np.abs(xs[ix]) < x_half) & (ys[iy] < y_max)).sum())
+
+
 def make(folder, d, out_dir, log=print):
     cloud_sc, model_sc = pick(d)
-    sc = Merged(cloud_sc, model_sc)
-    log("== %s: 점군 %s, 모델 %s" % (folder, sc.src["cloud"], sc.src["models"]))
+    sc = Merged(cloud_sc, model_sc, arm_sc=d.get("up_as"))
+    log("== %s: 점군 %s, 모델 %s, 팔 스캔 %s" % (folder, sc.src["cloud"], sc.src["models"], sc.src["arm"] or "없음"))
     vm = build_map.build(sc, log=log)
     res = carry_check.check_scene(sc, vm, log=log)
     height, height_cons, unknown_top, observed = vm.height_maps()
@@ -99,7 +113,8 @@ def make(folder, d, out_dir, log=print):
     scene["map"] = {"cell": vm.cell, "bounds": vm.summary()["bounds"], "counts": vm.summary()["counts"],
                     "obstacle_cols_10mm": int((np.nan_to_num(height) > 10).sum()), "shadow_cols": int(np.isfinite(unknown_top).sum()),
                     "observed_cols": int(observed.sum()), "cols": int(observed.size), "max_height": float(np.nanmax(height)),
-                    "conflict_cells": int(getattr(vm, "conflict", 0)), "log": vm.log, "sources": sc.src}
+                    "conflict_cells": int(getattr(vm, "conflict", 0)), "log": vm.log, "sources": sc.src,
+                    "weak": vm.summary().get("weak"), "self_cells": self_cells(vm)}
     scene["carry"] = res["rows"]
     scene["obstacles"] = res["obstacles"]
     fname = "scene_%s_map.json" % folder
@@ -108,8 +123,11 @@ def make(folder, d, out_dir, log=print):
     log("  저장 %s (%d KB, 맵 셀 %d)" % (fname, os.path.getsize(os.path.join(out_dir, fname)) // 1024, len(P)))
     n_hit = sum(1 for r in res["rows"] if r["verdict"] == "충돌")
     n_sh = sum(1 for r in res["rows"] if r["verdict"] == "그림자 통과")
-    note = "3D 맵: 실측 장애물 %d열, 그림자 %d열. 들고 가는 길 %d개 중 충돌 %d, 그림자 통과 %d (점군 %s, 모델 %s)" % (
-        scene["map"]["obstacle_cols_10mm"], scene["map"]["shadow_cols"], len(res["rows"]), n_hit, n_sh, sc.src["cloud"], sc.src["models"])
+    n_wk = sum(1 for r in res["rows"] if r["verdict"] == "팔 스캔 걸림")
+    note = "3D 맵: 실측 장애물 %d열, 그림자 %d열. 들고 가는 길 %d개 중 충돌 %d, %s그림자 통과 %d (점군 %s, 모델 %s%s)" % (
+        scene["map"]["obstacle_cols_10mm"], scene["map"]["shadow_cols"], len(res["rows"]), n_hit, ("팔 스캔 걸림 %d, " % n_wk) if n_wk else "",
+        n_sh, sc.src["cloud"], sc.src["models"],
+        (", 팔 스캔 %s" % sc.src["arm"]) if sc.src.get("arm") else "")
     return {"key": "%s_map" % folder, "label": None, "time": scene["meta"].get("time", ""), "file": fname, "note": note}
 
 
@@ -126,9 +144,13 @@ def main():
     g = group(a.scenes)
     for folder, d in g.items():
         ent = make(folder, d, a.out)
-        base_label = next((e["label"] for e in index if e.get("file") == "scene_%s_base.json" % folder), folder)
-        ent["label"] = re.sub(r"\s*\(\d\d:\d\d\)\s*$", "", base_label) + " · 3D 맵"
         index = [e for e in index if e.get("key") != ent["key"]]
+        # 이름: 같은 폴더의 원본(base) 장면 이름에서 시각을 뺀 것. 원본이 없으면(08:31 은 base_up 만 있다) 그 폴더의 첫 장면 이름에서 뒤의 " · ..." 도 뺀다
+        base_label = next((e["label"] for e in index if e.get("file") == "scene_%s_base.json" % folder), None)
+        if base_label is None:
+            base_label = next((e["label"] for e in index if e.get("file", "").startswith("scene_%s_" % folder)), folder)
+            base_label = base_label.split(" · ")[0]
+        ent["label"] = re.sub(r"\s*\(\d\d:\d\d\)\s*(·.*)?$", "", base_label) + " · 3D 맵"
         # 같은 폴더의 장면들 바로 앞에 넣는다
         pos = next((i for i, e in enumerate(index) if e.get("file", "").startswith("scene_%s_" % folder)), 0)
         index.insert(pos, ent)

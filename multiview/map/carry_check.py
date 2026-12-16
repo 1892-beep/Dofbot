@@ -58,7 +58,14 @@ def make_items(scene, P):
     items = []
     for d in scene.detections:
         cls = d.get("cls")
-        if cls not in P.OBJ or d.get("mat") is None:
+        if d.get("mat") is None:
+            continue
+        if cls not in P.OBJ:
+            # 검출은 됐지만 집는 품목이 아닌 것(기준 탑): 자리를 아는 장애물. 높이는 apply_heights 가 맵에서 덮어쓴다.
+            X, Y = float(d["mat"][0]), float(d["mat"][1])
+            items.append(dict(id=d.get("id"), cls=cls, score=1.0, box=None, status="fixed", base=cls, guessed=False, cap_unknown=False, cap=None,
+                              xy=mat_to_base(X, Y), mat=(X, Y), gp=None, dest=None, ok=False, note="검출 장애물 (집지 않는 품목)", cost=None,
+                              spec=None, h=float(d.get("h") or 50.0), fixed=True))
             continue
         spec = dict(P.OBJ[cls])
         X, Y = float(d["mat"][0]), float(d["mat"][1])
@@ -89,7 +96,11 @@ def check_scene(scene, vm=None, cfg=None, log=print):
     items = make_items(scene, P)
     n_obs = SB.apply_heights(items, hm, cfg, log=log)
     walls = SB.wall_items(cfg)
-    log("물체 %d개 (검출), 미검출 장애물 %d개, 상자 벽 점 %d개" % (len([i for i in items if i.get("spec")]), n_obs, len(walls)))
+    log("물체 %d개 (검출), 검출 장애물 %d개, 미검출 장애물 %d개, 상자 벽 점 %d개" % (
+        len([i for i in items if i.get("spec")]), len([i for i in items if i.get("fixed")]), n_obs, len(walls)))
+    for it in [i for i in items if i.get("fixed")]:
+        log("  검출 장애물 %s %s: 매트 (%.0f, %.0f) 높이 %.0f mm%s" % (C.KO.get(it["cls"], it["cls"]), it["id"], it["mat"][0], it["mat"][1], it["h"],
+                                                       "" if it.get("h_measured") is None else " (실측)"))
     rows = []
     for me in [i for i in items if i.get("spec")]:
         spec = me["spec"]
@@ -116,7 +127,8 @@ def check_scene(scene, vm=None, cfg=None, log=print):
         top_cons = float(hc.max()) if hc.size else 0.0
         need_cons = top_cons + SWEEP_MARGIN + float(spec["z"])
         reach = P.reachable(dst[0], dst[1], max(safe, need_cons), max(safe, need_cons), float(spec["roll"]))
-        verdict = "충돌" if (sw["occ"] + sw["prior"]) > 0 else ("그림자 통과" if sw["unknown"] > 0 else "통과")
+        # 팔 스캔만 찍은 셀(태블릿 그림자 안)은 스테레오가 틀린 곳일 수 있어(08:31 병 앞 Y 142~170 의 가짜 면) 충돌과 따로 "팔 스캔 걸림" 으로 둔다
+        verdict = "충돌" if (sw["occ"] + sw["prior"]) > 0 else ("팔 스캔 걸림" if sw.get("weak", 0) > 0 else ("그림자 통과" if sw["unknown"] > 0 else "통과"))
         row = dict(id=me["id"], cls=me["cls"], ko=C.KO.get(me["cls"], me["cls"]), mat=[round(v, 1) for v in me["mat"]],
                    h=round(float(me["h"]), 1), h_measured=me.get("h_measured"), h_class=me.get("h_class"), r=r_me, box=spec["box"],
                    route=route, via_base=[[round(v, 1) for v in p] for p in via], safe_plan=round(float(safe), 1), safe_spec=float(spec["safe"]),
@@ -124,10 +136,12 @@ def check_scene(scene, vm=None, cfg=None, log=print):
                    reachable_at_need=bool(reach), verdict=verdict,
                    track_mat=[[round(X, 1), round(Y, 1)] for X, Y in track_mat])
         rows.append(row)
-        log("  %-8s %-6s 높이 %5.1f  계획 %s  이동 높이 %.0f (물체값 %.0f)  쓸기: 장애물 %d·모델 %d·그림자 %d·시야밖 %d 셀  필요 높이 실측 %.0f / 보수 %.0f  → %s" % (
-            row["ko"], me["id"], me["h"], ("경유 %d" % len(via)) if via else "곧장", safe, spec["safe"], sw["occ"], sw["prior"], sw["unknown"], sw["sky"],
+        log("  %-8s %-6s 높이 %5.1f  계획 %s  이동 높이 %.0f (물체값 %.0f)  쓸기: 장애물 %d·팔만 %d·모델 %d·그림자 %d·시야밖 %d 셀  필요 높이 실측 %.0f / 보수 %.0f  → %s" % (
+            row["ko"], me["id"], me["h"], ("경유 %d" % len(via)) if via else "곧장", safe, spec["safe"], sw["occ"], sw.get("weak", 0), sw["prior"], sw["unknown"], sw["sky"],
             need_vox, need_cons, verdict))
-    obstacles = [dict(mat=[round(v, 1) for v in o["mat"]], h=round(float(o["h"]), 1), cells=o.get("cells")) for o in items if o.get("cls") == "obstacle"]
+    obstacles = [dict(mat=[round(v, 1) for v in o["mat"]], h=round(float(o["h"]), 1), cells=o.get("cells"),
+                      cls=(o.get("cls") if o.get("fixed") else None), id=(o.get("id") if o.get("fixed") else None))
+                 for o in items if o.get("cls") == "obstacle" or o.get("fixed")]
     return dict(scene=scene.key(), rows=rows, obstacles=obstacles, map=vm.summary())
 
 

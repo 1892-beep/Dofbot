@@ -76,7 +76,9 @@ def build(scene, cell=5.0, bounds=None, prior=True, carve=True, prior_extra=PRIO
                 vm.carve(scene.tablet, scene.cam, stride=2, name="태블릿")
     # 2) 팔 스캔 점군
     if scene.arm is not None:
-        vm.add_points(scene.arm, "팔 스캔")
+        # 스테레오 원본은 바닥 점의 약 8 % 가 10 mm 위에 떠 있고 40 mm 높이의 가짜 덩어리도 있다(09:09 장면 (90, 270)).
+        # 태블릿이 있으면 약한 출처로 넣어, 태블릿 시야가 빈 곳으로 본 셀에서는 점유로 치지 않는다. 매끈한 점군(_as)도 같은 취급.
+        vm.add_points(scene.arm, "팔 스캔", weak=scene.tablet is not None)
         if carve:
             c = arm_cam_center()
             if c is not None:

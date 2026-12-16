@@ -124,6 +124,7 @@ tr.fr td{padding-top:0}
       <span style="--k:#788491">맵: 그림자(미관측) 셀</span>
       <span style="--k:#3ca05a">길: 통과</span>
       <span style="--k:#e69628">길: 그림자 통과</span>
+      <span style="--k:#c86ec8">길: 팔 스캔만 걸림</span>
       <span style="--k:#dc3232">길: 충돌</span>
     </div>
     <p class="hint">끌어서 회전, 휠·두 손가락으로 확대, Shift+끌기 또는 오른쪽 단추로 이동. 좌표는 매트 기준 mm (원점 로봇 베이스, X 오른쪽, Y 정면, Z 위). 눈금 간격 50 mm.</p>
@@ -142,7 +143,7 @@ tr.fr td{padding-top:0}
     <div class="card"><h2>물체별 측정</h2><div class="tw"><table id="objs"></table></div>
       <p class="note">높이는 깊이 점 / 윤곽 두 방식, 폭은 윤곽의 아래·가운데·위. 괄호는 품목의 기준 치수.</p></div>
     <div class="card" id="carrycard" hidden><h2>들고 가는 길 검사 (3D 맵)</h2><div class="tw"><table id="carry"></table></div>
-      <p class="note">계획 높이는 기존 계획기(grip_plan.plan_carry)의 이동 높이(쥐는 면 가운데). 쓸기는 든 물체의 원기둥(반지름 + 15 mm)이 지나는 셀 수. 필요 높이는 발자국 안 장애물 꼭대기 + 15 mm + 쥐는 높이로, "보수"는 그림자도 장애물로 친 값.</p></div>
+      <p class="note">계획 높이는 기존 계획기(grip_plan.plan_carry)의 이동 높이(쥐는 면 가운데). 쓸기는 든 물체의 원기둥(반지름 + 15 mm)이 지나는 셀 수. "팔만"은 팔 스캔 점군만 찍은 장애물 셀(태블릿이 못 보는 그림자 안)로, 스테레오가 틀린 곳일 수 있어 충돌과 따로 "팔 스캔 걸림"으로 둔다. 필요 높이는 발자국 안 장애물 꼭대기 + 15 mm + 쥐는 높이로, "보수"는 그림자도 장애물로 친 값.</p></div>
     <div class="card"><h2>원본 사진</h2><div class="photos" id="photos"></div></div>
   </div>
 </div>
@@ -152,7 +153,7 @@ tr.fr td{padding-top:0}
 const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const rgbOf = n => { const c = document.createElement("canvas").getContext("2d"); c.fillStyle = css(n); const h = c.fillStyle; return [1,3,5].map(i => parseInt(h.substr(i,2),16)); };
-const VERDICT = { "통과": [60,160,90], "그림자 통과": [230,150,40], "충돌": [220,50,50] };
+const VERDICT = { "통과": [60,160,90], "그림자 통과": [230,150,40], "팔 스캔 걸림": [200,110,200], "충돌": [220,50,50] };
 const NAMES = { vita500:"비타500", paper_cup:"종이컵", wood_cube:"원목 큐브", battery:"건전지", eraser:"지우개", pingpong_ball:"탁구공", ref_tower:"기준 탑(큐브 4단)" };
 const gl = $("gl").getContext("webgl", { antialias:true }), ov = $("ov"), o2 = ov.getContext("2d"), box = $("box");
 let S = null, nPts = 0, nLine = 0, nLineA = 0, cache = {}, INDEX = [];
@@ -269,7 +270,7 @@ function fillPanel(entry){
   $("meta").innerHTML = tab.concat(A ? [["팔 스캔 점", A.points.toLocaleString() + " (표시 " + A.shown.toLocaleString() + ", 바닥 위 10 mm 넘는 점 " + A.above_10mm.toLocaleString() + ")"],
     ["팔 점군 처리", A.smooth ? "깊이 모델 + 스테레오 눈금 (매끈하게)" : "스테레오 원본"], ["팔 스캔", (A.time || "") + " · 1번 중심 " + (A.centers || []).join(", ") + "° · 쌍마다 ±" + Math.abs((A.yaw || [0])[0]) + "°"]] : [["팔 스캔 점", "없음"]]).concat([
     ["모델에 입힌 사진", S.skin ? Object.entries(S.skin.from).map(([k, v]) => (k === "tablet" ? "태블릿" : "팔 " + k.slice(4) + "°") + " " + Math.round(v / S.skin.points * 100) + " %").join(", ") + ", 안 보임 " + Math.round(S.skin.unseen / S.skin.points * 100) + " %" : "없음"],
-    ["3D 맵", S.map ? "셀 " + S.map.cell + " mm · 실측 장애물 " + S.map.counts["실측 장애물"] + ", 모델 채움 " + S.map.counts["모델로 채움"] + ", 빈 곳 " + S.map.counts["빈 곳"] + ", 미관측 " + S.map.counts["미관측"] + " 셀 · 장애물 열 " + S.map.obstacle_cols_10mm + ", 그림자 열 " + S.map.shadow_cols + " (점군 " + S.map.sources.cloud + ", 모델 " + S.map.sources.models + ")" : "없음"],
+    ["3D 맵", S.map ? "셀 " + S.map.cell + " mm · 실측 장애물 " + S.map.counts["실측 장애물"] + ", 모델 채움 " + S.map.counts["모델로 채움"] + ", 빈 곳 " + S.map.counts["빈 곳"] + ", 미관측 " + S.map.counts["미관측"] + " 셀 · 장애물 열 " + S.map.obstacle_cols_10mm + ", 그림자 열 " + S.map.shadow_cols + " (점군 " + S.map.sources.cloud + ", 모델 " + S.map.sources.models + (S.map.sources.arm ? ", 팔 스캔 " + S.map.sources.arm + (S.map.weak ? ": 팔만 찍은 셀 " + S.map.weak.cells + ", 태블릿이 빈 곳으로 봐서 뺀 셀 " + S.map.weak.dropped : "") : "") + (S.map.self_cells ? "; 팔 자체로 보이는 셀 " + S.map.self_cells : "") + ")" : "없음"],
     ["팔 카메라 검출", m.arm_detections + "개"], ["세움 보정", S.upright ? (S.upright.mode === "arm" ? "팔 카메라 검출 자리에 맞춤" : "밑점 위로 품목 모양대로 세움") : "없음 (원본)"], ["경계 필터", m.edge == null ? "-" : (m.edge*100).toFixed(0) + " %"]])
     .map(([k, v]) => "<dt>" + k + "</dt><dd>" + v + "</dd>").join("");
   const UP = {}; ((S.upright || {}).objects || []).forEach(u => UP[u.id] = u);
@@ -285,9 +286,9 @@ function fillPanel(entry){
   $("objs").innerHTML = "<tr><th>물체</th><th>밑점 X, Y</th><th>높이 mm</th><th>폭 mm</th></tr>" + (rows.join("") || "<tr><td colspan=4>물체 없음</td></tr>");
   const cr = S.carry || [];
   $("carrycard").hidden = !cr.length;
-  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th></tr>" + cr.map(r =>
+  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·팔만·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th></tr>" + cr.map(r =>
     "<tr><td>" + (NAMES[r.cls] || r.cls) + "<br><small>" + r.id + "</small></td><td>" + (r.box === "left" ? "왼쪽" : "오른쪽") + "</td><td class=num>" + r.h + (r.h_class != null && Math.abs(r.h - r.h_class) > 5 ? "<br><small>(상수 " + r.h_class + ")</small>" : "") +
-    "</td><td class=num>" + r.safe_plan + (r.safe_plan !== r.safe_spec ? "<br><small>(물체값 " + r.safe_spec + ")</small>" : "") + "</td><td class=num>" + r.sweep.occ + " · " + r.sweep.prior + " · " + r.sweep.unknown +
+    "</td><td class=num>" + r.safe_plan + (r.safe_plan !== r.safe_spec ? "<br><small>(물체값 " + r.safe_spec + ")</small>" : "") + "</td><td class=num>" + r.sweep.occ + " · " + (r.sweep.weak || 0) + " · " + r.sweep.prior + " · " + r.sweep.unknown +
     "</td><td class=num>" + r.need_voxel + " / " + r.need_conservative + (r.reachable_at_need ? "" : "<br><small>보수 높이에 닿지 않음</small>") + "</td><td><span style=\"color:rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")\">" + r.verdict + "</span>" +
     (r.sweep.hits && r.sweep.hits.length ? "<br><small>걸린 자리 (" + r.sweep.hits[0][0] + ", " + r.sweep.hits[0][1] + ") 높이 " + r.sweep.hits[0][2] + "</small>" : "") + "</td></tr>").join("");
   $("photos").innerHTML = [["tablet","태블릿 사진"],["arm","팔 카메라 사진"]].filter(([k]) => S.photos && S.photos[k])

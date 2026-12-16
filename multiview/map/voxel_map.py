@@ -40,9 +40,13 @@ class VoxelMap(object):
         shape = (self.nz, self.ny, self.nx)
         self.free = np.zeros(shape, np.int32)       # 지나간 시선 수
         self.occ = np.zeros(shape, np.int32)        # 떨어진 점 수 (바닥 위)
+        self.occ_weak = np.zeros(shape, np.int32)   # 약한 출처(팔 스캔 스테레오)의 점 수: 태블릿이 빈 곳으로 본 셀에서는 안 센다
+        self.free_view = np.zeros(shape, np.int32)  # 태블릿 시야(깊이 버퍼)가 빈 곳으로 본 횟수
         self.floor = np.zeros(shape, np.int32)      # 떨어진 바닥 점 수
         self.prior = np.zeros(shape, np.uint8)      # 모델·검출로 채움
         self.state = None
+        self.weak_mask = np.zeros(shape, bool)
+        self.weak_cells = self.weak_dropped = 0
         self.log = []                               # 만든 과정 기록 (사람이 읽는 문장)
         self.sources = []
 
@@ -72,8 +76,9 @@ class VoxelMap(object):
         return self.z0 + (np.arange(self.nz) + 1) * self.cell
 
     # ------------------------------------------------------------ 입력
-    def add_points(self, pts, name="tablet"):
-        """점군을 점유로 넣는다. floor_z 아래 점은 바닥."""
+    def add_points(self, pts, name="tablet", weak=False):
+        """점군을 점유로 넣는다. floor_z 아래 점은 바닥. weak: 잡점이 많은 출처(팔 스캔 스테레오 원본은 바닥 점의 8 % 가 10 mm 위에 뜬다).
+        약한 점은 태블릿 시야가 빈 곳으로 본 셀에서는 점유로 치지 않는다(finalize)."""
         if pts is None or len(pts) == 0:
             return 0
         iz, iy, ix, ok = self.index(pts)
@@ -84,9 +89,11 @@ class VoxelMap(object):
         if fl.any():
             self.floor += np.bincount(self.flat(iz[fl], iy[fl], ix[fl]), minlength=n).reshape(self.shape()).astype(np.int32)
         if ob.any():
-            self.occ += np.bincount(self.flat(iz[ob], iy[ob], ix[ob]), minlength=n).reshape(self.shape()).astype(np.int32)
+            tgt = self.occ_weak if weak else self.occ
+            tgt += np.bincount(self.flat(iz[ob], iy[ob], ix[ob]), minlength=n).reshape(self.shape()).astype(np.int32)
         self.sources.append(name)
-        self.log.append("%s 점 %d개 중 격자 안 %d (바닥 %d, 물체 %d)" % (name, len(pts), int(ok.sum()), int(fl.sum()), int(ob.sum())))
+        self.log.append("%s 점 %d개 중 격자 안 %d (바닥 %d, 물체 %d)%s" % (name, len(pts), int(ok.sum()), int(fl.sum()), int(ob.sum()),
+                                                            " — 약한 출처: 태블릿이 빈 곳으로 본 셀은 뺀다" if weak else ""))
         return int(ok.sum())
 
     def carve(self, pts, cam, stride=2, stop_before=1.0, chunk=8000, name="tablet"):
@@ -186,6 +193,7 @@ class VoxelMap(object):
         zc = zb[bv, bu]
         free = ok & (dep < zc * (1.0 - eps) - self.cell * 0.5)
         self.free += free.reshape(self.shape()).astype(np.int32)
+        self.free_view += free.reshape(self.shape()).astype(np.int32)
         self.log.append("%s 시야 지우기: 영상 칸 %dx%d 중 점 있는 칸 %d, 시야 안 셀 %d, 그중 빈 곳 %d" % (name, bins[0], bins[1], covered, int(ok.sum()), int(free.sum())))
         return int(free.sum())
 
@@ -258,7 +266,13 @@ class VoxelMap(object):
         st[self.free > 0] = FREE
         st[self.floor > 0] = FLOOR
         occ = (self.occ >= occ_min) & (self.occ >= occ_ratio * self.free)
+        weak = (self.occ_weak >= occ_min) & (self.occ_weak >= occ_ratio * self.free) & ~occ
+        dropped = int((weak & (self.free_view > 0)).sum())
+        weak &= self.free_view == 0
+        occ |= weak
         st[occ] = OCC
+        self.weak_mask = weak                      # 약한 출처(팔 스캔)만 찍어서 장애물이 된 셀
+        self.weak_cells, self.weak_dropped = int(weak.sum()), dropped
         conflict = int(((self.prior > 0) & (st == FREE)).sum())
         pr = (self.prior > 0) & (st != OCC)
         st[pr] = PRIOR
@@ -266,6 +280,8 @@ class VoxelMap(object):
         cnt = {k: int((st == k).sum()) for k in (UNKNOWN, FREE, OCC, PRIOR, FLOOR)}
         self.log.append("판정: " + ", ".join("%s %d" % (STATE_KO[k], cnt[k]) for k in (OCC, PRIOR, FREE, FLOOR, UNKNOWN)) +
                         (" (모델이 빈 곳으로 본 셀과 겹침 %d)" % conflict if conflict else ""))
+        if self.occ_weak.any():
+            self.log.append("약한 출처(팔 스캔)만 찍은 셀: 장애물로 %d, 태블릿이 빈 곳으로 봐서 뺀 셀 %d" % (self.weak_cells, dropped))
         self.conflict = conflict
         return cnt
 
@@ -341,14 +357,16 @@ class VoxelMap(object):
         m = self.footprint(track_xy, radius, exclude)
         iz0 = max(0, int(math.floor((z_lo - self.z0) / self.cell)))
         iz1 = min(self.nz, int(math.ceil((z_hi - self.z0) / self.cell)))
-        out = {"cells": 0, "occ": 0, "prior": 0, "unknown": 0, "sky": 0, "free": 0, "top_solid": None, "top_unknown": None, "hits": [], "z_range": (z_lo, z_hi)}
+        out = {"cells": 0, "occ": 0, "weak": 0, "prior": 0, "unknown": 0, "sky": 0, "free": 0, "top_solid": None, "top_unknown": None, "hits": [], "z_range": (z_lo, z_hi)}
         if iz1 <= iz0 or not m.any():
             return out
         sub = self.state[iz0:iz1][:, m]                     # (nz', ncols)
         shadow, _, _ = self.shadow_mask()
         sh = shadow[iz0:iz1][:, m]
         out["cells"] = int(sub.size)
-        out["occ"] = int((sub == OCC).sum())
+        wk = self.weak_mask[iz0:iz1][:, m]
+        out["occ"] = int(((sub == OCC) & ~wk).sum())
+        out["weak"] = int(((sub == OCC) & wk).sum())                       # 팔 스캔만 찍은 장애물 셀 (태블릿 그림자 안)
         out["prior"] = int((sub == PRIOR).sum())
         out["unknown"] = int(sh.sum())                                    # 그림자(바닥에 붙은 미관측)
         out["sky"] = int(((sub == UNKNOWN) & ~sh).sum())                  # 시야 위쪽 미관측 (빈 곳 위라 물체가 있을 수 없음)
@@ -371,12 +389,13 @@ class VoxelMap(object):
     def summary(self):
         cnt = {k: int((self.state == k).sum()) for k in (UNKNOWN, FREE, OCC, PRIOR, FLOOR)} if self.state is not None else {}
         return {"bounds": [[self.x0, self.x1], [self.y0, self.y1], [self.z0, self.z1]], "cell": self.cell, "shape": list(self.shape()),
-                "counts": {STATE_KO[k]: v for k, v in cnt.items()}, "sources": self.sources, "log": self.log}
+                "counts": {STATE_KO[k]: v for k, v in cnt.items()}, "sources": self.sources, "log": self.log,
+                "weak": {"cells": self.weak_cells, "dropped": self.weak_dropped}}
 
     # ------------------------------------------------------------ 저장
     def save_npz(self, path):
         height, height_cons, unknown_top, observed = self.height_maps()
-        np.savez_compressed(path, state=self.state, occ=self.occ, free=self.free, prior=self.prior, floor=self.floor,
+        np.savez_compressed(path, state=self.state, occ=self.occ, occ_weak=self.occ_weak, free=self.free, free_view=self.free_view, prior=self.prior, floor=self.floor,
                             height=height, height_cons=height_cons, unknown_top=unknown_top,
                             origin=np.array([self.x0, self.y0, self.z0]), cell=self.cell)
 
