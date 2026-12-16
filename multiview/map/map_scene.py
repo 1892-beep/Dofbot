@@ -28,6 +28,7 @@ from voxel_map import OCC, PRIOR, UNKNOWN        # noqa: E402
 import build_map                                 # noqa: E402
 import carry_check                               # noqa: E402
 import route_plan                                # noqa: E402
+import task_plan                                 # noqa: E402
 
 KO = {"vita500": "비타500", "paper_cup": "종이컵", "wood_cube": "원목 큐브", "battery": "건전지", "eraser": "지우개", "pingpong_ball": "탁구공", "ref_tower": "기준 탑"}
 
@@ -102,6 +103,8 @@ def make(folder, d, out_dir, log=print):
         r["route"] = dict(verdict=p["verdict"], n_candidates=p["n_candidates"], n_ok=p["n_ok"],
                           **(dict(name=ch["route"], height=ch["height"], z_bottom=ch["z_bottom"], time=ch["time"], n_via=ch["n_via"], jumps=ch["jumps"],
                                   sweep=ch["sweep"], link=ch["link"], track_mat=ch["track_mat"], need=ch["need"]) if ch else {}))
+    log("작업 계획기 (task_plan: 잠시 치우기·집게 열림·맵 갱신):")
+    tasks = task_plan.plan_scene(sc, vm, res, plans=plans, log=log)
     height, height_cons, unknown_top, observed = vm.height_maps()
     shadow, _, _ = vm.shadow_mask()
     # 맵 셀 점군: 실측·모델 전부, 그림자는 바닥 위 150 mm 까지
@@ -128,6 +131,10 @@ def make(folder, d, out_dir, log=print):
                     "weak": vm.summary().get("weak"), "self_cells": self_cells(vm)}
     scene["carry"] = res["rows"]
     scene["obstacles"] = res["obstacles"]
+    scene["tasks"] = tasks
+    cfg_ = carry_check.load_cfg()
+    scene["park_spots"] = dict((k, list(v)) for k, v in task_plan.park_spots(cfg_).items())
+    scene["cells"] = task_plan.cells_cfg(cfg_)
     fname = "scene_%s_map.json" % folder
     with open(os.path.join(out_dir, fname), "w") as f:
         json.dump(scene, f, ensure_ascii=False, separators=(",", ":"))
@@ -141,6 +148,10 @@ def make(folder, d, out_dir, log=print):
         n_sh, sc.src["cloud"], sc.src["models"],
         (", 팔 스캔 %s" % sc.src["arm"]) if sc.src.get("arm") else "",
         rv.count("통과"), rv.count("그림자 통과"), rv.count("팔 스캔 걸림"), rv.count("길 없음"))
+    t0 = tasks[0]
+    note += ". 작업 계획(모두 옮기기): 단계 %d, 잠시 치우기·되돌리기 %d, 제외 %d, 총 %.0f s" % (t0["n_steps"], t0["n_temp"], len(t0["excluded"]), t0["time_total"])
+    if len(tasks) > 1:
+        note += " (물체 하나만 옮기는 변형 %d개: %s)" % (len(tasks) - 1, ", ".join("%s 단계 %d·치우기 %d" % (t["name"].split(" (")[0], t["n_steps"], t["n_temp"]) for t in tasks[1:]))
     return {"key": "%s_map" % folder, "label": None, "time": scene["meta"].get("time", ""), "file": fname, "note": note}
 
 

@@ -383,6 +383,54 @@ class VoxelMap(object):
                 return blob
             blob = grown
 
+    # ------------------------------------------------------------ 물체 옮기기 (작업 계획기)
+    def copy(self):
+        """상태 배열을 복사한 맵. 작업 계획기(task_plan)가 물체를 옮겨 가며 고치므로 원본은 그대로 둔다."""
+        vm = VoxelMap.__new__(VoxelMap)
+        vm.__dict__.update(self.__dict__)
+        for k in ("free", "occ", "occ_weak", "free_view", "floor", "prior", "state", "weak_mask"):
+            v = getattr(self, k)
+            if v is not None:
+                setattr(vm, k, v.copy())
+        vm.log = list(self.log)
+        vm.sources = list(self.sources)
+        return vm
+
+    def remove_columns(self, mask, tag=""):
+        """mask(ny, nx) 열의 바닥 위 셀을 빈 곳으로 만든다 (그 자리의 물체를 들어 옮긴 뒤). 반환: 지운 장애물·모델·미관측 셀 수.
+        다른 열의 그림자(그 물체 뒤를 못 본 곳)는 그대로 둔다 - 물체를 치워도 거기를 본 것은 아니다."""
+        if self.state is None:
+            self.finalize()
+        view = self.state                               # 바닥층까지 전부 (모델 채움은 z 0 부터 들어 있다)
+        sel = view[:, mask]
+        n = int(((sel == OCC) | (sel == PRIOR) | (sel == UNKNOWN)).sum())
+        sel[sel != FLOOR] = FREE
+        view[:, mask] = sel
+        self.weak_mask[:, mask] = False
+        self.prior[:, mask] = 0
+        self.log.append("물체 비움 %s: 열 %d, 셀 %d → 빈 곳" % (tag, int(mask.sum()), n))
+        return n
+
+    def add_cylinder(self, X, Y, r, h, tag=""):
+        """매트 (X, Y) 에 반지름 r, 높이 h 의 원기둥을 모델 셀(PRIOR)로 넣는다 (잠시 치운 물체의 새 자리). 실측 셀은 그대로 둔다.
+        반환: 그 열 마스크 (ny, nx) - 나중에 remove_columns 로 다시 비우거나 자기 자리 제외(exclude_mask)로 쓴다."""
+        if self.state is None:
+            self.finalize()
+        xs, ys = self.centers_xy()
+        Xg, Yg = np.meshgrid(xs, ys)
+        m = (Xg - X) ** 2 + (Yg - Y) ** 2 <= r ** 2
+        iz0 = max(0, int(math.floor((0.0 - self.z0) / self.cell)))
+        iz1 = min(self.nz, int(math.ceil((h - self.z0) / self.cell)))
+        if iz1 > iz0 and m.any():
+            view = self.state[iz0:iz1]
+            sel = view[:, m]
+            sel[(sel != OCC) & (sel != FLOOR)] = PRIOR
+            view[:, m] = sel
+            pv = self.prior[iz0:iz1]
+            pv[:, m] = 1
+        self.log.append("물체 채움 %s: 원기둥 r %.0f h %.0f at (%.0f, %.0f) → 열 %d" % (tag, r, h, X, Y, int(m.sum())))
+        return m
+
     def sweep(self, track_xy, radius, z_lo, z_hi, exclude=None, exclude_mask=None):
         """경로를 따라 반지름 radius, 높이 z_lo~z_hi 의 원기둥이 쓸고 지나는 셀의 상태 수와 그 안 장애물·미관측의 윗면 최대.
         exclude·exclude_mask: footprint 와 같다 (든 물체 자신의 자리를 뺀다)."""

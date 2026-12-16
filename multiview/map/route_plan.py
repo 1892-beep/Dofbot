@@ -44,6 +44,7 @@ W_WEAK = 0.2            # 점수: 팔 스캔만 찍은 셀 하나 = 0.2 s (임�
 W_SHADOW = 0.005        # 점수: 그림자 셀 하나 = 0.005 s (임시값, 1000 셀 = 5 s)
 SAMPLES = 4             # 동시 이동 궤적 표본 수 (경유점 사이)
 LINK_RAISE = 20.0       # 링크만 닿을 때 이동 높이를 올려 다시 보는 간격 mm
+FLOOR_SKIP_MM = 10.0    # 쓸기에서 이 높이 아래 셀은 보지 않는다 (바닥 점 잡음·모델의 바닥층; stereo_bridge obstacle_mm 과 같음). 매트에 내려놓는 길(task_plan)에서만 영향
 
 
 # ------------------------------------------------------------ 길 후보
@@ -91,7 +92,7 @@ def sweep_cells(vm, pts_base, radius, z_off_bottom, h, exclude, exclude_mask=Non
         X, Y = base_to_mat(x, y)
         m = vm.footprint([(X, Y)], radius, exclude, exclude_mask)
         zb, zt = z - z_off_bottom - 5.0, z - z_off_bottom + h
-        iz0 = max(0, int(math.floor((zb - vm.z0) / vm.cell)))
+        iz0 = max(int(math.ceil((FLOOR_SKIP_MM - vm.z0) / vm.cell)), int(math.floor((zb - vm.z0) / vm.cell)))
         iz1 = min(vm.nz, int(math.ceil((zt - vm.z0) / vm.cell)))
         if iz1 > iz0:
             swept[iz0:iz1][:, m] = True
@@ -183,18 +184,21 @@ def traj(P, sols, n=SAMPLES):
 
 
 # ------------------------------------------------------------ 계획
-def plan_item(vm, P, me, cfg, scene, log=print):
+def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None, place_label="상자 안으로"):
+    """물체 me 를 dst(로봇 좌표, 기본 spec 의 상자)로 옮기는 길. z_drop: 내려놓는 쥐는 면 높이(기본 spec drop). scene 이 None 이면
+    태블릿 밑점(scene.objects)을 자기 자리 제외에 쓰지 않는다 (치워 둔 자리에서 다시 집을 때: task_plan)."""
     spec = me["spec"]
     k = carry_check.GP.settings(cfg, "carry", carry_check.GP.CARRY)
     radii = k.get("radii_mm", [165, 190, 215, 240, 265, 290])
     start = (float(me["gp"][0]), float(me["gp"][1]))
-    dst = tuple(spec.get("target_xy") or P.BOX[spec["box"]])
-    roll, z_g, z_d = float(spec["roll"]), float(spec["z"]), float(spec["drop"])
+    dst = tuple(dst) if dst is not None else tuple(spec.get("target_xy") or P.BOX[spec["box"]])
+    roll, z_g = float(spec["roll"]), float(spec["z"])
+    z_d = float(z_drop) if z_drop is not None else float(spec["drop"])
     r_me = SB.object_radius(me)
     rad = r_me + carry_check.SWEEP_MARGIN
     gpm = base_to_mat(start[0], start[1])
     exclude = [((me["mat"][0], me["mat"][1]), r_me + carry_check.SKIP_START), ((gpm[0], gpm[1]), r_me + carry_check.SKIP_START)]
-    obj = next((o for o in scene.objects if o.get("id") == me["id"] and o.get("base_xy")), None)
+    obj = next((o for o in scene.objects if o.get("id") == me["id"] and o.get("base_xy")), None) if scene is not None else None
     if obj:
         exclude.append(((obj["base_xy"][0], obj["base_xy"][1]), r_me + carry_check.SKIP_START))
     self_mask = me.get("_self_mask")
@@ -228,9 +232,9 @@ def plan_item(vm, P, me, cfg, scene, log=print):
             legs = [("들어올리기", (start[0], start[1], z_g), (start[0], start[1], float(h)))]
             prev = start
             for i, v in enumerate(via[1:], 1):
-                legs.append(("상자 위로 (%s %d/%d)" % (name, i, len(via) - 1), (prev[0], prev[1], float(h)), (v[0], v[1], float(h))))
+                legs.append(("옮기기 (%s %d/%d)" % (name, i, len(via) - 1), (prev[0], prev[1], float(h)), (v[0], v[1], float(h))))
                 prev = v
-            legs.append(("상자 안으로", (dst[0], dst[1], float(h)), (dst[0], dst[1], z_d)))
+            legs.append((place_label, (dst[0], dst[1], float(h)), (dst[0], dst[1], z_d)))
             try:
                 steps = solve(P, legs, roll, int(spec["close"]))
             except RuntimeError as e:
