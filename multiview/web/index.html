@@ -100,6 +100,12 @@ tr.fr td{padding-top:0}
       <label for="psize">점 크기 <input type="range" id="psize" min="1" max="6" step="0.5" value="2.5"></label>
       <label for="floor"><input type="checkbox" id="floor"> 바닥 숨기기 (6 mm 아래)</label>
       <label for="labels"><input type="checkbox" id="labels" checked> 치수 표시</label>
+      <label for="showK"><input type="checkbox" id="showK" checked> 맵 셀</label>
+      <label for="showP"><input type="checkbox" id="showP" checked> 들고 가는 길</label>
+      <div class="seg" role="group" aria-label="내려받기">
+        <button type="button" id="dl">이 장면 파일 내려받기</button>
+        <button type="button" id="dlall">팔 스캔 장면 7개 내려받기</button>
+      </div>
     </div>
     <div class="box" id="box">
       <canvas id="gl"></canvas><canvas id="ov"></canvas>
@@ -113,6 +119,12 @@ tr.fr td{padding-top:0}
       <span style="--k:var(--model)">맞춘 품목 모델</span>
       <span style="--k:var(--cam)">태블릿 카메라</span>
       <span style="--k:var(--marker)">매트 마커 (굵은 것은 태블릿이 본 마커)</span>
+      <span style="--k:#eb5a28">맵: 실측 장애물 셀</span>
+      <span style="--k:#be46d2">맵: 모델로 채운 셀</span>
+      <span style="--k:#788491">맵: 그림자(미관측) 셀</span>
+      <span style="--k:#3ca05a">길: 통과</span>
+      <span style="--k:#e69628">길: 그림자 통과</span>
+      <span style="--k:#dc3232">길: 충돌</span>
     </div>
     <p class="hint">끌어서 회전, 휠·두 손가락으로 확대, Shift+끌기 또는 오른쪽 단추로 이동. 좌표는 매트 기준 mm (원점 로봇 베이스, X 오른쪽, Y 정면, Z 위). 눈금 간격 50 mm.</p>
   </div>
@@ -124,10 +136,13 @@ tr.fr td{padding-top:0}
       <p>"사진 색"에서는 맞춘 모델의 표면에 태블릿 사진과 팔 스캔 사진의 색을 입혀 보여 줍니다. 어느 카메라에도 안 보인 면은 회색입니다. 점군을 끄고 모델만 켜면 입힌 모습이 잘 보입니다.</p>
       <p>"맞춘 모델"은 품목마다 정해진 도형(상자·원기둥·공)을 태블릿 윤곽과 팔 점군에 맞춘 것입니다. 깊이를 잰 것이 아니라 품목 모양을 아는 것으로 뒷면까지 채운 형상입니다.</p>
       <p>이름에 세움 보정이 붙은 장면은 물체 면을 품목 모양대로 세운 것입니다. 같은 시점에서 원본과 번갈아 골라 비교할 수 있습니다.</p>
+      <p>이름에 "3D 맵"이 붙은 장면은 점군을 5 mm 격자에 넣어 셀마다 실측 장애물·모델로 채움·빈 곳·그림자(어느 카메라도 못 본 곳)로 가른 것입니다. 물체 뒤(팔 쪽)의 회색이 그림자입니다. 선은 기존 계획기가 낸 들고 가는 길을 든 물체의 바닥 높이에 그린 것이고, 색은 맵으로 쓸어 본 판정입니다.</p>
       <p class="note" id="scnote"></p></div>
     <div class="card"><h2>촬영 조건</h2><dl class="kv" id="meta"></dl></div>
     <div class="card"><h2>물체별 측정</h2><div class="tw"><table id="objs"></table></div>
       <p class="note">높이는 깊이 점 / 윤곽 두 방식, 폭은 윤곽의 아래·가운데·위. 괄호는 품목의 기준 치수.</p></div>
+    <div class="card" id="carrycard" hidden><h2>들고 가는 길 검사 (3D 맵)</h2><div class="tw"><table id="carry"></table></div>
+      <p class="note">계획 높이는 기존 계획기(grip_plan.plan_carry)의 이동 높이(쥐는 면 가운데). 쓸기는 든 물체의 원기둥(반지름 + 15 mm)이 지나는 셀 수. 필요 높이는 발자국 안 장애물 꼭대기 + 15 mm + 쥐는 높이로, "보수"는 그림자도 장애물로 친 값.</p></div>
     <div class="card"><h2>원본 사진</h2><div class="photos" id="photos"></div></div>
   </div>
 </div>
@@ -137,6 +152,7 @@ tr.fr td{padding-top:0}
 const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const rgbOf = n => { const c = document.createElement("canvas").getContext("2d"); c.fillStyle = css(n); const h = c.fillStyle; return [1,3,5].map(i => parseInt(h.substr(i,2),16)); };
+const VERDICT = { "통과": [60,160,90], "그림자 통과": [230,150,40], "충돌": [220,50,50] };
 const NAMES = { vita500:"비타500", paper_cup:"종이컵", wood_cube:"원목 큐브", battery:"건전지", eraser:"지우개", pingpong_ball:"탁구공", ref_tower:"기준 탑(큐브 4단)" };
 const gl = $("gl").getContext("webgl", { antialias:true }), ov = $("ov"), o2 = ov.getContext("2d"), box = $("box");
 let S = null, nPts = 0, nLine = 0, nLineA = 0, cache = {}, INDEX = [];
@@ -145,7 +161,7 @@ let cam = { az:0, el:0.5, dist:620, t:[0,225,30] }, colorMode = 0;
 function b64(s, T){ const bin = atob(s), u = new Uint8Array(bin.length); for (let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return new T(u.buffer); }
 
 // ---------- WebGL
-let prog, bufP, bufC, bufLP, bufLC, bufAP, bufAC, bufMP, bufMC, nArm = 0, nMod = 0, loc = {};
+let prog, bufP, bufC, bufLP, bufLC, bufAP, bufAC, bufMP, bufMC, bufKP, bufKC, nArm = 0, nMod = 0, nMap = 0, loc = {};
 function initGL(){
   if (!gl) { $("msg").textContent = "이 브라우저는 WebGL 을 쓸 수 없어 점군을 그릴 수 없습니다."; return false; }
   const vs = "attribute vec3 p;attribute vec3 c;uniform mat4 m;uniform float ps,cut,mode;uniform vec3 tint;varying vec3 v;" +
@@ -160,7 +176,7 @@ function initGL(){
   ["m","ps","cut","mode","tint"].forEach(k => loc[k] = gl.getUniformLocation(prog, k));
   loc.p = gl.getAttribLocation(prog, "p"); loc.c = gl.getAttribLocation(prog, "c");
   gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.c);
-  bufP = gl.createBuffer(); bufC = gl.createBuffer(); bufLP = gl.createBuffer(); bufLC = gl.createBuffer(); bufAP = gl.createBuffer(); bufAC = gl.createBuffer(); bufMP = gl.createBuffer(); bufMC = gl.createBuffer();
+  bufP = gl.createBuffer(); bufC = gl.createBuffer(); bufLP = gl.createBuffer(); bufLC = gl.createBuffer(); bufAP = gl.createBuffer(); bufAC = gl.createBuffer(); bufMP = gl.createBuffer(); bufMC = gl.createBuffer(); bufKP = gl.createBuffer(); bufKC = gl.createBuffer();
   gl.enable(gl.DEPTH_TEST);
   return true;
 }
@@ -194,6 +210,10 @@ function buildLines(){
   (S.detections || []).forEach(d => { if (!d.mat) return; const pts = []; for (let i=0;i<24;i++) pts.push([d.mat[0]+14*Math.cos(i/24*6.283), d.mat[1]+14*Math.sin(i/24*6.283), .8]);
     loop(pts, col.det); L([d.mat[0]-6,d.mat[1],.8],[d.mat[0]+6,d.mat[1],.8],col.det); L([d.mat[0],d.mat[1]-6,.8],[d.mat[0],d.mat[1]+6,.8],col.det); });
   if (S.cam) { const c0 = S.cam.center, k = S.cam.corners; loop(k, col.cam); k.forEach(p => L(c0, p, col.cam)); L(c0, [c0[0],c0[1],0], col.cam); }
+  if ($("showP").checked) (S.carry || []).forEach(r => { const c = VERDICT[r.verdict] || VERDICT["통과"], z = r.z_bottom, t = r.track_mat || [];
+    for (let i = 1; i < t.length; i++) L([t[i-1][0], t[i-1][1], z], [t[i][0], t[i][1], z], c);
+    if (t.length) { L([t[0][0], t[0][1], 0], [t[0][0], t[0][1], z], c); for (let i = 0; i < 12; i++) { const a = i/12*6.283, b = (i+1)/12*6.283;
+      L([t[0][0] + r.r*Math.cos(a), t[0][1] + r.r*Math.sin(a), z], [t[0][0] + r.r*Math.cos(b), t[0][1] + r.r*Math.sin(b), z], c); } } });
   nLine = P.length / 3;
   gl.bindBuffer(gl.ARRAY_BUFFER, bufLP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW);
   gl.bindBuffer(gl.ARRAY_BUFFER, bufLC); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(C), gl.STATIC_DRAW);
@@ -211,6 +231,8 @@ function draw(){
   const tint = n => { const c = rgbOf(n); gl.uniform3f(loc.tint, c[0]/255, c[1]/255, c[2]/255); };
   if (nArm && $("showA").checked) { bind(bufAP, bufAC); tint("--srcA"); gl.drawArrays(gl.POINTS, 0, nArm); }
   if (nPts && $("showT").checked) { bind(bufP, bufC); tint("--srcT"); gl.drawArrays(gl.POINTS, 0, nPts); }
+  if (nMap && $("showK").checked) { bind(bufKP, bufKC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6);
+    gl.uniform1f(loc.ps, Math.max(2, 0.9 * ((S.map && S.map.cell) || 5) * ov.height / (2 * Math.tan(0.35) * cam.dist))); gl.drawArrays(gl.POINTS, 0, nMap); }
   if (nMod && $("showM").checked) { bind(bufMP, bufMC); tint("--model"); const skin = S.cloud_model && S.cloud_model.rgb && colorMode === 0;
     gl.uniform1f(loc.mode, skin ? 0 : 2); gl.uniform1f(loc.cut, -1e6);
     gl.uniform1f(loc.ps, Math.max(1, (skin ? Math.max(2.2, +$("psize").value) : 1.6) * dpr * 620 / cam.dist)); gl.drawArrays(gl.POINTS, 0, nMod); }
@@ -226,6 +248,8 @@ function draw(){
   if (S.cam) text(screen(M, S.cam.center[0], S.cam.center[1], S.cam.center[2]+18), "태블릿", camc, true);
   if ($("labels").checked && !S.objects.length) (S.detections || []).forEach(d => { if (d.mat) text(screen(M, d.mat[0], d.mat[1], (d.h || 30) + 14), (NAMES[d.cls] || d.cls) + (d.h ? " · 높이 " + Math.round(d.h) : ""), fg, true); });
   text(screen(M, 0, -6, 0), "로봇 베이스 (0, 0)", muted);
+  if ($("labels").checked && $("showP").checked) (S.carry || []).forEach(r => { const t = r.track_mat || []; if (t.length < 3) return; const k = Math.floor(t.length * 0.35);
+    text(screen(M, t[k][0], t[k][1], r.z_bottom + 8), (NAMES[r.cls] || r.cls) + " → " + (r.box === "left" ? "왼쪽" : "오른쪽") + " · " + r.verdict + " · 높이 " + Math.round(r.safe_plan), "rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")", true); });
   if ($("labels").checked) S.objects.forEach(o => {
     const name = NAMES[o.cls] || (o.id || "").replace(/^unassigned_\d+$/, "검출에 없는 덩어리");
     if (!o.base_xy) { if (o.det_xy) text(screen(M, o.det_xy[0], o.det_xy[1], 30), name + " · 가려 못 잼", warn, true); return; }
@@ -245,6 +269,7 @@ function fillPanel(entry){
   $("meta").innerHTML = tab.concat(A ? [["팔 스캔 점", A.points.toLocaleString() + " (표시 " + A.shown.toLocaleString() + ", 바닥 위 10 mm 넘는 점 " + A.above_10mm.toLocaleString() + ")"],
     ["팔 점군 처리", A.smooth ? "깊이 모델 + 스테레오 눈금 (매끈하게)" : "스테레오 원본"], ["팔 스캔", (A.time || "") + " · 1번 중심 " + (A.centers || []).join(", ") + "° · 쌍마다 ±" + Math.abs((A.yaw || [0])[0]) + "°"]] : [["팔 스캔 점", "없음"]]).concat([
     ["모델에 입힌 사진", S.skin ? Object.entries(S.skin.from).map(([k, v]) => (k === "tablet" ? "태블릿" : "팔 " + k.slice(4) + "°") + " " + Math.round(v / S.skin.points * 100) + " %").join(", ") + ", 안 보임 " + Math.round(S.skin.unseen / S.skin.points * 100) + " %" : "없음"],
+    ["3D 맵", S.map ? "셀 " + S.map.cell + " mm · 실측 장애물 " + S.map.counts["실측 장애물"] + ", 모델 채움 " + S.map.counts["모델로 채움"] + ", 빈 곳 " + S.map.counts["빈 곳"] + ", 미관측 " + S.map.counts["미관측"] + " 셀 · 장애물 열 " + S.map.obstacle_cols_10mm + ", 그림자 열 " + S.map.shadow_cols + " (점군 " + S.map.sources.cloud + ", 모델 " + S.map.sources.models + ")" : "없음"],
     ["팔 카메라 검출", m.arm_detections + "개"], ["세움 보정", S.upright ? (S.upright.mode === "arm" ? "팔 카메라 검출 자리에 맞춤" : "밑점 위로 품목 모양대로 세움") : "없음 (원본)"], ["경계 필터", m.edge == null ? "-" : (m.edge*100).toFixed(0) + " %"]])
     .map(([k, v]) => "<dt>" + k + "</dt><dd>" + v + "</dd>").join("");
   const UP = {}; ((S.upright || {}).objects || []).forEach(u => UP[u.id] = u);
@@ -258,6 +283,13 @@ function fillPanel(entry){
     return '<tr' + (fl ? ' class="hf"' : '') + '><td>' + name + "<br><small>" + (o.id || "") + '</small></td><td class=num>' + f(o.base_xy[0]) + ", " + f(o.base_xy[1]) + "</td><td class=num>" + f(o.height_depth_mm) + " / " + f(o.height_outline_mm) +
       (e.height_mm != null ? "<br><small>(" + f(e.height_mm) + ")</small>" : "") + "</td><td class=num>" + f(w.low) + "·" + f(w.mid) + "·" + f(w.top) + (e.width_low_mm != null ? "<br><small>(아래 " + f(e.width_low_mm) + ")</small>" : "") + "</td></tr>" + flags; });
   $("objs").innerHTML = "<tr><th>물체</th><th>밑점 X, Y</th><th>높이 mm</th><th>폭 mm</th></tr>" + (rows.join("") || "<tr><td colspan=4>물체 없음</td></tr>");
+  const cr = S.carry || [];
+  $("carrycard").hidden = !cr.length;
+  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th></tr>" + cr.map(r =>
+    "<tr><td>" + (NAMES[r.cls] || r.cls) + "<br><small>" + r.id + "</small></td><td>" + (r.box === "left" ? "왼쪽" : "오른쪽") + "</td><td class=num>" + r.h + (r.h_class != null && Math.abs(r.h - r.h_class) > 5 ? "<br><small>(상수 " + r.h_class + ")</small>" : "") +
+    "</td><td class=num>" + r.safe_plan + (r.safe_plan !== r.safe_spec ? "<br><small>(물체값 " + r.safe_spec + ")</small>" : "") + "</td><td class=num>" + r.sweep.occ + " · " + r.sweep.prior + " · " + r.sweep.unknown +
+    "</td><td class=num>" + r.need_voxel + " / " + r.need_conservative + (r.reachable_at_need ? "" : "<br><small>보수 높이에 닿지 않음</small>") + "</td><td><span style=\"color:rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")\">" + r.verdict + "</span>" +
+    (r.sweep.hits && r.sweep.hits.length ? "<br><small>걸린 자리 (" + r.sweep.hits[0][0] + ", " + r.sweep.hits[0][1] + ") 높이 " + r.sweep.hits[0][2] + "</small>" : "") + "</td></tr>").join("");
   $("photos").innerHTML = [["tablet","태블릿 사진"],["arm","팔 카메라 사진"]].filter(([k]) => S.photos && S.photos[k])
     .map(([k, t]) => '<figure><img src="' + S.photos[k] + '" alt="' + t + '"><figcaption>' + t + "</figcaption></figure>").join("") || '<p class="note">사진 없음</p>';
 }
@@ -267,7 +299,7 @@ function show(entry){
   const load = (c, bp, bc) => { if (!c) return 0; const q = b64(c.xyz, Int16Array), f = new Float32Array(q.length); for (let i=0;i<q.length;i++) f[i] = q[i]*c.scale;
     gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.bufferData(gl.ARRAY_BUFFER, f, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.bufferData(gl.ARRAY_BUFFER, c.rgb ? b64(c.rgb, Uint8Array) : new Uint8Array(q.length), gl.STATIC_DRAW); return c.n; };
-  const use = sc => { S = sc; nPts = load(sc.cloud, bufP, bufC); nArm = load(sc.cloud_arm, bufAP, bufAC); nMod = load(sc.cloud_model, bufMP, bufMC);
+  const use = sc => { S = sc; nPts = load(sc.cloud, bufP, bufC); nArm = load(sc.cloud_arm, bufAP, bufAC); nMod = load(sc.cloud_model, bufMP, bufMC); nMap = load(sc.cloud_map, bufKP, bufKC);
     buildLines(); fillPanel(entry); $("msg").hidden = true; draw(); };
   if (cache[entry.key]) return use(cache[entry.key]);
   fetch("data/" + entry.file).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(sc => { cache[entry.key] = sc; if ($("scene").value === entry.key) use(sc); })
@@ -279,8 +311,20 @@ const VIEWS = { arm:[0,0.5,620,[0,225,30]], tablet:[Math.PI,0.32,560,[0,225,40]]
 function setView(k){ const v = VIEWS[k]; cam = { az:v[0], el:v[1], dist:v[2], t:v[3].slice() }; [...$("views").children].forEach(b => b.setAttribute("aria-pressed", b.dataset.v === k)); draw(); }
 $("views").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setView(b.dataset.v); });
 $("colors").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; colorMode = +b.dataset.c; [...$("colors").children].forEach(x => x.setAttribute("aria-pressed", x === b)); draw(); });
-["psize","floor","labels","showT","showA","showM"].forEach(id => $(id).addEventListener("input", draw));
+["psize","floor","labels","showT","showA","showM","showK"].forEach(id => $(id).addEventListener("input", draw));
+$("showP").addEventListener("input", () => { if (S) { buildLines(); draw(); } });
 $("scene").addEventListener("change", () => show(INDEX.find(e => e.key === $("scene").value)));
+// 장면 파일 내려받기: 아티팩트의 downloads 기능을 쓴다 (소유자 보기에서만 동작, 없으면 단추를 숨긴다)
+let DL = null;
+const note = s => { $("msg").hidden = false; $("msg").textContent = s; };
+const dlFile = async f => { const r = await fetch("data/" + f); if (!r.ok) throw new Error("HTTP " + r.status); const b = await r.blob(); return DL.save({ filename: f, data: b }); };
+$("dl").addEventListener("click", async () => { const e = INDEX.find(e => e.key === $("scene").value); if (!e || !DL) return;
+  try { await dlFile(e.file); note(e.file + " 저장함"); } catch (err) { note("내려받기 실패 (" + e.file + ", " + (err.code || err.message) + ")"); } });
+$("dlall").addEventListener("click", async () => { if (!DL) return; const list = INDEX.filter(e => e.key.indexOf("scan_") === 0); let n = 0;
+  for (const e of list) { note("내려받는 중 " + (n + 1) + " / " + list.length + ": " + e.file); try { await dlFile(e.file); n++; } catch (err) { if (err && err.code === "declined") break; } }
+  note("팔 스캔 장면 " + n + " / " + list.length + "개 저장함"); });
+$("dl").hidden = $("dlall").hidden = true;
+if (window.claude && window.claude.use) window.claude.use("downloads").then(d => { if (d) { DL = d; $("dl").hidden = $("dlall").hidden = false; } });
 const ptr = new Map(); let pinch = 0;
 const cvs = $("gl");
 cvs.addEventListener("contextmenu", e => e.preventDefault());

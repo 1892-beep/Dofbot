@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-16
+
+- 추가: `multiview/map/` — 저장된 장면 파일만으로 팔 이동용 3D 점유 복셀 맵을 만든다(`scene_io.py`, `voxel_map.py`, `build_map.py`). 셀을 실측 장애물·모델 채움·빈 곳·바닥·미관측(그림자)으로 가르고 `motion_stereo.HeightMap` 꼴 높이 맵(실측·보수 두 가지)을 낸다. 하드웨어 없음.
+- 추가: `multiview/map/carry_check.py` — 맵 높이로 `stereo_bridge.apply_heights` → `grip_plan.plan_carry`(수정 없이 import) 경로를 맵에서 쓸어 통과·그림자 통과·충돌 판정과 필요 높이. `multiview/map/map_scene.py` — 뷰어용 3D 맵 장면 생성(점군은 원본 장면, 모델은 보정 장면).
+- 변경: `multiview/web/index.html` — 맵 셀·들고 가는 길 표시, 경로 검사 표, 장면 파일 내려받기 단추(아티팩트 downloads 기능).
+- 측정: 04:27 장면(태블릿 점군만) 실측 장애물 436열·그림자 1664열, 들고 가는 길 5개 중 그림자 통과 3·충돌 0. 세움 보정 장면의 점군은 병 앞에 가짜 조각(472점)을 남겨 맵에 쓰지 않는다. 팔 스캔 장면(7개)은 아직 받지 못해 팔 점군 경로는 미시험.
+
 ## 2026-12-08
 - 추가: `vla_agent/voice_bridge.ps1` -Engine auto|winrt|winh. winrt: Windows 음성 인식 API(WinRT SpeechRecognizer, ko-KR 받아쓰기 주제)로 패널 없이 노트북이 직접 듣고 결과를 바로 보낸다(별도 runspace, 창이 멈추지 않음). 초기화가 안 되면(온라인 음성 인식·마이크 접근 꺼짐 등) Win+H 방식으로 넘어간다. 실물: Win+H 패널이 열려도 받아쓴 글이 입력칸에 들어오지 않아(15:45, 요청 수신은 정상) 패널에 의존하지 않는 길을 둠. 노트북 쪽 미시험.
 - 수정(버그): `vla_agent/voice_bridge.ps1` 시작 때 Add-Type 컴파일 오류("'Key': 멤버 이름은 바깥쪽 형식과 같을 수 없습니다")로 창이 뜨지 않았다. 클래스 `DofbotWin.Key` 안의 메서드 `Key` 를 `Tap` 으로 바꿈. 노트북 쪽 미시험.

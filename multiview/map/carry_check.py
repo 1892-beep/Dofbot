@@ -1,0 +1,150 @@
+# -*- coding: utf-8 -*-
+"""복셀 맵으로 '들고 가는 길' 계획을 세우고 검증한다 (2026-12-16, 하드웨어 없음).
+
+    python3 carry_check.py <scene.json> [--out 폴더] [--json 결과.json]
+
+흐름
+ 1. build_map.build 로 장면의 복셀 맵을 만든다.
+ 2. 팔 카메라 검출 → sort_core 와 같은 물체 항목(items)을 만들고, 맵의 높이 맵으로 stereo_bridge.apply_heights 를 돌린다
+    (검출 물체의 높이를 실측·모델 값으로 덮어쓰고, 검출에 없는 장애물 덩어리를 items 에 더한다). 상자 벽도 넣는다.
+ 3. 물체마다 grip_plan.plan_carry 로 경유점과 이동 높이를 받는다 (대회용 코드 그대로 import, 수정 없음).
+ 4. 그 경로를 복셀 맵에서 쓸어 본다: 든 물체의 원기둥(반지름 + 여유)이 지나는 셀 중 실측/모델 장애물(충돌)과 미관측(위험) 셀 수,
+    발자국 안 장애물 꼭대기로 다시 계산한 필요 높이(실측 기준·미관측 포함 보수 기준).
+팔·카메라를 쓰지 않는다. vla_agent·l2_sort_v2·calib 는 import 만 한다.
+"""
+from __future__ import print_function
+import argparse
+import json
+import math
+import os
+import sys
+import types
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+for p in ("l2_sort_v2", "calib/homography", "vla_agent", "final_20261119_82tlth", "servo_ui", "motion_stereo", "calib", "dataset_v2", "multiview/laptop"):
+    sys.path.insert(0, os.path.join(ROOT, p))
+os.environ.setdefault("DOFBOT_CALIB_DIR", os.path.join(ROOT, "calib"))
+for m in ("tensorrt", "pycuda", "pycuda.driver", "pycuda.autoinit", "Arm_Lib"):   # 하드웨어·추론 라이브러리는 빈 모듈로 가린다
+    sys.modules.setdefault(m, types.ModuleType(m))
+
+from scene_io import Scene                    # noqa: E402
+from voxel_map import OCC, PRIOR, UNKNOWN     # noqa: E402
+import build_map                              # noqa: E402
+import sort_core as C                         # noqa: E402
+import stereo_bridge as SB                    # noqa: E402
+import grip_plan as GP                        # noqa: E402
+from calib_bridge import mat_to_base, base_to_mat   # noqa: E402
+
+SWEEP_MARGIN = 15.0       # 든 물체 반지름에 더하는 여유 mm (grip_plan clearance.margin_mm 과 같은 값)
+SKIP_START = 8.0          # 시작점 둘레 (물체 반지름 + 이만큼) 는 자기 자신이라 쓸기에서 뺀다
+MAP_CFG = {"stereo": {"object_r_mm": 50}}
+
+
+def load_cfg():
+    with open(os.path.join(ROOT, "vla_agent", "agent_config.json"), "r") as f:
+        cfg = json.load(f)
+    cfg.setdefault("clearance", {"track_mm": 60, "margin_mm": 15})
+    # 2안 전용 덮어쓰기 (agent_config.json 은 고치지 않는다): 검출 중심에서 이 거리 안의 장애물 셀은 그 물체로 본다.
+    # 기본 30 은 종이컵(윗지름 72)·병 뚜껑의 바깥 셀을 "미검출 장애물" 로 떼어 놓는다 → 50 (품목 간격은 그보다 넓다).
+    cfg["stereo"] = dict(cfg.get("stereo") or {}, **MAP_CFG["stereo"])
+    return cfg
+
+
+def make_items(scene, P):
+    items = []
+    for d in scene.detections:
+        cls = d.get("cls")
+        if cls not in P.OBJ or d.get("mat") is None:
+            continue
+        spec = dict(P.OBJ[cls])
+        X, Y = float(d["mat"][0]), float(d["mat"][1])
+        x, y = mat_to_base(X, Y)
+        gp = P.grasp_point(x, y, spec)
+        items.append(dict(id=d.get("id"), cls=cls, base=cls, score=1.0, box=None, status="ok", guessed=False, cap_unknown=False, cap=None,
+                          xy=(x, y), mat=(X, Y), gp=(gp[0], gp[1]) if gp else (x, y), gp_note=(gp[2] if gp else "집는 점 없음(중심 사용)"),
+                          dest=spec["box"], ok=True, note="", cost=None, spec=spec, h=float(d.get("h") or spec["h"]), lying=False))
+    return items
+
+
+def track_of(start, via, dst):
+    pts = []
+    chain = [start] + list(via) + [dst]
+    for p0, p1 in zip(chain[:-1], chain[1:]):
+        seg = C._track(p0, p1)
+        pts += seg if not pts else seg[1:]
+    return pts
+
+
+def check_scene(scene, vm=None, cfg=None, log=print):
+    cfg = cfg or load_cfg()
+    P = C.load_pick()
+    if vm is None:
+        vm = build_map.build(scene, log=lambda s: None)
+    hm = vm.to_height_map()
+    hm_cons = vm.to_height_map(conservative=True)
+    items = make_items(scene, P)
+    n_obs = SB.apply_heights(items, hm, cfg, log=log)
+    walls = SB.wall_items(cfg)
+    log("물체 %d개 (검출), 미검출 장애물 %d개, 상자 벽 점 %d개" % (len([i for i in items if i.get("spec")]), n_obs, len(walls)))
+    rows = []
+    for me in [i for i in items if i.get("spec")]:
+        spec = me["spec"]
+        others = [o for o in items if o is not me] + walls
+        via, safe, route = GP.plan_carry(me, items + walls, cfg)
+        dst = tuple(spec.get("target_xy") or P.BOX[spec["box"]])
+        start = (me["gp"][0], me["gp"][1])
+        track_base = track_of(start, via, dst)
+        track_mat = [base_to_mat(x, y) for x, y in track_base]
+        r_me = SB.object_radius(me)
+        far = track_mat[1:]                               # 첫 점(집는 자리에서 수직으로 드는 구간)은 뺀다
+        # 자기 자신의 셀은 장애물이 아니다: 팔 카메라 검출 중심과 태블릿이 잰 밑점(있으면) 둘레를 뺀다 (둘은 2~20 mm 어긋날 수 있다)
+        self_zone = [((me["mat"][0], me["mat"][1]), r_me + SKIP_START)]
+        obj = next((o for o in scene.objects if o.get("id") == me["id"] and o.get("base_xy")), None)
+        if obj:
+            self_zone.append(((obj["base_xy"][0], obj["base_xy"][1]), r_me + SKIP_START))
+        z_bot = float(safe) - float(spec["z"])          # 든 물체 바닥 높이 (쥐는 면 가운데 z 에서 spec z 만큼 아래)
+        z_top = z_bot + float(me["h"])
+        sw = vm.sweep(far, r_me + SWEEP_MARGIN, z_bot - 5.0, z_top, exclude=self_zone)
+        need_vox = (sw["top_solid"] or 0.0) + SWEEP_MARGIN + float(spec["z"])
+        m = vm.footprint(far, r_me + SWEEP_MARGIN, exclude=self_zone)
+        hc = hm_cons.height[m]
+        hc = hc[np.isfinite(hc)]
+        top_cons = float(hc.max()) if hc.size else 0.0
+        need_cons = top_cons + SWEEP_MARGIN + float(spec["z"])
+        reach = P.reachable(dst[0], dst[1], max(safe, need_cons), max(safe, need_cons), float(spec["roll"]))
+        verdict = "충돌" if (sw["occ"] + sw["prior"]) > 0 else ("그림자 통과" if sw["unknown"] > 0 else "통과")
+        row = dict(id=me["id"], cls=me["cls"], ko=C.KO.get(me["cls"], me["cls"]), mat=[round(v, 1) for v in me["mat"]],
+                   h=round(float(me["h"]), 1), h_measured=me.get("h_measured"), h_class=me.get("h_class"), r=r_me, box=spec["box"],
+                   route=route, via_base=[[round(v, 1) for v in p] for p in via], safe_plan=round(float(safe), 1), safe_spec=float(spec["safe"]),
+                   z_bottom=round(z_bot, 1), sweep=sw, need_voxel=round(need_vox, 1), need_conservative=round(need_cons, 1),
+                   reachable_at_need=bool(reach), verdict=verdict,
+                   track_mat=[[round(X, 1), round(Y, 1)] for X, Y in track_mat])
+        rows.append(row)
+        log("  %-8s %-6s 높이 %5.1f  계획 %s  이동 높이 %.0f (물체값 %.0f)  쓸기: 장애물 %d·모델 %d·그림자 %d·시야밖 %d 셀  필요 높이 실측 %.0f / 보수 %.0f  → %s" % (
+            row["ko"], me["id"], me["h"], ("경유 %d" % len(via)) if via else "곧장", safe, spec["safe"], sw["occ"], sw["prior"], sw["unknown"], sw["sky"],
+            need_vox, need_cons, verdict))
+    obstacles = [dict(mat=[round(v, 1) for v in o["mat"]], h=round(float(o["h"]), 1), cells=o.get("cells")) for o in items if o.get("cls") == "obstacle"]
+    return dict(scene=scene.key(), rows=rows, obstacles=obstacles, map=vm.summary())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("scene")
+    ap.add_argument("--json", default=None, help="결과 JSON 저장 경로")
+    a = ap.parse_args()
+    sc = Scene(a.scene)
+    print(sc.summary())
+    vm = build_map.build(sc, log=print)
+    res = check_scene(sc, vm)
+    if a.json:
+        with open(a.json, "w") as f:
+            json.dump(res, f, ensure_ascii=False, indent=1)
+        print("저장:", a.json)
+
+
+if __name__ == "__main__":
+    main()
