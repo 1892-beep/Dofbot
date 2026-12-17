@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17
+
+- 변경: `multiview/README.md` — `map/` 3D 맵·경로·작업 계획기를 대회 이후 개인 시험 항목으로 분리한다고 명시(사용자 결정). `vla_agent` 의 코드·프롬프트·설정은 읽기만 하며, 최근 커밋이 `vla_agent` 파일을 건드리지 않았음을 확인.
+
 ## 2026-12-16
 
 - 추가: `multiview/map/` — 저장된 장면 파일만으로 팔 이동용 3D 점유 복셀 맵을 만든다(`scene_io.py`, `voxel_map.py`, `build_map.py`). 셀을 실측 장애물·모델 채움·빈 곳·바닥·미관측(그림자)으로 가르고 `motion_stereo.HeightMap` 꼴 높이 맵(실측·보수 두 가지)을 낸다. 하드웨어 없음.

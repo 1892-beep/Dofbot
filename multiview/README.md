@@ -4,6 +4,8 @@
 코드는 `tablet/` 의 `tablet_cam.py`(수신·자세), `focus_auto.py`(초점), `calib_tablet.py`(내부 파라미터 보정)와 `laptop/depth_probe.py`(깊이 실험)다(2026-12-08).
 **최종 목표(2026-12-08 사용자 결정): 물체 뒷면 형상 확인.** 나머지는 폴더 구조와 규칙만 정해 두었다.
 
+**위치(2026-12-17 사용자 결정): `map/` 의 3D 맵·경로·작업 계획기는 대회 시연 경로와 무관한 개인 시험 항목이다.** 대회 이후에 진행하며, 1안(`vla_agent`)의 코드·프롬프트·설정은 읽기만 하고 고치지 않는다(2026-12-15 이후 커밋이 건드린 파일은 `multiview/`·`CHANGELOG.md` 뿐). `vla_agent`·`l2_sort_v2` 는 `multiview` 를 import 하지 않으므로 시연 동작에 영향이 없다.
+
 ## 규칙
 
 - `vla_agent`, `l2_sort_v2`, `motion_stereo`, `calib` 의 기존 파일은 import 만 하고 수정하지 않는다.
