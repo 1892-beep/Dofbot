@@ -539,6 +539,32 @@ def self_columns(vm, it):
     return m
 
 
+def static_lumps(vm, items):
+    """물리 시뮬레이션(sim/mj_play.py)용: 집는 물체의 자리가 아닌 실측 장애물 셀을 열마다 이어진 구간으로 [[X, Y, z0, z1], ...] (매트 좌표 mm, 열 가운데).
+    집는 물체는 시뮬레이션에서 움직이는 몸체로 따로 넣으므로 그 자기 자리 열은 뺀다. 팔 스캔만 찍은 셀·모델 채움·관측 자세의 팔 자신·바닥층(10 mm 아래)도 뺀다
+    (기구학 재생 검사의 World 와 같은 기준). 남는 것은 검출에 없는 덩어리와 점군 잡음이다."""
+    xs, ys = vm.centers_xy()
+    X, Y = np.meshgrid(xs, ys)
+    cols = (np.abs(X) < ARM_SELF[0]) & (Y < ARM_SELF[1])
+    for it in items:
+        if it.get("spec"):
+            cols |= self_columns(vm, it)
+    strong = (vm.state == OCC) & ~vm.weak_mask
+    strong[:int(math.ceil((FLOOR_SKIP_MM - vm.z0) / vm.cell))] = False
+    strong[:, cols] = False
+    out = []
+    iy, ix = np.nonzero(strong.any(axis=0))
+    for j, i in zip(iy, ix):
+        ks = np.nonzero(strong[:, j, i])[0]
+        k0 = prev = int(ks[0])
+        for k in list(ks[1:]) + [None]:
+            if k is None or int(k) != prev + 1:
+                out.append([round(float(xs[i]), 1), round(float(ys[j]), 1), round(float(vm.z0 + k0 * vm.cell), 1), round(float(vm.z0 + (prev + 1) * vm.cell), 1)])
+                k0 = None if k is None else int(k)
+            prev = None if k is None else int(k)
+    return out
+
+
 def play_scene(scene, vm, res, plans, grids, tasks=None, cfg=None, log=print):
     """물체마다 {"route": 재생, "grid": 재생, "shape": 도형, "start": 자리, "self_cols": 자기 자리 열 번호, "order": 작업 순서}. 반환 {id: ...}"""
     cfg = cfg or carry_check.load_cfg()

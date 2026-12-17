@@ -1,11 +1,13 @@
 <!-- DOFBOT 실측 치수 모델. multiview/map/arm_model.py 가 calib/homography/dofbot_simple.xml 에서 만든 파일 (직접 고치지 말 것).
-     MuJoCo 에서 불러 보지 못했다 (미시험). 바꾼 것:
+     MuJoCo 3.17.0 에서 불러 확인 (2026-12-18: 끝점·몸체 자리가 arm_model 의 기구학과 0.00 mm 차이). 물리 재생은 multiview/sim/mj_play.py. 실물 미시험.
+     구동기 목표(ctrl)는 라디안이다 (1~5번), 집게는 손가락 하나가 미끄러진 거리 m. 바꾼 것:
        - 어깨 축 높이 107.5 → 117.5 mm (베이스 10.0 mm 올림)
        - link3 자리 82.85 → 83.00 mm
        - link4 자리 82.85 → 83.00 mm
        - 끝점 4번 축에서 193.85 → 189.0 mm, 옆 -7.0 mm
        - 집게 열림 34 → 70 mm (서보6 180° 에서 7.8 mm), 손가락 길이 85.2 mm, 옆 -7.0 mm
        - 4번 관절 범위 -90~90 → -90~137°
+       - 1~5번 구동기 ctrlrange 를 라디안으로 (원본은 도로 적혀 있어 MuJoCo 가 범위 없음처럼 읽는다)
        - left 상자: 중심 (45, 215), 안쪽 140 x 120, 벽 높이 60, 두께 5 mm
        - right 상자: 중심 (45, -215), 안쪽 140 x 120, 벽 높이 60, 두께 5 mm
 -->
@@ -127,11 +129,11 @@
     <joint joint1="finger_l" joint2="finger_r" polycoef="0 1 0 0 0" />
   </equality>
   <actuator>
-    <position ctrlrange="-90 90" joint="joint1" name="a1" />
-    <position ctrlrange="-90 90" joint="joint2" name="a2" />
-    <position ctrlrange="-90 90" joint="joint3" name="a3" />
-    <position ctrlrange="-90 137" joint="joint4" name="a4" />
-    <position ctrlrange="-90 180" joint="joint5" name="a5" />
+    <position ctrlrange="-1.570796 1.570796" joint="joint1" name="a1" />
+    <position ctrlrange="-1.570796 1.570796" joint="joint2" name="a2" />
+    <position ctrlrange="-1.570796 1.570796" joint="joint3" name="a3" />
+    <position ctrlrange="-1.570796 2.391101" joint="joint4" name="a4" />
+    <position ctrlrange="-1.570796 3.141593" joint="joint5" name="a5" />
     <position ctrlrange="0 0.03111" forcerange="-8 8" joint="finger_l" kp="200" kv="5" name="grip" />
   </actuator>
 </mujoco>

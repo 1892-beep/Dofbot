@@ -149,6 +149,7 @@ def make(folder, d, out_dir, log=print):
     scene["park_spots"] = dict((k, list(v)) for k, v in task_plan.park_spots(cfg_).items())
     scene["cells"] = task_plan.cells_cfg(cfg_)
     scene["arm_model"] = arm_model.measured_model(cfg_)
+    scene["sim_static"] = play_plan.static_lumps(vm, res["items"])   # 물리 시뮬레이션(sim/mj_play.py)이 고정 장애물로 넣는 셀 구간
     fname = "scene_%s_map.json" % folder
     with open(os.path.join(out_dir, fname), "w") as f:
         json.dump(scene, f, ensure_ascii=False, separators=(",", ":"))
@@ -177,7 +178,11 @@ def make(folder, d, out_dir, log=print):
     note += ". 작업 계획(모두 옮기기): 단계 %d, 잠시 치우기·되돌리기 %d, 제외 %d, 총 %.0f s" % (t0["n_steps"], t0["n_temp"], len(t0["excluded"]), t0["time_total"])
     if len(tasks) > 1:
         note += " (물체 하나만 옮기는 변형 %d개: %s)" % (len(tasks) - 1, ", ".join("%s 단계 %d·치우기 %d" % (t["name"].split(" (")[0], t["n_steps"], t["n_temp"]) for t in tasks[1:]))
-    return {"key": "%s_map" % folder, "label": None, "time": scene["meta"].get("time", ""), "file": fname, "note": note}
+    ent = {"key": "%s_map" % folder, "label": None, "time": scene["meta"].get("time", ""), "file": fname, "note": note}
+    mj = "scene_%s_mj.json" % folder                    # sim/mj_play.py 가 만든 MuJoCo 재생 파일이 있으면 index 에 남겨 둔다 (맵을 다시 만들면 물리 결과도 다시 돌려야 맞다)
+    if os.path.exists(os.path.join(out_dir, mj)):
+        ent["mj"] = mj
+    return ent
 
 
 def main():

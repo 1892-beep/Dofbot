@@ -112,6 +112,7 @@ i.key{display:inline-block;width:11px;height:11px;border-radius:2px;background:v
 .simres{margin-top:10px;display:grid;gap:8px}
 .sr{font-size:.82rem;border-left:3px solid var(--k);padding-left:10px}
 .sr .sn{color:var(--muted);margin-right:6px}
+.sr .mjh{margin-top:8px} .sr div .lk{margin:0 0 0 2px} td [data-mj]{margin-top:4px}
 .sr small,.simres>small{display:block;color:var(--muted);font-size:.78rem;margin-top:2px}
 .st{display:inline-flex;align-items:center;gap:4px;padding:0 7px;margin:2px 6px 2px 0;border-radius:10px;border:1px solid var(--c);font-size:.78rem;white-space:nowrap}
 .st i{font-style:normal;color:var(--c);font-weight:600}
@@ -164,6 +165,10 @@ details summary{cursor:pointer;font-size:.82rem;color:var(--muted);margin-top:8p
       <div class="seg" id="pk" role="group" aria-label="계획기">
         <button type="button" data-k="route" aria-pressed="false" disabled><i class="key" style="--k:var(--s-route)"></i>후보 길</button>
         <button type="button" data-k="grid" aria-pressed="false" disabled><i class="key" style="--k:var(--s-grid)"></i>격자 탐색</button>
+      </div>
+      <div class="seg" id="mode" role="group" aria-label="재생 방식">
+        <button type="button" data-m="mj" aria-pressed="false" disabled>MuJoCo 물리</button>
+        <button type="button" data-m="kin" aria-pressed="false" disabled>기구학 (계획기 가정)</button>
       </div>
       <button type="button" class="pb" id="play" disabled>▶ 재생</button>
       <input type="range" id="tl" min="0" max="1000" step="1" value="0" aria-label="재생 위치" disabled>
@@ -231,14 +236,15 @@ details summary{cursor:pointer;font-size:.82rem;color:var(--muted);margin-top:8p
       <p>"맞춘 모델"은 품목마다 정해진 도형(상자·원기둥·공)을 태블릿 윤곽과 팔 점군에 맞춘 것입니다. 깊이를 잰 것이 아니라 품목 모양을 아는 것으로 뒷면까지 채운 형상입니다.</p>
       <p>이름에 세움 보정이 붙은 장면은 물체 면을 품목 모양대로 세운 것입니다. 같은 시점에서 원본과 번갈아 골라 비교할 수 있습니다.</p>
       <p>이름에 "3D 맵"이 붙은 장면은 점군을 5 mm 격자에 넣어 셀마다 실측 장애물·모델로 채움·빈 곳·그림자(어느 카메라도 못 본 곳)로 가른 것입니다. 물체 뒤(팔 쪽)의 회색이 그림자입니다. 선은 기존 계획기가 낸 들고 가는 길을 든 물체의 바닥 높이에 그린 것이고, 색은 맵으로 쓸어 본 판정입니다. "작업 계획 길"을 켜면 작업 계획(아래 표)의 단계별 길이 대신 그려집니다: 주황은 잠시 치우기, 파랑은 상자로, 초록은 원래 자리로 되돌리기.</p>
-      <p>3D 화면 위 둘째 줄의 "물체별 보기"에서 물체를 고르면 겹쳐 있던 길과 점군을 걷어 내고 그 물체의 길 하나만 남깁니다. DOFBOT 모델이 관측 자세 → 물체 위 → 집기 → 계획한 길 → 놓기 → 관측 자세 순서로 움직이고, 아래 "길 단면"이 같은 길을 옆에서 본 높이 그래프로 보여 줍니다. 모델은 강의의 MuJoCo 모델(calib/homography/dofbot_simple.xml)의 도형을 실측 치수로 맞춘 것입니다. 기구학 재생이며 물리 계산은 하지 않습니다: 팔은 처짐 없는 강체라 실물보다 끝이 약 5 mm 높고, 든 물체는 미끄러지거나 흔들리지 않는 것으로 그립니다.</p>
+      <p>3D 화면 위 둘째 줄의 "물체별 보기"에서 물체를 고르면 겹쳐 있던 길과 점군을 걷어 내고 그 물체의 길 하나만 남깁니다. DOFBOT 모델이 관측 자세 → 물체 위 → 집기 → 계획한 길 → 놓기 → 관측 자세 순서로 움직이고, 아래 "길 단면"이 같은 길을 옆에서 본 높이 그래프로 보여 줍니다. 모델은 강의의 MuJoCo 모델(calib/homography/dofbot_simple.xml)의 도형을 실측 치수로 맞춘 것입니다. 재생 방식은 두 가지입니다. "MuJoCo 물리"는 같은 명령(키프레임)을 MuJoCo 물리 시뮬레이션(sim/mj_play.py)으로 돌린 기록입니다: 팔은 명령 각도를 따라가는 위치 구동기로 움직이고, 물체는 집게 패드의 마찰로 들리며 닿으면 밀리고 넘어지고 놓으면 떨어집니다. "기구학"은 물리 없이 명령 각도대로 팔을 그리고, 든 물체를 계획기의 가정(수직 유지)이나 그리퍼에 고정한 것으로 그립니다. 두 방식 모두 팔은 처짐이 거의 없어 실물보다 끝이 약 5 mm 높습니다.</p>
+      <p>물리 시뮬레이션의 가정: 서보는 명령을 거의 그대로 따라감(토크 한계 3 N·m), 집게는 명령 폭까지 닫은 뒤 물체에 막힐 때까지 조임(힘 한계 8 N, 패드 하나에 약 4 N, 패드 마찰 2.0), 물체는 강체(종이컵 벽이 눌리는 것은 보지 못함), 질량은 비타500(103 g)만 기록값이고 나머지는 가정, 검출에 없는 덩어리는 움직이지 않는 상자. 실물로 확인한 것이 아닙니다.</p>
       <p class="note" id="scnote"></p></div>
     <div class="card"><h2>촬영 조건</h2><dl class="kv" id="meta"></dl></div>
     <div class="card"><h2>물체별 측정</h2><div class="tw"><table id="objs"></table></div>
       <p class="note">높이는 깊이 점 / 윤곽 두 방식, 폭은 윤곽의 아래·가운데·위. 괄호는 품목의 기준 치수.</p></div>
     <div class="card" id="carrycard" hidden><h2>들고 가는 길 검사 (3D 맵)</h2><div class="tw"><table id="carry"></table></div>
       <p class="note">계획 높이는 기존 계획기(grip_plan.plan_carry)의 이동 높이(쥐는 면 가운데). 쓸기는 든 물체의 원기둥(반지름 + 15 mm)이 지나는 셀 수. "팔만"은 팔 스캔 점군만 찍은 장애물 셀(태블릿이 못 보는 그림자 안)로, 스테레오가 틀린 곳일 수 있어 충돌과 따로 "팔 스캔 걸림"으로 둔다. 동시 이동 계획기(map/route_plan.py)는 곧장·반지름 우회 후보를 세 가지 높이(실측, 팔만 포함, 그림자 포함)로 검사해 시간 + 팔만 셀 0.2 s + 그림자 셀 0.005 s 가 가장 작은 길을 고른다. 팔 링크(어깨-팔꿈치-손목-끝, 반지름 20 mm)가 닿는 길은 뺀다. 격자 탐색(map/value_plan.py, VoxPoser 식 시험)은 끝점 셀마다 값 맵(든 물체 원기둥이 장애물과 겹치면 막힘, 30 mm 안이면 가까울수록 비용, 손목 원기둥, 팔만 찍은 셀·그림자 비용, 닿는지)을 만들고 10 mm 격자에서 다익스트라로 찾은 자유 곡선 길을 같은 IK·쓸기·링크 검사로 판정한 것. "값 맵 면"은 열마다 지날 수 있는 가장 낮은 높이(초록 비용 1 → 빨강 2.5, 바닥의 빨강은 어느 높이로도 못 지남). 실물 미시험. 필요 높이는 발자국 안 장애물 꼭대기 + 15 mm + 쥐는 높이로, "보수"는 그림자도 장애물로 친 값.</p>
-      <p class="note">기구학 재생(map/play_plan.py) 칸은 계획한 길에 집기 앞뒤 동작을 붙여 DOFBOT 모델을 움직였을 때 접근·집기 / 옮기기 / 놓기·복귀 구간에서 팔이나 든 물체가 맵 장애물·상자 벽·바닥에 닿는지 본 것. "장면 그대로"는 다른 물체가 모두 제자리에 있을 때, "작업 순서대로"는 작업 계획에서 먼저 옮기는 물체를 뺐을 때. "이 물체만 보기"를 누르면 그 길만 따로 보고 재생한다. 물리 계산 없음, 실물 미시험.</p></div>
+      <p class="note">기구학 재생(map/play_plan.py) 칸은 계획한 길에 집기 앞뒤 동작을 붙여 DOFBOT 모델을 움직였을 때 접근·집기 / 옮기기 / 놓기·복귀 구간에서 팔이나 든 물체가 맵 장애물·상자 벽·바닥에 닿는지 본 것. "장면 그대로"는 다른 물체가 모두 제자리에 있을 때, "작업 순서대로"는 작업 계획에서 먼저 옮기는 물체를 뺐을 때. "이 물체만 보기"를 누르면 그 길만 따로 보고 재생한다. 기구학 검사는 물리 계산 없음. 같은 칸의 "물리" 줄은 같은 명령을 MuJoCo 물리 시뮬레이션(sim/mj_play.py)으로 돌린 결과: 물체가 상자 안에 놓였는지, 그 과정에서 팔이나 든 물체가 다른 것에 닿았는지, 다른 물체가 밀리거나 넘어졌는지. 모두 실물 미시험.</p></div>
     <div class="card" id="taskcard" hidden><h2>작업 계획 (잠시 치우기 · 집게 열림 · 3D 맵, map/task_plan.py)</h2>
       <p><label for="task">계획 <select id="task"></select></label></p>
       <p class="note" id="tasknote"></p>
@@ -401,10 +407,11 @@ function draw(){
     if (foc && (o.id === foc.id || gone.indexOf(o.id) >= 0)) return;                                                             // 고른 물체는 아래에서 지금 자리에 적는다. 먼저 옮긴 물체는 없다
     const name = NAMES[o.cls] || (o.id || "").replace(/^unassigned_\d+$/, "검출에 없는 덩어리");
     if (!o.base_xy) { if (o.det_xy) text(screen(M, o.det_xy[0], o.det_xy[1], 30), name + " · 가려 못 잼", warn, true); return; }
-    const h = o.height_depth_mm || o.height_outline_mm || 0, w = o.width_mm && o.width_mm.low;
+    const h = o.height_depth_mm || o.height_outline_mm || 0, w = o.width_mm && o.width_mm.low, Tm = NOW && NOW.b && NOW.b[o.id];
+    if (Tm) { text(screen(M, Tm.t[0], Tm.t[1], Tm.t[2] + (Tm.r[8] > .7 ? h : 30) + 14), name, muted); return; }                    // 물리 재생: 시뮬레이션된 자리에 (넘어졌으면 낮게)
     text(screen(M, o.base_xy[0], o.base_xy[1], h + 14), foc ? name : name + " · 높이 " + Math.round(h) + (w != null ? " · 폭 " + Math.round(w) : ""), foc ? muted : fg, !foc); });
   if (foc && $("labels").checked) {
-    if (NOW && pl) text(screen(M, NOW.obj.t[0], NOW.obj.t[1], NOW.obj.t[2] + foc.play.h + 14), nameOf(foc.id) + (T_NOW < pl.t_grasp ? "" : T_NOW <= pl.t_release ? " · 드는 중" : " · 놓음"), fg, true);
+    if (NOW && pl) text(screen(M, NOW.obj.t[0], NOW.obj.t[1], NOW.obj.t[2] + (NOW.mj && NOW.obj.r[8] < .7 ? 30 : foc.play.h) + 14), nameOf(foc.id) + (T_NOW < pl.t_grasp ? "" : T_NOW <= pl.t_release ? " · 드는 중" : " · 놓음"), fg, true);
     const pr = pl && pl.profile, mc = pr && pr.min_clear;
     if (mc) text(screen(M, mc.mat[0], mc.mat[1], (pr.gs[mc.j] + pr.zt[mc.j] + pr.band[0]) / 2), "최소 여유 " + mc.mm + " mm", fg, false, 1);
     const fh = pl && simOf(pl).first_hit; if (fh) text(screen(M, fh.mat[0], fh.mat[1], fh.mat[2] + 12), "처음 닿는 곳: " + fh.what, css("--crit"), true); }
@@ -438,7 +445,7 @@ function fillPanel(entry){
   $("objs").innerHTML = "<tr><th>물체</th><th>밑점 X, Y</th><th>높이 mm</th><th>폭 mm</th></tr>" + (rows.join("") || "<tr><td colspan=4>물체 없음</td></tr>");
   const cr = S.carry || [];
   $("carrycard").hidden = !cr.length;
-  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·팔만·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th><th>동시 이동 계획기: 길 · 높이 · 시간 · 판정</th><th>격자 탐색 (값 맵): 경유 · 끝 최고 · 시간 · 판정</th><th>기구학 재생 (DOFBOT 모델): 접근·집기 / 옮기기 / 놓기·복귀</th></tr>" + cr.map(r =>
+  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·팔만·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th><th>동시 이동 계획기: 길 · 높이 · 시간 · 판정</th><th>격자 탐색 (값 맵): 경유 · 끝 최고 · 시간 · 판정</th><th>DOFBOT 모델 재생: 기구학 검사 (접근·집기 / 옮기기 / 놓기·복귀) · MuJoCo 물리</th></tr>" + cr.map(r =>
     "<tr><td>" + (NAMES[r.cls] || r.cls) + "<br><small>" + r.id + "</small>" + (canFocus(r) ? '<br><button type="button" class="lk" data-focus="' + r.id + '">이 물체만 보기</button>' : "") + "</td><td>" + (r.box === "left" ? "왼쪽" : "오른쪽") + "</td><td class=num>" + r.h + (r.h_class != null && Math.abs(r.h - r.h_class) > 5 ? "<br><small>(상수 " + r.h_class + ")</small>" : "") +
     "</td><td class=num>" + r.safe_plan + (r.safe_plan !== r.safe_spec ? "<br><small>(물체값 " + r.safe_spec + ")</small>" : "") + "</td><td class=num>" + r.sweep.occ + " · " + (r.sweep.weak || 0) + " · " + r.sweep.prior + " · " + r.sweep.unknown +
     "</td><td class=num>" + r.need_voxel + " / " + r.need_conservative + (r.reachable_at_need ? "" : "<br><small>보수 높이에 닿지 않음</small>") + "</td><td><span style=\"color:rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")\">" + r.verdict + "</span>" +
@@ -450,6 +457,7 @@ function fillPanel(entry){
   $("vobj").innerHTML = cr.filter(r => r.grid && r.grid.surface).map(r => '<option value="' + r.id + '">' + (NAMES[r.cls] || r.cls) + " " + r.id + "</option>").join("");
   buildValue();
   $("focus").innerHTML = '<option value="">전체 (겹쳐 보기)</option>' + cr.filter(canFocus).map(r => '<option value="' + r.id + '">' + esc(nameOf(r.id)) + " → " + sideKo(r.box) + " 상자</option>").join("");
+  fillMjCells();
   const tks = S.tasks || [];
   $("taskcard").hidden = !tks.length;
   if (tks.length) { TASK_I = Math.min(TASK_I, tks.length - 1); $("task").innerHTML = tks.map((t, i) => '<option value="' + i + '">' + t.name + "</option>").join(""); $("task").value = TASK_I; fillTask(); }
@@ -488,8 +496,10 @@ function show(entry){
   const load = (c, bp, bc) => { const d = dec(c); if (!d) return 0;
     gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.bufferData(gl.ARRAY_BUFFER, d.f, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.bufferData(gl.ARRAY_BUFFER, d.c, gl.STATIC_DRAW); return d.n; };
-  const use = sc => { stop(); S = sc; nPts = load(sc.cloud, bufP, bufC); nArm = load(sc.cloud_arm, bufAP, bufAC); CL.model = dec(sc.cloud_model); CL.map = dec(sc.cloud_map);
+  const use = sc => { stop(); S = sc; MJ = MJS[entry.key] || null; nPts = load(sc.cloud, bufP, bufC); nArm = load(sc.cloud_arm, bufAP, bufAC); CL.model = dec(sc.cloud_model); CL.map = dec(sc.cloud_map);
     prepArm(); fillPanel(entry); $("msg").hidden = true; setFocus(""); };   // setFocus 가 맵 셀·모델 점을 올리고 선·단면을 만들고 그린다
+  if (entry.mj && !MJS[entry.key]) fetch("data/" + entry.mj).then(r => r.ok ? r.json() : null).then(d => { if (!d || !d.runs) return; MJS[entry.key] = d;
+    if ($("scene").value === entry.key && S && S === cache[entry.key]) { MJ = d; mjLoaded(); } }).catch(() => {});   // 물리 결과는 없어도 된다 (기구학 재생만)
   if (cache[entry.key]) return use(cache[entry.key]);
   fetch("data/" + entry.file).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(sc => { cache[entry.key] = sc; if ($("scene").value === entry.key) use(sc); })
     .catch(e => { $("msg").textContent = "장면 파일을 읽지 못했습니다 (" + entry.file + ", " + e.message + "). 페이지를 새로 고쳐 보세요."; });
@@ -498,6 +508,8 @@ function show(entry){
 // ---------- 물체별 보기 · 기구학 재생 (팔 모델: calib/homography/dofbot_simple.xml 의 도형을 실측 치수로 맞춘 것. 물리 계산은 없다)
 let FOCUS = "", PK = "route", T_NOW = 0, PLAYING = false, RAF = 0, lastTs = 0, SAVED = null, ARM = null, PC = null, NOW = null, PF = null, VOL = null, SLK = "", SOLKEY = "";
 let nMapO = 0, nMapS = 0, nModO = 0, nModS = 0, nWp = 0, nSl = 0;
+let MJ = null, WANT = "mj";          // MuJoCo 물리 결과 (scene_*_mj.json, 없으면 null) · 고른 재생 방식 (결과가 없으면 기구학으로 보인다)
+const MJS = {}, MESH = {};
 const CL = {}, TIPS = {}, SOL = { p:new Float32Array(0), nm:new Float32Array(0), c:new Uint8Array(0), n:0, dirty:true };
 const OBJ_C = { vita500:[158,98,40], pingpong_ball:[250,170,60], wood_cube:[206,172,118], battery:[70,74,84], eraser:[70,115,215], paper_cup:[236,236,228] };
 const PKN = { route:"후보 길 (route_plan)", grid:"격자 탐색 (value_plan)" }, PKS = { route:"후보 길", grid:"격자 탐색" };
@@ -565,7 +577,8 @@ function prepArm(){ ARM = null; const m = S && S.arm_model; if (!m || !m.bodies)
   (m.boxes || []).forEach(g => { if (g.s[2] <= 5) ARM.boxc[g.box] = tpt(ARM.MB, g.p); });
   ARM.i5 = ARM.bodies.findIndex(b => b.name === "link5"); ARM.pg = [m.tcp.pos[0], m.tcp.pos[1], m.tcp.pos[2] - m.grip.grasp_back]; }
 const gripW = s6 => { const g = ARM.grip; return Math.min(g.open_max, Math.max(g.w_min, g.w0 + (g.deg0 - s6) / g.deg_per_mm)); };
-function armPoses(s){ const q = [s[0]-90, 90-s[1], 90-s[2], 90-s[3], s[4]-90, (ARM.grip.open_max - gripW(s[5])) / 2], out = [];
+const gapOf = s6 => { const g = ARM.grip; return Math.max(0, Math.min(g.open_max, g.w0 + (g.deg0 - s6) / g.deg_per_mm)); };   // 물리 기록의 집게 틈 (서보 각도로 환산해 적혀 있다. 명령 범위 밖까지 닫힌다)
+function armPoses(s, raw){ const q = [s[0]-90, 90-s[1], 90-s[2], 90-s[3], s[4]-90, (ARM.grip.open_max - (raw ? gapOf(s[5]) : gripW(s[5]))) / 2], out = [];
   ARM.bodies.forEach(b => { const T = { r:I3, t:b.pos.slice() }, j = b.joint;
     if (j) { if (j.type === "slide") { for (let i = 0; i < 3; i++) T.t[i] += j.axis[i] * q[j.qi]; } else T.r = rotAxis(j.axis, q[j.qi]); }
     out.push(tmul(b.parent < 0 ? ARM.MB : out[b.parent], T)); });
@@ -579,6 +592,24 @@ function playCache(){ const r = focusRow(), p = curPlay(); if (!r || !p || !ARM)
   const st = r.play.start, a = st.yaw * Math.PI / 180, T0 = { r:[Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1], t:[st.mat[0], st.mat[1], 0] };
   const kg = kfAt(p, p.t_grasp), P5 = armPoses(kg.s)[ARM.i5];
   PC = { key, T0, Trel:tmul(tinv(P5), T0), gobj:tpt(tinv(T0), tpt(P5, ARM.pg)), s1g:kg.s[0], mesh:objMesh(r) }; return PC; }
+// ---------- MuJoCo 물리 재생 (sim/mj_play.py 가 만든 scene_*_mj.json): 팔 관절과 물체 자세를 25 Hz 로 적은 기록을 그대로 그린다
+const sigOf = p => { let n = 0; p.kf.forEach(k => { for (let j = 1; j < 7; j++) n += k[j]; }); return [p.kf.length, endT(p), Math.round(n)]; };
+function mjRunOf(r, k, w){ const p = playOf(r, k), a = MJ && p && MJ.runs[r.id] && MJ.runs[r.id][k], run = a && (a[w] || null); if (!run || !run.rec) return null;
+  if (run.ok == null) { const g = sigOf(p); run.ok = !!run.sig && run.sig.every((v, i) => v === g[i]); }   // 다른 키프레임으로 돌린 결과(맵을 다시 만든 뒤)는 쓰지 않는다
+  return run.ok ? run : null; }
+const wKey = () => taskWorld() ? "task" : "scene";
+const mjRun = () => WANT === "mj" ? mjRunOf(focusRow(), PK, wKey()) : null;
+const tEnd = () => { const p = curPlay(); if (!p) return 0; const run = mjRun(); return run ? (run.rec.n - 1) * run.rec.dt : endT(p); };
+function poseOf(a, o, b, f){ const q = [0,0,0,0,0,0,0]; let dot = 0; for (let j = 3; j < 7; j++) dot += a[o+j] * a[b+j];
+  for (let j = 0; j < 7; j++) q[j] = j < 3 ? a[o+j] + (a[b+j] - a[o+j]) * f : a[o+j] + ((dot < 0 ? -a[b+j] : a[b+j]) - a[o+j]) * f;
+  const l = Math.hypot(q[3], q[4], q[5], q[6]) || 1, w = q[3]/l, x = q[4]/l, y = q[5]/l, z = q[6]/l;
+  return tmul(ARM.MB, { r:[1-2*(y*y+z*z), 2*(x*y-w*z), 2*(x*z+w*y), 2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x), 2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)], t:[q[0]/10, q[1]/10, q[2]/10] }); }
+function mjFrame(run, t){ const rec = run.rec, x = Math.max(0, Math.min(rec.n - 1, t / rec.dt)), i = Math.min(Math.max(0, rec.n - 2), Math.floor(x)), j = Math.min(rec.n - 1, i + 1), f = x - i, A = rec.arm, b = {};
+  const s = [0,1,2,3,4,5].map(c => (A[i*6+c] + (A[j*6+c] - A[i*6+c]) * f) / 10);
+  Object.keys(rec.bodies).forEach(id => { const a = rec.bodies[id]; b[id] = a.length === 7 ? poseOf(a, 0, 0, 0) : poseOf(a, i*7, j*7, f); });
+  return { s, b }; }
+function meshFor(o){ const key = S.meta.folder + "|" + o.id; if (!MESH[key]) MESH[key] = objMesh(o); return MESH[key]; }
+function mjLoaded(){ SOLKEY = ""; syncFocusUI(); partition(); fillMjCells(); const r = focusRow(); if (r && r.play) fillSim(r); setT(Math.min(T_NOW, tEnd())); }
 // 든 물체 자세: 집기 전 = 제자리, 쥔 동안 = 그리퍼에 고정(rigid) 또는 쥔 점에 매달려 수직 유지(up), 놓은 뒤 = 그 자리에서 상자 바닥까지 내려놓은 그림 (물리 아님)
 function objPose(p, c, poses, s, t, mode){ if (t < p.t_grasp) return c.T0;
   const held = (ps, ss) => { if (mode === "rigid") return tmul(ps[ARM.i5], c.Trel);
@@ -593,12 +624,16 @@ function pushMesh(m, T){ const n0 = SOL.n, need = (n0 + m.nv) * 3;
     N[o] = r[0]*a + r[1]*b + r[2]*c; N[o+1] = r[3]*a + r[4]*b + r[5]*c; N[o+2] = r[6]*a + r[7]*b + r[8]*c; }
   SOL.c.set(m.c, n0 * 3); SOL.n += m.nv; }
 // 지금 시각의 팔·상자·든 물체 삼각형. 물체를 고르지 않았으면 상자만 (팔은 관측 자세로 서 있으면 앞줄을 가린다)
-function buildSolids(){ SOL.n = 0; NOW = null; if (!ARM) return; const r = focusRow(), p = curPlay(), c = p ? playCache() : null;
+function buildSolids(){ SOL.n = 0; NOW = null; if (!ARM) return; const r = focusRow(), p = curPlay(), c = p ? playCache() : null, run = mjRun();
+  if (run && p) { const fr = mjFrame(run, T_NOW), ps = armPoses(fr.s, true);                                                      // 물리: 팔은 시뮬레이션된 관절 각도, 물체는 모두 시뮬레이션된 자세
+    if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); ARM.bodies.forEach((b, i) => { if (b.mesh.nv) pushMesh(b.mesh, ps[i]); }); }
+    (S.carry || []).forEach(o => { if (o.play && fr.b[o.id]) pushMesh(meshFor(o), fr.b[o.id]); });
+    NOW = { i:kfAt(p, Math.min(T_NOW, endT(p))).i, s:fr.s, tip:tpt(ps[ARM.tcp.body], ARM.tcp.pos), g:tpt(ps[ARM.i5], ARM.pg), obj:fr.b[r.id] || c.T0, b:fr.b, mj:true }; return; }
   const st = p ? kfAt(p, T_NOW) : { s:ARM.look, i:0 }, poses = armPoses(st.s);
   if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); if (r) ARM.bodies.forEach((b, i) => { if (b.mesh.nv) pushMesh(b.mesh, poses[i]); }); }
   if (p && c) { const To = objPose(p, c, poses, st.s, T_NOW, $("held").value); pushMesh(c.mesh, To);
     NOW = { i:st.i, s:st.s, tip:tpt(poses[ARM.tcp.body], ARM.tcp.pos), g:tpt(poses[ARM.i5], ARM.pg), obj:To }; } }
-function solids(){ const key = [S.meta.folder, FOCUS, PK, Math.round(T_NOW), $("held").value, $("showR").checked, $("world").value].join("|"); if (key === SOLKEY) return; SOLKEY = key; buildSolids(); SOL.dirty = true; info(); }
+function solids(){ const key = [S.meta.folder, FOCUS, PK, Math.round(T_NOW), $("held").value, $("showR").checked, $("world").value, mjRun() ? "mj" : "kin"].join("|"); if (key === SOLKEY) return; SOLKEY = key; buildSolids(); SOL.dirty = true; info(); }
 function drawSolids(M){ if (!SOL.n || !progT) return; const { f, r, u } = basis(), l = [0,1,2].map(i => -.72*f[i] + .62*u[i] - .3*r[i]), ln = Math.hypot(l[0], l[1], l[2]), st = rgbOf("--stage");
   gl.useProgram(progT); gl.uniformMatrix4fv(locT.m, false, M); gl.uniform3f(locT.l, l[0]/ln, l[1]/ln, l[2]/ln); gl.uniform1f(locT.a, st[0] + st[1] + st[2] < 300 ? .09 : .02);
   const up = (b, a, at, type, norm) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); if (SOL.dirty) gl.bufferData(gl.ARRAY_BUFFER, a.subarray(0, SOL.n * 3), gl.DYNAMIC_DRAW); gl.vertexAttribPointer(at, 3, type, norm, 0, 0); };
@@ -629,10 +664,11 @@ function partition(){ const r = focusRow(), up = (b, a) => { gl.bindBuffer(gl.AR
     up(bp, F); up(bc, K); return [cnt[0], cnt[1]]; };
   let fm = null, fo = null;
   if (r && r.play && S.map) { const b = S.map.bounds, cell = S.map.cell, nx = Math.round((b[0][1] - b[0][0]) / cell), self = new Set(r.play.self_cols || []), gone = new Set(), spots = [];
-    (taskWorld() || []).forEach(id => { const o = (S.carry || []).find(c => c.id === id); if (!o || !o.play) return; (o.play.self_cols || []).forEach(v => gone.add(v)); spots.push([o.play.start.mat, (o.r + 8) * (o.r + 8)]); });
-    fm = (x, y) => { const key = Math.floor((y - b[1][0]) / cell) * nx + Math.floor((x - b[0][0]) / cell); return self.has(key) ? 1 : gone.has(key) ? 2 : 0; };
+    const hide = mjRun() ? (S.carry || []).filter(o => o.play).map(o => o.id) : (taskWorld() || []);                          // 물리 재생: 시뮬레이션된 물체는 모두 도형으로 그리므로 그 자리의 셀을 숨긴다
+    hide.forEach(id => { const o = (S.carry || []).find(c => c.id === id); if (!o || !o.play) return; (o.play.self_cols || []).forEach(v => gone.add(v)); spots.push([o.play.start.mat, (o.r + 8) * (o.r + 8)]); });
+    fm = (x, y) => { const key = Math.floor((y - b[1][0]) / cell) * nx + Math.floor((x - b[0][0]) / cell); return gone.has(key) ? 2 : self.has(key) ? 1 : 0; };
     const c = r.play.start.mat, rr = (r.r + 8) * (r.r + 8), d2 = (x, y, q) => (x - q[0]) * (x - q[0]) + (y - q[1]) * (y - q[1]);
-    fo = (x, y) => d2(x, y, c) <= rr ? 1 : spots.some(q => d2(x, y, q[0]) <= q[1]) ? 2 : 0; }
+    fo = (x, y) => spots.some(q => d2(x, y, q[0]) <= q[1]) ? 2 : d2(x, y, c) <= rr ? 1 : 0; }
   [nMapO, nMapS] = split(CL.map, bufKP, bufKC, fm); [nModO, nModS] = split(CL.model, bufMP, bufMC, fo); }
 
 // 값 맵 단면: 쥐는 면이 높이 z 에 있을 때 막힌 셀(빨강: 장애물·벽·손목, 회색: 팔이 닿지 않는 곳)과 비용이 붙는 셀(옅은 → 짙은 주황)
@@ -646,14 +682,18 @@ function buildSlice(z){ nSl = 0; const r = focusRow(), v = r && r.grid && r.grid
   SLK = key; VOL.n = nSl = P.length / 3; VOL.z = zc; }
 
 // 재생
-function setT(t, fromSlider){ const p = curPlay(), T = p ? endT(p) : 0; T_NOW = Math.max(0, Math.min(T, t)); if (!fromSlider) $("tl").value = T ? Math.round(T_NOW / T * 1000) : 0; draw(); cursor(); }
+function setT(t, fromSlider){ const T = tEnd(); T_NOW = Math.max(0, Math.min(T, t)); if (!fromSlider) $("tl").value = T ? Math.round(T_NOW / T * 1000) : 0; draw(); cursor(); }
 function stop(){ PLAYING = false; cancelAnimationFrame(RAF); $("play").textContent = "▶ 재생"; }
-function tick(ts){ if (!PLAYING) return; const p = curPlay(); if (!p) return stop(); const T = endT(p), dt = lastTs ? Math.min(250, ts - lastTs) : 0; lastTs = ts;
+function tick(ts){ if (!PLAYING) return; const p = curPlay(); if (!p) return stop(); const T = tEnd(), dt = lastTs ? Math.min(250, ts - lastTs) : 0; lastTs = ts;
   const t = T_NOW + dt * (+$("spd").value); if (t >= T) { setT(T); return stop(); } setT(t); RAF = requestAnimationFrame(tick); }
-function playToggle(){ const p = curPlay(); if (!p) return; if (PLAYING) return stop(); if (T_NOW >= endT(p) - 1) T_NOW = 0; PLAYING = true; lastTs = 0; $("play").textContent = "❚❚ 멈춤"; RAF = requestAnimationFrame(tick); }
+function playToggle(){ const p = curPlay(); if (!p) return; if (PLAYING) return stop(); if (T_NOW >= tEnd() - 1) T_NOW = 0; PLAYING = true; lastTs = 0; $("play").textContent = "❚❚ 멈춤"; RAF = requestAnimationFrame(tick); }
 function info(){ const el = $("tinfo"), r = focusRow(), p = curPlay();
-  if (!r) { el.textContent = "물체를 고르면 겹친 길을 걷어 내고 그 물체의 길만 남깁니다. DOFBOT 모델이 그 길을 따라 집어 옮기는 모습을 재생합니다 (기구학 재생, 물리 계산 없음)."; return; }
+  if (!r) { el.textContent = "물체를 고르면 겹친 길을 걷어 내고 그 물체의 길만 남깁니다. DOFBOT 모델이 그 길을 따라 집어 옮기는 모습을 재생합니다 (MuJoCo 물리 시뮬레이션 결과가 있으면 그것을, 없으면 기구학만)."; return; }
   if (!p) { el.textContent = "이 물체는 " + PKS[PK] + " 계획이 없어 재생할 수 없습니다."; return; }
+  const run = mjRun();
+  if (run && NOW && NOW.mj) { const T = NOW.obj, late = T_NOW > endT(p), h = late ? null : p.phases.find(q => NOW.i >= q.k0 && NOW.i <= q.k1);
+    el.textContent = "MuJoCo 물리 · t " + (T_NOW / 1000).toFixed(1) + " / " + (tEnd() / 1000).toFixed(1) + " s · " + (h ? h.label : "끝난 뒤 지켜보기") + " · 끝 (" + NOW.tip.map(v => v.toFixed(0)).join(", ") + ") mm · 집게 틈 " + gapOf(NOW.s[5]).toFixed(0) + " mm" +
+      " · " + nameOf(r.id) + " 바닥 높이 " + T.t[2].toFixed(0) + " mm" + (r.play.shape.kind === "sphere" ? "" : ", 기울기 " + (Math.acos(Math.max(-1, Math.min(1, T.r[8]))) * 180 / Math.PI).toFixed(0) + "°") + " · 결과: " + run.verdict; return; }
   const st = kfAt(p, T_NOW), ph = p.phases.find(h => st.i >= h.k0 && st.i <= h.k1) || p.phases[p.phases.length - 1], sim = simOf(p);
   const ca = sim.clear_arm ? sim.clear_arm[st.i] : null, arr = $("held").value === "rigid" ? sim.clear_obj : sim.clear_up, co = arr ? arr[st.i] : null;
   el.textContent = "t " + (T_NOW / 1000).toFixed(1) + " / " + (endT(p) / 1000).toFixed(1) + " s · " + ph.label + (NOW ? " · 끝 (" + NOW.tip.map(v => v.toFixed(0)).join(", ") + ") mm" : "") + " · 집게 " + gripW(st.s[5]).toFixed(0) + " mm" +
@@ -662,7 +702,10 @@ function syncFocusUI(){ const rows = ((S && S.carry) || []).filter(canFocus), r 
   ["play","tl","spd","held","showO","showS"].forEach(id => $(id).disabled = !p);
   ["showP","showW","showG"].forEach(id => $(id).disabled = !!r);
   [...$("pk").children].forEach(b => { b.setAttribute("aria-pressed", String(!!r && b.dataset.k === PK)); b.disabled = !r || !playOf(r, b.dataset.k); });
-  const g = r && r.play.order && r.play.order.gone, w = $("world"), can = !!(g && g.length && p && p.sim_task); w.disabled = !can; if (!can) w.value = "scene";
+  const g = r && r.play.order && r.play.order.gone, w = $("world"), canW = !!(g && g.length && p && p.sim_task); w.disabled = !canW; if (!canW) w.value = "scene";
+  const can = !!(r && p && mjRunOf(r, PK, wKey())), on = can && WANT === "mj"; $("held").disabled = !p || on;                      // 물리 재생에서는 든 물체도 시뮬레이션된 자세다
+  [...$("mode").children].forEach(b => { const mj = b.dataset.m === "mj"; b.disabled = !p || (mj && !can); b.setAttribute("aria-pressed", String(!!p && (mj ? on : !on)));
+    if (mj) b.title = can ? "MuJoCo 로 돌린 물리 시뮬레이션 기록을 재생" : (MJ ? "이 길은 물리 시뮬레이션 결과가 없습니다" : "이 장면은 물리 시뮬레이션 결과가 없습니다"); });
   w.options[1].textContent = g && g.length ? "작업 순서대로 (" + g.map(nameOf).join(", ") + " 먼저 옮긴 뒤)" : "작업 순서대로";
   if (PF) Object.entries(PF.panels).forEach(([k, q]) => q.el.setAttribute("aria-pressed", String(k === PK))); }
 function setFocus(id){ stop(); const was = FOCUS; FOCUS = id || ""; if (FOCUS && !focusRow()) FOCUS = ""; $("focus").value = FOCUS; T_NOW = 0; $("tl").value = 0; PC = null; SLK = ""; SOLKEY = "";
@@ -674,9 +717,19 @@ function setFocus(id){ stop(); const was = FOCUS; FOCUS = id || ""; if (FOCUS &&
   const v = [...$("views").children].find(b => b.getAttribute("aria-pressed") === "true");
   if (FOCUS && !was && v && v.dataset.v === "arm") setView("iso"); else draw();   // 팔 쪽 시점은 팔 모델이 앞을 가리므로 비스듬한 시점으로 바꾼다 (직접 돌려 둔 시점은 그대로)
   cursor(); }
-function setPK(k){ if (k === PK || !playOf(focusRow(), k)) return; stop(); PK = k; T_NOW = 0; $("tl").value = 0; PC = null; SOLKEY = ""; syncFocusUI(); buildLines(); fillProfTable(); draw(); cursor(); }
+function setPK(k){ if (k === PK || !playOf(focusRow(), k)) return; stop(); PK = k; T_NOW = 0; $("tl").value = 0; PC = null; SOLKEY = ""; syncFocusUI(); partition(); buildLines(); fillProfTable(); draw(); cursor(); }
+// 물리 결과 한 줄: 판정 + 곁들인 일(다른 것에 닿음, 다른 물체 밀림)
+const MJV = { "상자 안에 놓임":"ok", "상자 밖에 놓임":"hit", "옮기다 놓침":"hit", "못 집음":"hit" };
+function mjChips(run){ const out = [[MJV[run.verdict] || "hit", run.verdict + (run.verdict === "옮기다 놓침" ? (run.in_box ? " (상자 안에 떨어짐)" : " (상자 밖에 떨어짐)") : "")]], fell = run.moved.filter(o => o.fell).length;
+  if (run.moved.length) out.push(["hit", "다른 물체 " + run.moved.length + "개 밀림" + (fell ? " (" + fell + "개 넘어짐)" : "")]);
+  else if (run.events.length) out.push(["tilt", "닿음 " + run.events.length + "건"]);
+  if (run.track.q_deg > 3) out.push(["hit", "팔이 막힘 (" + run.track.q_deg.toFixed(0) + "°)"]);
+  return out; }
+const chipEl = (cls, txt) => { const e = document.createElement("span"), i = document.createElement("i"); e.className = "st"; e.dataset.s = cls; i.textContent = cls === "ok" ? "✓" : cls === "tilt" ? "◇" : "✕"; e.append(i, document.createTextNode(txt)); return e; };
+function fillMjCells(){ document.querySelectorAll("#carry [data-mj]").forEach(el => { el.textContent = ""; const [id, k] = el.dataset.mj.split("|"), r = (S.carry || []).find(c => c.id === id); if (!r) return;
+  [["scene", "물리 · 장면 그대로"], ["task", "물리 · 작업 순서대로"]].forEach(([w, nm]) => { const run = mjRunOf(r, k, w); if (!run) return; const s = document.createElement("small"); s.textContent = nm; el.append(s, document.createElement("br")); mjChips(run).forEach(c => el.append(chipEl(c[0], c[1]))); el.append(document.createElement("br")); }); }); }
 function simCell(r){ if (!r.play) return "-"; const chips = s => GRP.map(([g, nm]) => { const x = ST[s.verdict[g]] || ST["닿음"]; return '<span class="st" data-s="' + x[0] + '" title="' + nm + '"><i>' + x[1] + "</i>" + esc(s.verdict[g]) + "</span>"; }).join("");
-  return ["route", "grid"].map(k => { const p = playOf(r, k); if (!p || !p.sim) return ""; return "<div><small>" + PKS[k] + (p.sim_task ? " · 장면 그대로" : "") + "</small><br>" + chips(p.sim) + (p.sim_task ? "<br><small>" + PKS[k] + " · 작업 순서대로</small><br>" + chips(p.sim_task) : "") + "</div>"; }).join("") || "-"; }
+  return ["route", "grid"].map(k => { const p = playOf(r, k); if (!p || !p.sim) return ""; return "<div><small>" + PKS[k] + (p.sim_task ? " · 장면 그대로" : "") + "</small><br>" + chips(p.sim) + (p.sim_task ? "<br><small>" + PKS[k] + " · 작업 순서대로</small><br>" + chips(p.sim_task) : "") + '<div data-mj="' + r.id + "|" + k + '"></div></div>'; }).join("") || "-"; }
 
 // ---------- 길 단면 (그리퍼 끝이 간 수평 거리 - 높이). 계획기마다 패널 하나, 두 패널의 눈금은 같고 가로·세로 축척도 같다
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -745,9 +798,22 @@ function fillSim(r){ const box = $("simres"); box.textContent = ""; const od = r
       b.addEventListener("click", () => { setPK(k); stop(); setT(p.sim.first_hit.t); }); s.append(b); d.append(s); }
     if (p.sim_task) line("작업 순서대로 (" + p.sim_task.gone.map(nameOf).join(", ") + " 먼저 옮긴 뒤):", p.sim_task);
     (p.notes || []).forEach(n => d.append(small(n)));
+    ["scene", "task"].forEach(w => { const run = mjRunOf(r, k, w); if (!run) return; const title = w === "scene" ? "장면 그대로:" : "작업 순서대로 (" + (run.gone || []).map(nameOf).join(", ") + " 먼저 옮긴 뒤):";
+      if (!d.querySelector(".mjh")) { const hh = document.createElement("div"), b2 = document.createElement("b"); hh.className = "mjh"; b2.textContent = PKN[k] + " · MuJoCo 물리 시뮬레이션"; hh.append(b2); d.append(hh); }
+      const l = document.createElement("div"), t = document.createElement("span"); t.className = "sn"; t.textContent = title; l.append(t); mjChips(run).forEach(c => l.append(chipEl(c[0], c[1])));
+      const go = document.createElement("button"); go.type = "button"; go.className = "lk"; go.textContent = "이 결과 재생"; go.addEventListener("click", () => mjGo(k, w, 0)); l.append(go); d.append(l);
+      const f = run.final, sl = run.slip;
+      d.append(small("들어 올린 높이 " + run.z_max + " mm · 패드 하나가 누르는 힘 " + (run.grip_n == null ? "-" : run.grip_n + " N") + (run.lifted && sl ? " · 손안에서 움직임 " + sl.mm + " mm, " + sl.deg + "°" : "") + (run.t_drop != null ? " · 놓친 시각 " + (run.t_drop / 1000).toFixed(1) + " s" : "") +
+        " · 끝난 자리 매트 (" + f.mat[0] + ", " + f.mat[1] + "), 무게중심 높이 " + f.mat[2] + " mm" + (f.tilt == null ? "" : ", 기울기 " + f.tilt + "°" + (f.tilt > 45 ? " (누움)" : "")) + " · 팔이 명령에서 벗어난 최대 " + run.track.q_deg + "°, 끝 " + run.track.tip_mm + " mm"));
+      run.events.forEach(e => { const s2 = small("닿음: " + e.a + " ↔ " + e.b + " · t " + (e.t0 / 1000).toFixed(1) + "~" + (e.t1 / 1000).toFixed(1) + " s (닿아 있던 시간 " + (e.ms / 1000).toFixed(2) + " s) · 최대 " + e.f + " N "), b3 = document.createElement("button"); b3.type = "button"; b3.className = "lk"; b3.textContent = "그 시각으로";
+        b3.addEventListener("click", () => mjGo(k, w, e.t0)); s2.append(b3); d.append(s2); });
+      if (run.moved.length) d.append(small("밀린 물체: " + run.moved.map(o => o.name + " " + o.d_mm + " mm" + (o.fell ? " (넘어짐)" : Math.abs(o.tilt) > 10 ? " (기울기 " + o.tilt + "°)" : "")).join(", ")));
+      const ss = Object.entries(run.start_shift || {}); if (ss.length) d.append(small("시작 자리 조정: " + ss.map(([id, mm]) => nameOf(id) + " " + mm + " mm").join(", ") + " (검출 자리의 도형이 상자 벽·덩어리와 겹쳐, 맞닿는 자리로 밀어 놓고 시작)")); });
     box.append(d); });
   if (od.excluded) box.append(small("작업 계획(모두 옮기기)에서는 이 물체를 제외합니다: " + od.excluded));
   else if (od.n) box.append(small("작업 계획(모두 옮기기)의 " + od.n + "번째 단계" + (od.gone && od.gone.length ? " · 그 전에 자리를 비우는 물체: " + od.gone.map(nameOf).join(", ") : " · 가장 먼저 옮긴다"))); }
+function mjGo(k, w, t){ stop(); WANT = "mj"; if (PK !== k) setPK(k); if (!$("world").disabled || w === "scene") $("world").value = w; SOLKEY = ""; syncFocusUI(); partition(); buildLines(); setT(Math.min(t, tEnd())); $("fbar").scrollIntoView({ block:"nearest", behavior:"smooth" }); }
+function setMode(m){ if (m === WANT) return; stop(); WANT = m; SOLKEY = ""; syncFocusUI(); partition(); setT(Math.min(T_NOW, tEnd())); }
 function fillProfTable(){ const tb = $("proftab"), P = PF && PF.panels[PK]; if (!tb) return; if (!P) { tb.textContent = ""; return; } const p = P.p, rows = []; let last = -1e9;
   for (let i = 0; i < p.s.length; i++) { if (i && i < p.s.length - 1 && p.s[i] - last < 20) continue; last = p.s[i]; const bot = p.zt[i] + p.band[0];
     rows.push("<tr><td class=num>" + Math.round(p.s[i]) + "</td><td class=num>" + (p.t[i] / 1000).toFixed(1) + "</td><td class=num>" + p.zt[i].toFixed(0) + "</td><td class=num>" + bot.toFixed(0) + "</td><td class=num>" + p.gs[i].toFixed(0) + " · " + p.gw[i].toFixed(0) + " · " + p.gh[i].toFixed(0) + "</td><td class=num>" + (p.gs[i] > 0 ? (bot - p.gs[i]).toFixed(0) : "-") + "</td></tr>"); }
@@ -768,9 +834,10 @@ $("showV").addEventListener("input", draw);
 $("focus").addEventListener("change", () => setFocus($("focus").value));
 $("pk").addEventListener("click", e => { const b = e.target.closest("button"); if (b && !b.disabled) setPK(b.dataset.k); });
 $("play").addEventListener("click", playToggle);
-$("tl").addEventListener("input", () => { stop(); const p = curPlay(); if (p) setT(+$("tl").value / 1000 * endT(p), true); });
+$("tl").addEventListener("input", () => { stop(); if (curPlay()) setT(+$("tl").value / 1000 * tEnd(), true); });
 $("held").addEventListener("change", draw); ["showS","showR"].forEach(id => $(id).addEventListener("input", draw));
-$("world").addEventListener("change", () => { if (S) { partition(); buildLines(); draw(); } });
+$("world").addEventListener("change", () => { if (S) { stop(); SOLKEY = ""; syncFocusUI(); partition(); buildLines(); setT(Math.min(T_NOW, tEnd())); } });
+$("mode").addEventListener("click", e => { const b = e.target.closest("button"); if (b && !b.disabled) setMode(b.dataset.m); });
 $("showO").addEventListener("input", () => { if (S) { buildLines(); draw(); } });
 $("carry").addEventListener("click", e => { const b = e.target.closest("button[data-focus]"); if (!b) return; setFocus(b.dataset.focus); $("fbar").scrollIntoView({ block:"nearest", behavior:"smooth" }); });
 $("vobj").addEventListener("change", () => { buildValue(); draw(); });

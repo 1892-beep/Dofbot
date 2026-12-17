@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""DOFBOT MuJoCo 모델 → 실측 치수 모델과 뷰어·검사용 형상 (2026-12-17, 하드웨어 없음, MuJoCo 실행은 미시험, 대회 이후 개인 시험 항목).
+"""DOFBOT MuJoCo 모델 → 실측 치수 모델과 뷰어·검사용 형상 (2026-12-17, 하드웨어 없음, 실물 미시험, 대회 이후 개인 시험 항목).
+실측 치수 MJCF 는 2026-12-18 에 MuJoCo 3.17.0 으로 불러 확인했다 (61개 자세에서 끝점·몸체 자리가 이 파일의 기구학과 0.00 mm 차이). 물리 시뮬레이션은 sim/mj_play.py.
 
     python3 arm_model.py                                   # 기구학 검산: 원본·실측 모델의 끝점을 dofbot_kin.fk 와 비교
     python3 arm_model.py --write ../sim/dofbot_measured.xml # 실측 치수 MJCF 저장
@@ -14,6 +15,8 @@
   집게 폭        : 원본은 34 mm 열림에 20 mm 씩 미끄러짐. 실제는 서보6 각도 → 폭 = 40 + (122 - 각도)/1.8 mm, 최대 open_max(70).
                    패드 안쪽 면 사이가 open_max 가 되게 손가락을 벌리고, 미끄럼 범위를 서보6 180° 의 폭까지로 잡는다.
   4번 관절 범위  : -90~90 → -90~137 (servo_ui 가 4번 서보를 -47° 까지 쓴다. 관측 자세 LOOK 의 4번이 -39°).
+  구동기 범위    : 원본은 1~5번 위치 구동기의 ctrlrange 를 도(-90 90)로 적었지만 MuJoCo 는 이 값을 라디안으로 읽는다 (compiler angle="degree" 는
+                   관절 range 만 바꾼다. MuJoCo 3.17.0 에서 확인). 관절 범위와 같은 값을 라디안으로 적는다.
   상자·예시 물체 : 원본의 예시 물체 6개는 빼고, 상자는 설정(pick_yolo.BOX, stereo_bridge.box_geom)의 자리·크기로 바꾼다.
 뷰어·검사용 형상은 이 실측 MJCF 를 다시 읽어 만든다 (뷰어가 그리는 것과 MuJoCo 가 읽을 파일이 같다).
 팔·카메라를 쓰지 않는다. calib·vla_agent 는 import 만 한다.
@@ -126,12 +129,14 @@ def measured_tree(cfg=None, texture_dir=None):
     # 4번 관절 범위
     q4_max = 90.0 - S4_MIN
     body["link4"].find("joint").set("range", _s([-90, q4_max]))
+    notes.append("4번 관절 범위 -90~90 → -90~%.0f°" % q4_max)
+    hinge = dict((j.get("name"), _f(j.get("range"))) for j in wb.iter("joint") if j.get("type", "hinge") == "hinge" and j.get("range"))
     for a in root.find("actuator"):
-        if a.get("joint") == "joint4":
-            a.set("ctrlrange", _s([-90, q4_max]))
+        if a.get("joint") in hinge:                                    # 위치 구동기의 목표·범위는 라디안 (관절 range 는 도 그대로)
+            a.set("ctrlrange", _s([math.radians(v) for v in hinge[a.get("joint")]]))
         if a.get("joint") == "finger_l":
             a.set("ctrlrange", _s([0, slide]))
-    notes.append("4번 관절 범위 -90~90 → -90~%.0f°" % q4_max)
+    notes.append("1~5번 구동기 ctrlrange 를 라디안으로 (원본은 도로 적혀 있어 MuJoCo 가 범위 없음처럼 읽는다)")
     # 상자
     geom = SB.box_geom(cfg)
     ix, iy, t, wh = geom["inner"][0] / 1000.0, geom["inner"][1] / 1000.0, geom["wall_t"] / 1000.0, geom["wall_h"] / 1000.0
@@ -160,7 +165,8 @@ def write_measured(path=OUT, cfg=None):
     tree, notes = measured_tree(cfg, texture_dir=os.path.relpath(os.path.dirname(SRC), out_dir))
     _indent(tree.getroot())
     head = ("<!-- DOFBOT 실측 치수 모델. multiview/map/arm_model.py 가 calib/homography/dofbot_simple.xml 에서 만든 파일 (직접 고치지 말 것).\n"
-            "     MuJoCo 에서 불러 보지 못했다 (미시험). 바꾼 것:\n%s\n-->\n" % "\n".join("       - " + n for n in notes))
+            "     MuJoCo 3.17.0 에서 불러 확인 (2026-12-18: 끝점·몸체 자리가 arm_model 의 기구학과 0.00 mm 차이). 물리 재생은 multiview/sim/mj_play.py. 실물 미시험.\n"
+            "     구동기 목표(ctrl)는 라디안이다 (1~5번), 집게는 손가락 하나가 미끄러진 거리 m. 바꾼 것:\n%s\n-->\n" % "\n".join("       - " + n for n in notes))
     with open(path, "wb") as f:
         f.write(head.encode("utf-8"))
         f.write(ET.tostring(tree.getroot(), encoding="utf-8"))
