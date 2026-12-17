@@ -103,6 +103,8 @@ tr.fr td{padding-top:0}
       <label for="showK"><input type="checkbox" id="showK" checked> 맵 셀</label>
       <label for="showP"><input type="checkbox" id="showP" checked> 들고 가는 길</label>
       <label for="showW"><input type="checkbox" id="showW" checked> 작업 계획 길</label>
+      <label for="showG"><input type="checkbox" id="showG" checked> 격자 탐색 길 (값 맵, 청록)</label>
+      <label for="showV"><input type="checkbox" id="showV"> 값 맵 면 <select id="vobj" aria-label="값 맵 물체"></select></label>
       <div class="seg" role="group" aria-label="내려받기">
         <button type="button" id="dl">이 장면 파일 내려받기</button>
         <button type="button" id="dlall">팔 스캔 장면 7개 내려받기</button>
@@ -148,7 +150,7 @@ tr.fr td{padding-top:0}
     <div class="card"><h2>물체별 측정</h2><div class="tw"><table id="objs"></table></div>
       <p class="note">높이는 깊이 점 / 윤곽 두 방식, 폭은 윤곽의 아래·가운데·위. 괄호는 품목의 기준 치수.</p></div>
     <div class="card" id="carrycard" hidden><h2>들고 가는 길 검사 (3D 맵)</h2><div class="tw"><table id="carry"></table></div>
-      <p class="note">계획 높이는 기존 계획기(grip_plan.plan_carry)의 이동 높이(쥐는 면 가운데). 쓸기는 든 물체의 원기둥(반지름 + 15 mm)이 지나는 셀 수. "팔만"은 팔 스캔 점군만 찍은 장애물 셀(태블릿이 못 보는 그림자 안)로, 스테레오가 틀린 곳일 수 있어 충돌과 따로 "팔 스캔 걸림"으로 둔다. 동시 이동 계획기(map/route_plan.py)는 곧장·반지름 우회 후보를 세 가지 높이(실측, 팔만 포함, 그림자 포함)로 검사해 시간 + 팔만 셀 0.2 s + 그림자 셀 0.005 s 가 가장 작은 길을 고른다. 팔 링크(어깨-팔꿈치-손목-끝, 반지름 20 mm)가 닿는 길은 뺀다. 실물 미시험. 필요 높이는 발자국 안 장애물 꼭대기 + 15 mm + 쥐는 높이로, "보수"는 그림자도 장애물로 친 값.</p></div>
+      <p class="note">계획 높이는 기존 계획기(grip_plan.plan_carry)의 이동 높이(쥐는 면 가운데). 쓸기는 든 물체의 원기둥(반지름 + 15 mm)이 지나는 셀 수. "팔만"은 팔 스캔 점군만 찍은 장애물 셀(태블릿이 못 보는 그림자 안)로, 스테레오가 틀린 곳일 수 있어 충돌과 따로 "팔 스캔 걸림"으로 둔다. 동시 이동 계획기(map/route_plan.py)는 곧장·반지름 우회 후보를 세 가지 높이(실측, 팔만 포함, 그림자 포함)로 검사해 시간 + 팔만 셀 0.2 s + 그림자 셀 0.005 s 가 가장 작은 길을 고른다. 팔 링크(어깨-팔꿈치-손목-끝, 반지름 20 mm)가 닿는 길은 뺀다. 격자 탐색(map/value_plan.py, VoxPoser 식 시험)은 끝점 셀마다 값 맵(든 물체 원기둥이 장애물과 겹치면 막힘, 30 mm 안이면 가까울수록 비용, 손목 원기둥, 팔만 찍은 셀·그림자 비용, 닿는지)을 만들고 10 mm 격자에서 다익스트라로 찾은 자유 곡선 길을 같은 IK·쓸기·링크 검사로 판정한 것. "값 맵 면"은 열마다 지날 수 있는 가장 낮은 높이(초록 비용 1 → 빨강 2.5, 바닥의 빨강은 어느 높이로도 못 지남). 실물 미시험. 필요 높이는 발자국 안 장애물 꼭대기 + 15 mm + 쥐는 높이로, "보수"는 그림자도 장애물로 친 값.</p></div>
     <div class="card" id="taskcard" hidden><h2>작업 계획 (잠시 치우기 · 집게 열림 · 3D 맵, map/task_plan.py)</h2>
       <p><label for="task">계획 <select id="task"></select></label></p>
       <p class="note" id="tasknote"></p>
@@ -166,6 +168,7 @@ const rgbOf = n => { const c = document.createElement("canvas").getContext("2d")
 const VERDICT = { "통과": [60,160,90], "그림자 통과": [230,150,40], "팔 스캔 걸림": [200,110,200], "충돌": [220,50,50], "길 없음": [220,50,50] };
 const ROUTE_C = [50, 120, 230];   // 동시 이동 계획기가 고른 길
 const TASK_C = { "치우기": [240, 140, 30], "다시 치우기": [240, 140, 30], "옮기기": ROUTE_C, "되돌리기": [110, 190, 120] };
+const GRID_C = [40, 200, 200];    // 값 맵 위 격자 탐색(value_plan)이 찾은 길 (청록)
 let TASK_I = 0;
 const curTask = () => (S && S.tasks && S.tasks.length) ? S.tasks[Math.min(TASK_I, S.tasks.length - 1)] : null;
 const taskOn = () => !!(curTask() && $("showW").checked);
@@ -177,7 +180,7 @@ let cam = { az:0, el:0.5, dist:620, t:[0,225,30] }, colorMode = 0;
 function b64(s, T){ const bin = atob(s), u = new Uint8Array(bin.length); for (let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return new T(u.buffer); }
 
 // ---------- WebGL
-let prog, bufP, bufC, bufLP, bufLC, bufAP, bufAC, bufMP, bufMC, bufKP, bufKC, nArm = 0, nMod = 0, nMap = 0, loc = {};
+let prog, bufP, bufC, bufLP, bufLC, bufAP, bufAC, bufMP, bufMC, bufKP, bufKC, bufVP, bufVC, nArm = 0, nMod = 0, nMap = 0, nVal = 0, loc = {};
 function initGL(){
   if (!gl) { $("msg").textContent = "이 브라우저는 WebGL 을 쓸 수 없어 점군을 그릴 수 없습니다."; return false; }
   const vs = "attribute vec3 p;attribute vec3 c;uniform mat4 m;uniform float ps,cut,mode;uniform vec3 tint;varying vec3 v;" +
@@ -192,7 +195,7 @@ function initGL(){
   ["m","ps","cut","mode","tint"].forEach(k => loc[k] = gl.getUniformLocation(prog, k));
   loc.p = gl.getAttribLocation(prog, "p"); loc.c = gl.getAttribLocation(prog, "c");
   gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.c);
-  bufP = gl.createBuffer(); bufC = gl.createBuffer(); bufLP = gl.createBuffer(); bufLC = gl.createBuffer(); bufAP = gl.createBuffer(); bufAC = gl.createBuffer(); bufMP = gl.createBuffer(); bufMC = gl.createBuffer(); bufKP = gl.createBuffer(); bufKC = gl.createBuffer();
+  bufP = gl.createBuffer(); bufC = gl.createBuffer(); bufLP = gl.createBuffer(); bufLC = gl.createBuffer(); bufAP = gl.createBuffer(); bufAC = gl.createBuffer(); bufMP = gl.createBuffer(); bufMC = gl.createBuffer(); bufKP = gl.createBuffer(); bufKC = gl.createBuffer(); bufVP = gl.createBuffer(); bufVC = gl.createBuffer();
   gl.enable(gl.DEPTH_TEST);
   return true;
 }
@@ -239,6 +242,8 @@ function buildLines(){
       for (let i = 1; i < u.length; i++) L([u[i-1][0], u[i-1][1], z], [u[i][0], u[i][1], z], c);
       L([u[0][0], u[0][1], 0], [u[0][0], u[0][1], z], c); const e = u[u.length-1]; L([e[0], e[1], 0], [e[0], e[1], z], c);
       if (s.to_mat) for (let i = 0; i < 12; i++) { const a = i/12*6.283, b = (i+1)/12*6.283; L([s.to_mat[0] + s.r*Math.cos(a), s.to_mat[1] + s.r*Math.sin(a), 1], [s.to_mat[0] + s.r*Math.cos(b), s.to_mat[1] + s.r*Math.sin(b), 1], c); } }); }
+  if ($("showG").checked && !taskOn()) (S.carry || []).forEach(r => { const q = r.grid; if (!q || !q.track_mat) return; const u = q.track_mat;   // 격자 탐색 길: z 는 든 물체 바닥 (청록)
+    for (let i = 1; i < u.length; i++) L(u[i-1], u[i], GRID_C); L([u[0][0], u[0][1], 0], u[0], GRID_C); });
   nLine = P.length / 3;
   gl.bindBuffer(gl.ARRAY_BUFFER, bufLP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW);
   gl.bindBuffer(gl.ARRAY_BUFFER, bufLC); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(C), gl.STATIC_DRAW);
@@ -258,6 +263,8 @@ function draw(){
   if (nPts && $("showT").checked) { bind(bufP, bufC); tint("--srcT"); gl.drawArrays(gl.POINTS, 0, nPts); }
   if (nMap && $("showK").checked) { bind(bufKP, bufKC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6);
     gl.uniform1f(loc.ps, Math.max(2, 0.9 * ((S.map && S.map.cell) || 5) * ov.height / (2 * Math.tan(0.35) * cam.dist))); gl.drawArrays(gl.POINTS, 0, nMap); }
+  if (nVal && $("showV").checked) { bind(bufVP, bufVC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6);                 // 값 맵 면: 열마다 지날 수 있는 가장 낮은 높이 (초록 비용 1 → 빨강 2.5+, 바닥의 빨강 = 어느 높이로도 못 지남)
+    gl.uniform1f(loc.ps, Math.max(3, 0.9 * 10 * ov.height / (2 * Math.tan(0.35) * cam.dist))); gl.drawArrays(gl.POINTS, 0, nVal); }
   if (nMod && $("showM").checked) { bind(bufMP, bufMC); tint("--model"); const skin = S.cloud_model && S.cloud_model.rgb && colorMode === 0;
     gl.uniform1f(loc.mode, skin ? 0 : 2); gl.uniform1f(loc.cut, -1e6);
     gl.uniform1f(loc.ps, Math.max(1, (skin ? Math.max(2.2, +$("psize").value) : 1.6) * dpr * 620 / cam.dist)); gl.drawArrays(gl.POINTS, 0, nMod); }
@@ -277,6 +284,8 @@ function draw(){
     text(screen(M, t[k][0], t[k][1], r.z_bottom + 8), (NAMES[r.cls] || r.cls) + " → " + (r.box === "left" ? "왼쪽" : "오른쪽") + " · " + r.verdict + " · 높이 " + Math.round(r.safe_plan), "rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")", true);
     const q = r.route; if (q && q.track_mat && q.track_mat.length > 3 && !taskOn()) { const u = q.track_mat, j = Math.floor(u.length * 0.6);
       text(screen(M, u[j][0], u[j][1], q.z_bottom + 8), "계획기: " + q.name + " · 높이 " + q.height + " · " + q.time + " s · " + q.verdict, "rgb(" + ROUTE_C.join(",") + ")", true); } });
+  if ($("labels").checked && $("showG").checked && !taskOn()) (S.carry || []).forEach(r => { const q = r.grid; if (!q || !q.track_mat || q.track_mat.length < 3) return; const u = q.track_mat, j = Math.floor(u.length * 0.45);
+    text(screen(M, u[j][0], u[j][1], u[j][2] + 8), "격자: 경유 " + q.n_wps + " · 끝 최고 " + q.tip_max_z + " · " + q.time + " s · " + q.verdict, "rgb(" + GRID_C.join(",") + ")", true); });
   if ($("labels").checked && taskOn()) curTask().steps.forEach(s => { const q = s.route; if (s.status !== "계획" || !q || !q.track_mat || q.track_mat.length < 3) return; const u = q.track_mat, j = Math.floor(u.length * 0.55);
     text(screen(M, u[j][0], u[j][1], q.z_bottom + 8), s.n + ". " + s.kind + " " + (NAMES[s.cls] || s.cls) + " → " + s.to_name + " · 높이 " + q.height + " · " + q.time + " s · " + q.verdict, "rgb(" + (TASK_C[s.kind] || ROUTE_C).join(",") + ")", true); });
   if ($("labels").checked) S.objects.forEach(o => {
@@ -314,18 +323,32 @@ function fillPanel(entry){
   $("objs").innerHTML = "<tr><th>물체</th><th>밑점 X, Y</th><th>높이 mm</th><th>폭 mm</th></tr>" + (rows.join("") || "<tr><td colspan=4>물체 없음</td></tr>");
   const cr = S.carry || [];
   $("carrycard").hidden = !cr.length;
-  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·팔만·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th><th>동시 이동 계획기: 길 · 높이 · 시간 · 판정</th></tr>" + cr.map(r =>
+  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·팔만·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th><th>동시 이동 계획기: 길 · 높이 · 시간 · 판정</th><th>격자 탐색 (값 맵): 경유 · 끝 최고 · 시간 · 판정</th></tr>" + cr.map(r =>
     "<tr><td>" + (NAMES[r.cls] || r.cls) + "<br><small>" + r.id + "</small></td><td>" + (r.box === "left" ? "왼쪽" : "오른쪽") + "</td><td class=num>" + r.h + (r.h_class != null && Math.abs(r.h - r.h_class) > 5 ? "<br><small>(상수 " + r.h_class + ")</small>" : "") +
     "</td><td class=num>" + r.safe_plan + (r.safe_plan !== r.safe_spec ? "<br><small>(물체값 " + r.safe_spec + ")</small>" : "") + "</td><td class=num>" + r.sweep.occ + " · " + (r.sweep.weak || 0) + " · " + r.sweep.prior + " · " + r.sweep.unknown +
     "</td><td class=num>" + r.need_voxel + " / " + r.need_conservative + (r.reachable_at_need ? "" : "<br><small>보수 높이에 닿지 않음</small>") + "</td><td><span style=\"color:rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")\">" + r.verdict + "</span>" +
     (r.sweep.hits && r.sweep.hits.length ? "<br><small>걸린 자리 (" + r.sweep.hits[0][0] + ", " + r.sweep.hits[0][1] + ") 높이 " + r.sweep.hits[0][2] + "</small>" : "") + "</td><td>" +
     (r.route ? (r.route.name ? r.route.name + " · " + r.route.height + " mm · " + r.route.time + " s · " : "") + "<span style=\"color:rgb(" + (VERDICT[r.route.verdict] || VERDICT["통과"]).join(",") + ")\">" + r.route.verdict + "</span>" +
-      "<br><small>후보 " + r.route.n_candidates + "개 중 가능 " + r.route.n_ok + (r.route.sweep ? " · 쓸기 팔만 " + r.route.sweep.weak + "·그림자 " + r.route.sweep.shadow + " · 링크 " + (r.route.link.occ + r.route.link.prior) : "") + "</small>" : "-") + "</td></tr>").join("");
+      "<br><small>후보 " + r.route.n_candidates + "개 중 가능 " + r.route.n_ok + (r.route.sweep ? " · 쓸기 팔만 " + r.route.sweep.weak + "·그림자 " + r.route.sweep.shadow + " · 링크 " + (r.route.link.occ + r.route.link.prior) : "") + "</small>" : "-") + "</td><td>" +
+    (r.grid ? (r.grid.n_wps ? "경유 " + r.grid.n_wps + " · " + r.grid.tip_max_z + " mm · " + r.grid.time + " s · " : "") + "<span style=\"color:rgb(" + (VERDICT[r.grid.verdict] || VERDICT["충돌"]).join(",") + ")\">" + r.grid.verdict + "</span>" +
+      "<br><small>" + (r.grid.sweep ? "쓸기 팔만 " + r.grid.sweep.weak + "·그림자 " + r.grid.sweep.shadow + " · 링크 " + (r.grid.link.occ + r.grid.link.prior) + " · 뛰는 곳 " + r.grid.jumps + " · " : "") + "막힌 셀 " + r.grid.n_blocked + "/" + r.grid.n_cells + " · 탐색 " + r.grid.t_search + " s" + (r.grid.why ? " · " + r.grid.why : "") + "</small>" : "-") + "</td></tr>").join("");
+  $("vobj").innerHTML = cr.filter(r => r.grid && r.grid.surface).map(r => '<option value="' + r.id + '">' + (NAMES[r.cls] || r.cls) + " " + r.id + "</option>").join("");
+  buildValue();
   const tks = S.tasks || [];
   $("taskcard").hidden = !tks.length;
   if (tks.length) { TASK_I = Math.min(TASK_I, tks.length - 1); $("task").innerHTML = tks.map((t, i) => '<option value="' + i + '">' + t.name + "</option>").join(""); $("task").value = TASK_I; fillTask(); }
   $("photos").innerHTML = [["tablet","태블릿 사진"],["arm","팔 카메라 사진"]].filter(([k]) => S.photos && S.photos[k])
     .map(([k, t]) => '<figure><img src="' + S.photos[k] + '" alt="' + t + '"><figcaption>' + t + "</figcaption></figure>").join("") || '<p class="note">사진 없음</p>';
+}
+
+function buildValue(){
+  nVal = 0; if (!S) return; const r = (S.carry || []).find(c => c.id === $("vobj").value); if (!r || !r.grid || !r.grid.surface) return;
+  const P = [], C = [];
+  r.grid.surface.pts.forEach(p => { if (p[2] == null) { P.push(p[0], p[1], 1); C.push(220, 50, 50); return; }
+    const t = Math.min(1, Math.max(0, (p[3] - 1) / 1.5)); P.push(p[0], p[1], p[2]); C.push(Math.round(60 + 170 * t), Math.round(200 - 110 * t), Math.round(120 - 60 * t)); });
+  nVal = P.length / 3;
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufVP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufVC); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(C), gl.STATIC_DRAW);
 }
 
 function fillTask(){
@@ -363,6 +386,9 @@ $("colors").addEventListener("click", e => { const b = e.target.closest("button"
 ["psize","floor","labels","showT","showA","showM","showK"].forEach(id => $(id).addEventListener("input", draw));
 $("showP").addEventListener("input", () => { if (S) { buildLines(); draw(); } });
 $("showW").addEventListener("input", () => { if (S) { buildLines(); draw(); } });
+$("showG").addEventListener("input", () => { if (S) { buildLines(); draw(); } });
+$("showV").addEventListener("input", draw);
+$("vobj").addEventListener("change", () => { buildValue(); draw(); });
 $("task").addEventListener("change", () => { TASK_I = +$("task").value; fillTask(); if (S) { buildLines(); draw(); } });
 $("scene").addEventListener("change", () => show(INDEX.find(e => e.key === $("scene").value)));
 // 장면 파일 내려받기: 아티팩트의 downloads 기능을 쓴다 (소유자 보기에서만 동작, 없으면 단추를 숨긴다)

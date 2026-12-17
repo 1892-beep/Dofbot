@@ -2,6 +2,8 @@
 
 ## 2026-12-17
 
+- 추가: `multiview/map/value_plan.py` — VoxPoser 식 시험: 복셀 맵 위 값 맵(든 물체 원기둥·손목 원기둥 막힘, 장애물 거리 비용, 팔만·그림자 비용, 닿음)과 10 mm 격자 다익스트라로 끝점 길을 찾아 `route_plan` 과 같은 IK·쓸기·링크 검사로 판정·비교. 08:31 장면 5개 물체 모두 통과, 시간은 route_plan 과 ±2 s. 실물 미시험.
+- 변경: `multiview/map/map_scene.py`, `multiview/web/index.html` — 장면 JSON 의 carry 행에 `grid`(격자 길·값 맵 면), 뷰어에 "격자 탐색 길"(청록)·"값 맵 면" 표시와 표 칸. 08:31 장면만 다시 만들었다(다른 장면은 격자 칸이 "-").
 - 변경: `vla_agent/agent_ui.py`·`vla_agent/README.md` — 화면 '예시' 목록이 대회 준비 중 시험용이며 시연에서는 쓰지 않는다는 주석·설명 추가(사용자 결정, 동작 변경 없음).
 - 변경: `multiview/README.md` — `map/` 3D 맵·경로·작업 계획기를 대회 이후 개인 시험 항목으로 분리한다고 명시(사용자 결정). `vla_agent` 의 코드·프롬프트·설정은 읽기만 하며, 최근 커밋이 `vla_agent` 파일을 건드리지 않았음을 확인.
 

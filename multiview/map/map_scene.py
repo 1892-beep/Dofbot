@@ -29,6 +29,7 @@ import build_map                                 # noqa: E402
 import carry_check                               # noqa: E402
 import route_plan                                # noqa: E402
 import task_plan                                 # noqa: E402
+import value_plan                                # noqa: E402
 
 KO = {"vita500": "비타500", "paper_cup": "종이컵", "wood_cube": "원목 큐브", "battery": "건전지", "eraser": "지우개", "pingpong_ball": "탁구공", "ref_tower": "기준 탑"}
 
@@ -103,6 +104,11 @@ def make(folder, d, out_dir, log=print):
         r["route"] = dict(verdict=p["verdict"], n_candidates=p["n_candidates"], n_ok=p["n_ok"],
                           **(dict(name=ch["route"], height=ch["height"], z_bottom=ch["z_bottom"], time=ch["time"], n_via=ch["n_via"], jumps=ch["jumps"],
                                   sweep=ch["sweep"], link=ch["link"], track_mat=ch["track_mat"], need=ch["need"]) if ch else {}))
+    log("값 맵 + 격자 탐색 (value_plan, VoxPoser 식):")
+    grids = value_plan.compare(sc, vm, res, log=log, plans=plans)
+    for r in res["rows"]:
+        if r["id"] in grids:
+            r["grid"] = value_plan.compact(grids[r["id"]]["grid"])
     log("작업 계획기 (task_plan: 잠시 치우기·집게 열림·맵 갱신):")
     tasks = task_plan.plan_scene(sc, vm, res, plans=plans, log=log)
     height, height_cons, unknown_top, observed = vm.height_maps()
@@ -148,6 +154,9 @@ def make(folder, d, out_dir, log=print):
         n_sh, sc.src["cloud"], sc.src["models"],
         (", 팔 스캔 %s" % sc.src["arm"]) if sc.src.get("arm") else "",
         rv.count("통과"), rv.count("그림자 통과"), rv.count("팔 스캔 걸림"), rv.count("길 없음"))
+    gv = [r["grid"]["verdict"] for r in res["rows"] if r.get("grid")]
+    if gv:
+        note += ". 격자 탐색(값 맵): 통과 %d, 그림자 통과 %d, 팔 스캔 걸림 %d, 닿음·길 없음 %d" % (gv.count("통과"), gv.count("그림자 통과"), gv.count("팔 스캔 걸림"), len(gv) - gv.count("통과") - gv.count("그림자 통과") - gv.count("팔 스캔 걸림"))
     t0 = tasks[0]
     note += ". 작업 계획(모두 옮기기): 단계 %d, 잠시 치우기·되돌리기 %d, 제외 %d, 총 %.0f s" % (t0["n_steps"], t0["n_temp"], len(t0["excluded"]), t0["time_total"])
     if len(tasks) > 1:
