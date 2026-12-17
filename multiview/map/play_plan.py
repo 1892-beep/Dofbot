@@ -11,6 +11,7 @@
 검사 (기구학 재생): arm_model 의 실측 치수 모델(calib/homography/dofbot_simple.xml 의 도형)을 그 자세들로 움직이며
   팔 도형 표면 표본점(8 mm)과 든 물체(두 가지로 본다: 집는 순간의 자세로 그리퍼에 고정 / 쥔 점에 매달려 수직 유지 = 계획기의 가정)의 표면이
   복셀 맵의 실측·모델 장애물 셀(자기 자리·바닥층·팔 자신이 찍힌 셀 제외), 상자 벽(도형), 바닥과 겹치는지, 가장 가까운 거리가 얼마인지 센다.
+  든 물체 ↔ 바닥 (2026-12-18): 집은 자리에서 수평 FLOOR_FREE_MM(10) 넘게 벗어난 뒤 든 물체의 가장 낮은 점이 작업대 위 FLOOR_TOUCH_MM(5) 아래면 닿음으로 센다.
   계획기의 검사(끝점 아래 수직 원기둥 + 링크 캡슐)와 다른 형상으로 다시 보는 것이라 서로 견줄 수 있다.
   한계: 모델은 강체(처짐 없음, 명령 각도 그대로), 도형은 기본 도형 근사, 집게 관절부의 폭은 없다. 물리(미끄러짐·떨어짐·밀림)는 보지 않는다.
 단면 (뷰어의 길 단면): 끝 궤적을 따라 간 수평 거리 - 높이. 든 물체가 쓰는 높이 띠와 발자국(반지름 + 여유) 아래 맵 꼭대기(실측·모델 / 팔만 / 그림자).
@@ -46,6 +47,9 @@ STEP_DEG = 3.0          # 검사 표본 간격: 경유점 사이를 관절 최�
 PT_STEP = 8.0           # 도형 표면 표본점 간격 mm
 ARM_SELF = (60.0, 150.0)  # 관측 자세의 팔 자신이 찍힌 셀 (map_scene.self_cells: |X| < 60, Y < 150) 은 검사에서 뺀다
 HIT_MM = 0.5            # 상자 벽(도형)까지 이 거리 안이면 닿음
+FLOOR_TOUCH_MM = 5.0    # 든 물체의 가장 낮은 점이 작업대 위 이 높이보다 낮으면 바닥에 닿는 것으로 센다: 계획기의 쓸기(route_plan.sweep_cells)가 든 물체 아래로 보는 여유 5 mm,
+                        #   명령 각도에 든 처짐 보정(약 5 mm)과 같은 크기. 04:08 비타500 격자 길(2026-12-18)은 바닥 여유 0~3 mm 로 80 mm 넘게 갔고 MuJoCo 에서 병이 작업대에 끌렸다
+FLOOR_FREE_MM = 10.0    # 집은 자리에서 수평으로 이만큼 벗어나기 전에는 바닥 닿음을 세지 않는다 (집는 순간 물체는 바닥에 놓여 있다)
 SAMPLES = 4             # 단면 표본 (경유점 사이, route_plan.SAMPLES 와 같음)
 
 
@@ -288,8 +292,9 @@ def replay_check(world, model, kf, marks, obj_pts, T_obj0, items=(), per_kf=True
     def blank(with_obj):
         d = dict(arm=dict(hit=0, weak=0, clear=999.0, at=None), wall=dict(hit=0, clear=999.0, at=None), floor=dict(hit=0, min_z=999.0, at=None), owners=[], n=0)
         if with_obj:
-            d["obj"] = dict(hit=0, weak=0, wall=0, clear=999.0, at=None)
-            d["obj_up"] = dict(hit=0, weak=0, wall=0, clear=999.0, at=None)
+            # floor: 집은 자리를 벗어난 뒤 바닥 여유가 FLOOR_TOUCH_MM 아래인 표본 수, floor_z: 그 구간의 가장 낮은 점 높이 (벗어난 적이 없으면 None)
+            d["obj"] = dict(hit=0, weak=0, wall=0, floor=0, floor_z=None, floor_at=None, clear=999.0, at=None)
+            d["obj_up"] = dict(hit=0, weak=0, wall=0, floor=0, floor_z=None, floor_at=None, clear=999.0, at=None)
         return d
     G = dict(pre=blank(False), carry=blank(True), post=blank(False))
     first = None
@@ -383,13 +388,23 @@ def replay_check(world, model, kf, marks, obj_pts, T_obj0, items=(), per_kf=True
                     if (dw < HIT_MM).any():
                         g[key]["wall"] += 1
                         hit_now = hit_now or ("%s ↔ 상자 벽" % label, XY[iw], p[iw, 2])
+                    # 든 물체 ↔ 바닥: 집은 자리에서 벗어난 뒤(들어 올리지 않고 옆으로 가면 끌린다)
+                    if math.hypot(TT[0, 3] - T_obj0[0, 3], TT[1, 3] - T_obj0[1, 3]) > FLOOR_FREE_MM:
+                        il = int(p[:, 2].argmin())
+                        zl = float(p[il, 2])
+                        if g[key]["floor_z"] is None or zl < g[key]["floor_z"]:
+                            g[key]["floor_z"] = round(zl, 1)
+                            g[key]["floor_at"] = dict(t=int(t), mat=[round(float(XY[il, 0]), 1), round(float(XY[il, 1]), 1), round(zl, 1)])
+                        if zl < FLOOR_TOUCH_MM:
+                            g[key]["floor"] += 1
+                            hit_now = hit_now or ("%s ↔ 바닥" % label, XY[il], zl)
             if hit_now and first is None:
                 first = dict(t=int(t), what=hit_now[0], mat=[round(float(hit_now[1][0]), 1), round(float(hit_now[1][1]), 1), round(float(hit_now[2]), 1)])
     verdicts = {}
     for key, g in G.items():
         g["owners"] = [dict(id=oid, name=name) for oid, name in g.pop("_own")]
-        hard = g["arm"]["hit"] + g["wall"]["hit"] + g["floor"]["hit"] + (g["obj_up"]["hit"] + g["obj_up"]["wall"] if "obj_up" in g else 0)
-        soft = (g["obj"]["hit"] + g["obj"]["wall"]) if "obj" in g else 0
+        hard = g["arm"]["hit"] + g["wall"]["hit"] + g["floor"]["hit"] + (g["obj_up"]["hit"] + g["obj_up"]["wall"] + g["obj_up"]["floor"] if "obj_up" in g else 0)
+        soft = (g["obj"]["hit"] + g["obj"]["wall"] + g["obj"]["floor"]) if "obj" in g else 0
         weak = g["arm"]["weak"] + (g["obj_up"]["weak"] if "obj_up" in g else 0)
         verdicts[key] = "닿음" if hard else ("기울면 닿음" if soft else ("팔 스캔 걸림" if weak else "통과"))
     res = dict(samples=n_s, groups=G, verdict=verdicts, first_hit=first)
@@ -472,12 +487,16 @@ def sim_line(sim):
         det = ["팔 여유 %.0f" % g["arm"]["clear"]]
         if "obj_up" in g:
             det.append("물체 여유 수직 %.0f·고정 %.0f" % (g["obj_up"]["clear"], g["obj"]["clear"]))
+            if g["obj_up"]["floor_z"] is not None:
+                det.append("물체 바닥 여유 수직 %.0f·고정 %.0f" % (g["obj_up"]["floor_z"], g["obj"]["floor_z"]))
         det.append("벽 %.0f" % g["wall"]["clear"])
-        n_hit = g["arm"]["hit"] + g["wall"]["hit"] + g["floor"]["hit"] + (g["obj_up"]["hit"] + g["obj_up"]["wall"] if "obj_up" in g else 0)
+        n_hit = g["arm"]["hit"] + g["wall"]["hit"] + g["floor"]["hit"] + (g["obj_up"]["hit"] + g["obj_up"]["wall"] + g["obj_up"]["floor"] if "obj_up" in g else 0)
+        if "obj_up" in g and g["obj_up"]["floor"]:
+            det.append("든 물체가 바닥에 닿는 표본 %d" % g["obj_up"]["floor"])
         if n_hit:
             det.append("닿은 표본 %d/%d (%s)" % (n_hit, g["n"], ", ".join(o["name"] for o in g["owners"]) or "벽·바닥"))
-        if "obj" in g and (g["obj"]["hit"] + g["obj"]["wall"]):
-            det.append("고정이면 닿는 표본 %d" % (g["obj"]["hit"] + g["obj"]["wall"]))
+        if "obj" in g and (g["obj"]["hit"] + g["obj"]["wall"] + g["obj"]["floor"]):
+            det.append("고정이면 닿는 표본 %d" % (g["obj"]["hit"] + g["obj"]["wall"] + g["obj"]["floor"]))
         out.append(txt + " [" + ", ".join(det) + "]")
     return " · ".join(out)
 

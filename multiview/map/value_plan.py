@@ -13,7 +13,10 @@ LLM 이 값 맵을 짜는 부분은 아직 없고, 값 맵은 규칙으로 만�
   팔만 찍음: 팔 스캔만 찍은 셀(태블릿 그림자 안)과 겹치면 비용 W_WEAK (막지 않음, route_plan 과 같다).
   그림자   : 바닥에 붙은 미관측 셀과 겹치면 비용 W_SHADOW.
   닿음     : 1번 축 반지름·정면 각 1차 거름 뒤, 탐색 중 처음 꺼내는 셀마다 pick_yolo.reachable 로 IK 가 되는지 본다 (안 되면 막힘).
-탐색: 10 mm 격자(맵 5 mm 를 2x2x2 로 묶어 최악값), 26-이웃 다익스트라, 변 비용 = 길이 x 두 셀 비용 평균. 시작 (집는 점, z_g) → 목적지 (상자, 내려놓는 높이).
+탐색: 10 mm 격자(맵 5 mm 를 2x2x2 로 묶어 최악값), 26-이웃 다익스트라, 변 비용 = 길이 x 두 셀 비용 평균. 시작 (집는 점 위 들어올린 높이) → 목적지 (상자, 내려놓는 높이).
+들어올리기 (2026-12-18): 길의 첫 구간은 집는 점에서 수직으로 LIFT_MM 이상 올리는 구간이고, 탐색은 그 꼭대기 셀에서 시작한다. 탐색 중에는 그 층보다 낮은 셀을
+  목적지 열(내려놓는 자리 바로 위)에서만 쓴다 = 옮기는 동안 든 물체 바닥이 작업대 위 LIFT_MM 이상. 그 전에는 집는 점 높이에서 탐색을 시작하고 바닥 여유를
+  비용에 넣지 않아, 집은 뒤 들어 올리지 않고 옆으로 가는 길이 나왔다 (04:08 비타500: 끝이 10 mm 오르기 전에 수평 115 mm, MuJoCo 재생에서 병이 작업대에 끌림 8.8 s).
 검증: 나온 셀 열을 직선으로 줄이고(3D 더글러스-포이커) route_plan 과 같은 8 mm IK·동시 이동 끝 궤적 쓸기·링크 검사·시간으로 판정해 route_plan 의 고른 길과 비교한다.
 팔·카메라를 쓰지 않는다. vla_agent·l2_sort_v2·calib 는 import 만 한다.
 """
@@ -49,6 +52,8 @@ WRIST_R = 20.0          # 손목·그리퍼 몸체 반지름 (route_plan LINK_R 
 WRIST_Z = (20.0, 110.0) # 끝 위 이 구간을 손목으로 본다 (링크 검사가 끝에서 40 mm 를 빼는 것과 비슷하게)
 REACH_R = (150.0, 310.0)
 REACH_ANG = 80.0        # 정면 ±도
+LIFT_MM = 30.0          # 옆으로 가기 전에 수직으로 올리는 높이의 하한 (탐색 격자 층 가운데에 맞춰 올림: 30~40 mm). 옮기는 동안 든 물체 바닥의 최소 높이이기도 하다.
+                        #   20 으로는 04:08 지우개가 들어올린 자리에서 자기 그림자 셀 5개(높이 10~15 층)에 든 물체 아래 여유 띠가 걸려 "그림자 통과" 가 됐다
 SIMPLIFY_MM = 5.0       # 셀 열 → 직선 줄이기 허용 오차
 TIP_BELOW = 5.0         # 검증(route_plan.sweep_cells)은 그리퍼 끝(FK) 높이로 든 물체 바닥을 잡는다: 끝은 쥐는 면보다 GRASP_BACK(10) 아래, 처짐 보정으로 약 5 위
                         #   → 쥐는 면 기준인 값 맵보다 약 5 mm 낮게 본다. 값 맵도 그만큼 낮춰 탐색한 길이 검증에서 걸리지 않게 한다 (2026-12-17: 상자 벽 꼭대기를 스치던 길)
@@ -141,8 +146,8 @@ class Grid(object):
         return (self.x0 + (kx + 0.5) * self.cell, self.y0 + (ky + 0.5) * self.cell, self.z0 + (kz + 0.5) * self.cell)
 
 
-def dijkstra(g, blocked, cost, start, goal, z_lo, z_hi, reach_fn, log):
-    """26-이웃 다익스트라. reach_fn(X,Y,z) → bool (처음 꺼낼 때 한 번). 반환 (셀 열, 비용, 통계)"""
+def dijkstra(g, blocked, cost, start, goal, z_lo, z_hi, reach_fn, log, kz_min=0):
+    """26-이웃 다익스트라. reach_fn(X,Y,z) → bool (처음 꺼낼 때 한 번). kz_min 보다 낮은 층은 목적지 열에서만 쓴다. 반환 (셀 열, 비용, 통계)"""
     kz_lo = max(0, int(math.floor((z_lo - g.z0) / g.cell)))
     kz_hi = min(g.nz - 1, int(math.floor((z_hi - g.z0) / g.cell)))
     dist = {start: 0.0}
@@ -173,6 +178,8 @@ def dijkstra(g, blocked, cost, start, goal, z_lo, z_hi, reach_fn, log):
             if not (kz_lo <= n[0] <= kz_hi and 0 <= n[1] < g.ny and 0 <= n[2] < g.nx) or n in done:
                 continue
             if blocked[n] and n != goal:
+                continue
+            if n[0] < kz_min and (n[1], n[2]) != (goal[1], goal[2]):
                 continue
             nd = d + g.cell * math.sqrt(dz * dz + dy * dy + dx * dx) * 0.5 * (ck + cost[n])
             if nd < dist.get(n, float("inf")):
@@ -262,9 +269,13 @@ def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None):
     blocked, cost = downsample(vm, V["blocked"], V["cost"], f)
     t_maps = time.time() - t0
     s_mat, d_mat = base_to_mat(start[0], start[1]), base_to_mat(dst[0], dst[1])
-    ks, kg = g.cell_of(s_mat[0], s_mat[1], z_g), g.cell_of(d_mat[0], d_mat[1], z_d)
+    # 들어올리기: 집는 점에서 수직으로 LIFT_MM 이상 (탐색 격자 층 가운데까지). 탐색은 그 꼭대기 셀에서 시작한다
+    kz_lift = min(g.nz - 1, int(math.ceil((z_g + LIFT_MM - g.z0) / g.cell - 0.5)))
+    z_lift = g.z0 + (kz_lift + 0.5) * g.cell
+    kg = g.cell_of(d_mat[0], d_mat[1], z_d)
+    ks = g.cell_of(s_mat[0], s_mat[1], z_lift)
     notes = []
-    for name, kk in (("시작", ks), ("목적지", kg)):
+    for name, kk in (("들어올린 자리", ks), ("목적지", kg)):
         if blocked[kk]:
             notes.append("%s 셀이 막혀 있어 억지로 연다" % name)
             blocked[kk] = False
@@ -279,7 +290,7 @@ def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None):
 
     z_lo, z_hi = min(z_g, z_d) - 5.0, max_safe + 5.0
     t0 = time.time()
-    cells, dcost, stat = dijkstra(g, blocked, cost, ks, kg, z_lo, z_hi, reach_fn, log)
+    cells, dcost, stat = dijkstra(g, blocked, cost, ks, kg, z_lo, z_hi, reach_fn, log, kz_min=kz_lift)
     t_search = time.time() - t0
     out.update(n_blocked=int(blocked.sum()), n_cells=int(blocked.size), t_maps=round(t_maps, 1), t_search=round(t_search, 1), search=stat, notes=notes,
                surface=surface(g, blocked, cost, z_lo, z_hi, z_g), z_off=z_g, vol=volume(g, blocked, cost, V["unreach"]))
@@ -288,15 +299,17 @@ def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None):
         log("  %-8s 격자 길 없음 (%s)" % (out["ko"], out["why"]))
         return out
     pts_mat = [g.center(kk) for kk in cells]
-    pts = [(start[0], start[1], z_g)] + [tuple(carry_check.mat_to_base(X, Y)) + (z,) for X, Y, z in pts_mat[1:-1]] + [(dst[0], dst[1], z_d)]
-    wps = simplify(pts, SIMPLIFY_MM)
+    lift_top = (start[0], start[1], z_lift)                 # 집는 점 바로 위 (셀 가운데가 아니라 집는 점의 xy: 첫 구간이 수직이 되게)
+    pts = [(start[0], start[1], z_g), lift_top] + [tuple(carry_check.mat_to_base(X, Y)) + (z,) for X, Y, z in pts_mat[1:-1]] + [(dst[0], dst[1], z_d)]
+    wps = [pts[0]] + simplify(pts[1:], SIMPLIFY_MM)         # 들어올린 자리는 줄이지 않고 경유점으로 남긴다
     legs = []
     for i, (p0, p1) in enumerate(zip(wps[:-1], wps[1:])):
         label = "들어올리기" if i == 0 else ("상자 안으로" if i == len(wps) - 2 else "격자 %d/%d" % (i, len(wps) - 2))
         legs.append((label, p0, p1))
     row = dict(n_cells_path=len(cells), n_wps=len(wps), wps=[[round(v, 1) for v in p] for p in wps], grid_cost=round(dcost, 1),
                max_z=round(max(p[2] for p in pts), 1),
-               track_mat=[[round(X, 1), round(Y, 1), round(z - z_g, 1)] for X, Y, z in ([(s_mat[0], s_mat[1], z_g)] + pts_mat[1:-1] + [(d_mat[0], d_mat[1], z_d)])])  # z 는 든 물체 바닥
+               lift=round(z_lift - z_g, 1),
+               track_mat=[[round(X, 1), round(Y, 1), round(z - z_g, 1)] for X, Y, z in ([(s_mat[0], s_mat[1], z_g), (s_mat[0], s_mat[1], z_lift)] + pts_mat[1:-1] + [(d_mat[0], d_mat[1], z_d)])])  # z 는 든 물체 바닥
     try:
         steps = RP.solve(P, legs, roll, int(spec["close"]))
     except RuntimeError as e:
@@ -332,7 +345,7 @@ def compact(gp):
     d = dict(verdict=gp["verdict"], why=gp.get("why"), t_search=gp.get("t_search"), n_blocked=gp.get("n_blocked"), n_cells=gp.get("n_cells"),
              surface=gp.get("surface"), z_off=gp.get("z_off"), notes=gp.get("notes"), vol=gp.get("vol"))
     if c:
-        d.update(n_wps=c["n_wps"], tip_max_z=c["tip_max_z"], time=c.get("time"), jumps=c.get("jumps"), n_via=c.get("n_via"), sweep=c.get("sweep"), link=c.get("link"),
+        d.update(lift=c.get("lift"), n_wps=c["n_wps"], tip_max_z=c["tip_max_z"], time=c.get("time"), jumps=c.get("jumps"), n_via=c.get("n_via"), sweep=c.get("sweep"), link=c.get("link"),
                  length=c.get("length"), track_mat=c["track_mat"], wps=c["wps"], score=c.get("score"))
     return d
 
