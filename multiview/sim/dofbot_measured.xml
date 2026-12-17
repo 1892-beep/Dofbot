@@ -1,0 +1,137 @@
+<!-- DOFBOT 실측 치수 모델. multiview/map/arm_model.py 가 calib/homography/dofbot_simple.xml 에서 만든 파일 (직접 고치지 말 것).
+     MuJoCo 에서 불러 보지 못했다 (미시험). 바꾼 것:
+       - 어깨 축 높이 107.5 → 117.5 mm (베이스 10.0 mm 올림)
+       - link3 자리 82.85 → 83.00 mm
+       - link4 자리 82.85 → 83.00 mm
+       - 끝점 4번 축에서 193.85 → 189.0 mm, 옆 -7.0 mm
+       - 집게 열림 34 → 70 mm (서보6 180° 에서 7.8 mm), 손가락 길이 85.2 mm, 옆 -7.0 mm
+       - 4번 관절 범위 -90~90 → -90~137°
+       - left 상자: 중심 (45, 215), 안쪽 140 x 120, 벽 높이 60, 두께 5 mm
+       - right 상자: 중심 (45, -215), 안쪽 140 x 120, 벽 높이 60, 두께 5 mm
+-->
+<mujoco model="dofbot_measured">
+  <compiler angle="degree" autolimits="true" />
+  <option integrator="implicitfast" timestep="0.002" />
+  <visual>
+    <global azimuth="140" elevation="-25" offheight="2400" offwidth="2400" />
+    <quality offsamples="8" shadowsize="4096" />
+    <headlight ambient="0.38 0.38 0.38" diffuse="0.22 0.22 0.22" specular="0 0 0" />
+    <map znear="0.01" />
+  </visual>
+  <asset>
+    <texture builtin="gradient" height="512" rgb1="0.97 0.98 1.0" rgb2="0.90 0.93 0.97" type="skybox" width="64" />
+    <texture file="../../calib/homography/calib_mat.png" name="mat" type="2d" />
+    <material name="matm" shininess="0" specular="0" texture="mat" />
+    <texture builtin="flat" height="64" name="wood" rgb1="0.80 0.78 0.74" type="2d" width="64" />
+    <material name="table" reflectance="0.03" shininess="0.1" specular="0.05" texture="wood" />
+    <material name="green" rgba="0.05 0.52 0.25 1" shininess="0.6" specular="0.6" />
+    <material name="black" rgba="0.09 0.09 0.10 1" shininess="0.3" specular="0.3" />
+    <material name="silver" rgba="0.75 0.76 0.78 1" shininess="0.6" specular="0.6" />
+  </asset>
+  <default>
+    <joint armature="0.01" damping="0.4" frictionloss="0.02" />
+    <position forcerange="-3 3" kp="20" kv="1.2" />
+    <geom solref="0.004 1" />
+  </default>
+  <worldbody>
+    <light castshadow="true" diffuse="0.6 0.6 0.6" dir="-0.2 0.2 -1" pos="0.3 -0.3 0.9" specular="0.2 0.2 0.2" />
+    <light castshadow="false" diffuse="0.18 0.18 0.18" dir="0.3 -0.3 -1" pos="-0.4 0.5 0.8" specular="0 0 0" />
+    <geom material="table" name="table" size="1.5 1.5 0.05" type="plane" />
+    <geom conaffinity="0" contype="0" material="matm" name="mat" pos="0.20500000000000002 0 0.0005" size="0.105 0.1485 0.0005" type="box" />
+    <body name="base" pos="0 0 0.01">
+      <geom name="riser" pos="-0.055 0 -0.005" rgba="0.30 0.31 0.33 1" size="0.125 0.065 0.005" type="box" />
+      <geom material="black" pos="-0.055 0 0.012" size="0.125 0.065 0.003" type="box" />
+      <geom material="silver" pos="0.05 0.05 0.006" size="0.006 0.006" type="cylinder" />
+      <geom material="silver" pos="0.05 -0.05 0.006" size="0.006 0.006" type="cylinder" />
+      <geom material="silver" pos="-0.16 0.05 0.006" size="0.006 0.006" type="cylinder" />
+      <geom material="silver" pos="-0.16 -0.05 0.006" size="0.006 0.006" type="cylinder" />
+      <geom pos="-0.115 0 0.030" rgba="0.05 0.25 0.12 1" size="0.04 0.05 0.004" type="box" />
+      <geom pos="-0.115 0 0.046" rgba="0.15 0.15 0.16 1" size="0.022 0.022 0.012" type="box" />
+      <geom material="green" pos="0 0 0.030" size="0.045 0.003" type="cylinder" />
+      <geom pos="0.030 0.030 0.024" rgba="0.75 0.6 0.2 1" size="0.004 0.012" type="cylinder" />
+      <geom pos="-0.030 0.030 0.024" rgba="0.75 0.6 0.2 1" size="0.004 0.012" type="cylinder" />
+      <geom pos="0.030 -0.030 0.024" rgba="0.75 0.6 0.2 1" size="0.004 0.012" type="cylinder" />
+      <geom pos="-0.030 -0.030 0.024" rgba="0.75 0.6 0.2 1" size="0.004 0.012" type="cylinder" />
+      <geom material="green" pos="0 0 0.046" size="0.045 0.012" type="cylinder" />
+      <site name="base_site" pos="0 0 0" size="0.001" />
+      <body name="link1" pos="0 0 0.06605">
+        <joint axis="0 0 1" name="joint1" range="-90 90" />
+        <geom material="green" pos="0 0 -0.002" size="0.040 0.004" type="cylinder" />
+        <geom material="black" pos="0 0 0.03745" size="0.020 0.012 0.022" type="box" />
+        <geom material="green" pos="0 0 0.018" size="0.012 0.022 0.020" type="box" />
+        <body name="link2" pos="0 0 0.04145">
+          <joint axis="0 1 0" name="joint2" range="-90 90" />
+          <geom euler="90 0 0" material="silver" size="0.012 0.026" type="cylinder" />
+          <geom material="green" pos="0 0.024 0.041425" size="0.013 0.0015 0.041425" type="box" />
+          <geom material="green" pos="0 -0.024 0.041425" size="0.013 0.0015 0.041425" type="box" />
+          <geom material="green" pos="0 0 0.041425" size="0.013 0.024 0.002" type="box" />
+          <body name="link3" pos="0 0 0.083">
+            <joint axis="0 1 0" name="joint3" range="-90 90" />
+            <geom material="black" size="0.019 0.020 0.011" type="box" />
+            <geom euler="90 0 0" material="silver" size="0.011 0.026" type="cylinder" />
+            <geom material="green" pos="0 0.024 0.041425" size="0.013 0.0015 0.041425" type="box" />
+            <geom material="green" pos="0 -0.024 0.041425" size="0.013 0.0015 0.041425" type="box" />
+            <geom material="green" pos="0 0 0.041425" size="0.013 0.024 0.002" type="box" />
+            <body name="link4" pos="0 0 0.083">
+              <joint axis="0 1 0" name="joint4" range="-90 137" />
+              <geom material="black" size="0.019 0.020 0.011" type="box" />
+              <geom euler="90 0 0" material="silver" size="0.011 0.026" type="cylinder" />
+              <geom material="green" pos="0 0 0.040925" size="0.014 0.022 0.030925" type="box" />
+              <geom material="black" pos="-0.034 0 0.053172" size="0.022 0.016 0.0015" type="box" />
+              <geom pos="-0.040 0 0.057172" rgba="0.05 0.3 0.15 1" size="0.012 0.012 0.002" type="box" />
+              <geom material="black" pos="-0.040 0 0.065172" size="0.007 0.008" type="cylinder" />
+              <camera fovy="62" name="wrist" pos="-0.040 0 0.073172" xyaxes="0 -1 0 -1 0 0" />
+              <site name="cam_site" pos="-0.040 0 0.073172" size="0.001" />
+              <body name="camframe" pos="-0.040 0 0.073172" xyaxes="0 -1 0 1 0 0" />
+              <body name="link5" pos="0 0 0.07385">
+                <joint axis="0 0 1" name="joint5" range="-90 180" />
+                <geom material="black" pos="0 0 0.010" size="0.018 0.026 0.014" type="box" />
+                <geom material="black" pos="-0.007 0 0.028" size="0.01 0.051 0.004" type="box" />
+                <body name="finger_l" pos="-0.007 0.046 0.03">
+                  <joint axis="0 -1 0" damping="2" name="finger_l" range="0 0.03111" type="slide" />
+                  <geom material="black" pos="0 0 0.042575" size="0.008 0.003 0.042575" type="box" />
+                  <geom friction="2 0.05 0.001" pos="0 -0.007 0.07515" rgba="0.2 0.2 0.22 1" size="0.01 0.004 0.01" type="box" />
+                </body>
+                <body name="finger_r" pos="-0.007 -0.046 0.03">
+                  <joint axis="0 1 0" damping="2" name="finger_r" range="0 0.03111" type="slide" />
+                  <geom material="black" pos="0 0 0.042575" size="0.008 0.003 0.042575" type="box" />
+                  <geom friction="2 0.05 0.001" pos="0 0.007 0.07515" rgba="0.2 0.2 0.22 1" size="0.01 0.004 0.01" type="box" />
+                </body>
+                <site group="4" name="tcp" pos="-0.007 0 0.11515" rgba="0.94 0.35 0.16 1" size="0.004" />
+                <body name="tcpframe" pos="-0.007 0 0.11515" />
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <camera fovy="38" name="hero" pos="0.52 -0.50 0.38" xyaxes="0.70 0.72 0 -0.33 0.32 0.89" />
+    <camera fovy="30" name="side" pos="0.10 -0.85 0.16" xyaxes="1 0 0 0 0 1" />
+    <camera fovy="30" name="top" pos="0.12 0 1.1" xyaxes="0 -1 0 1 0 0" />
+    <body name="box_left" pos="0.045 0.215 0">
+      <geom pos="0 0 0.001" rgba="0.15 0.39 0.92 1" size="0.075 0.065 0.001" type="box" />
+      <geom pos="0.0725 0 0.03" rgba="0.15 0.39 0.92 1" size="0.0025 0.065 0.03" type="box" />
+      <geom pos="-0.0725 0 0.03" rgba="0.15 0.39 0.92 1" size="0.0025 0.065 0.03" type="box" />
+      <geom pos="0 0.0625 0.03" rgba="0.15 0.39 0.92 1" size="0.075 0.0025 0.03" type="box" />
+      <geom pos="0 -0.0625 0.03" rgba="0.15 0.39 0.92 1" size="0.075 0.0025 0.03" type="box" />
+    </body>
+    <body name="box_right" pos="0.045 -0.215 0">
+      <geom pos="0 0 0.001" rgba="0.94 0.35 0.16 1" size="0.075 0.065 0.001" type="box" />
+      <geom pos="0.0725 0 0.03" rgba="0.94 0.35 0.16 1" size="0.0025 0.065 0.03" type="box" />
+      <geom pos="-0.0725 0 0.03" rgba="0.94 0.35 0.16 1" size="0.0025 0.065 0.03" type="box" />
+      <geom pos="0 0.0625 0.03" rgba="0.94 0.35 0.16 1" size="0.075 0.0025 0.03" type="box" />
+      <geom pos="0 -0.0625 0.03" rgba="0.94 0.35 0.16 1" size="0.075 0.0025 0.03" type="box" />
+    </body>
+  </worldbody>
+  <equality>
+    <joint joint1="finger_l" joint2="finger_r" polycoef="0 1 0 0 0" />
+  </equality>
+  <actuator>
+    <position ctrlrange="-90 90" joint="joint1" name="a1" />
+    <position ctrlrange="-90 90" joint="joint2" name="a2" />
+    <position ctrlrange="-90 90" joint="joint3" name="a3" />
+    <position ctrlrange="-90 137" joint="joint4" name="a4" />
+    <position ctrlrange="-90 180" joint="joint5" name="a5" />
+    <position ctrlrange="0 0.03111" forcerange="-8 8" joint="finger_l" kp="200" kv="5" name="grip" />
+  </actuator>
+</mujoco>

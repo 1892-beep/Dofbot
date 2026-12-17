@@ -30,6 +30,8 @@ import carry_check                               # noqa: E402
 import route_plan                                # noqa: E402
 import task_plan                                 # noqa: E402
 import value_plan                                # noqa: E402
+import arm_model                                 # noqa: E402
+import play_plan                                 # noqa: E402
 
 KO = {"vita500": "비타500", "paper_cup": "종이컵", "wood_cube": "원목 큐브", "battery": "건전지", "eraser": "지우개", "pingpong_ball": "탁구공", "ref_tower": "기준 탑"}
 
@@ -111,6 +113,11 @@ def make(folder, d, out_dir, log=print):
             r["grid"] = value_plan.compact(grids[r["id"]]["grid"])
     log("작업 계획기 (task_plan: 잠시 치우기·집게 열림·맵 갱신):")
     tasks = task_plan.plan_scene(sc, vm, res, plans=plans, log=log)
+    log("기구학 재생 검사 (play_plan: DOFBOT 모델로 집어 옮기기 한 번 전체, 물리 없음):")
+    plays = play_plan.play_scene(sc, vm, res, plans, grids, tasks=tasks, log=log)
+    for r in res["rows"]:
+        if r["id"] in plays:
+            r["play"] = plays[r["id"]]
     height, height_cons, unknown_top, observed = vm.height_maps()
     shadow, _, _ = vm.shadow_mask()
     # 맵 셀 점군: 실측·모델 전부, 그림자는 바닥 위 150 mm 까지
@@ -141,6 +148,7 @@ def make(folder, d, out_dir, log=print):
     cfg_ = carry_check.load_cfg()
     scene["park_spots"] = dict((k, list(v)) for k, v in task_plan.park_spots(cfg_).items())
     scene["cells"] = task_plan.cells_cfg(cfg_)
+    scene["arm_model"] = arm_model.measured_model(cfg_)
     fname = "scene_%s_map.json" % folder
     with open(os.path.join(out_dir, fname), "w") as f:
         json.dump(scene, f, ensure_ascii=False, separators=(",", ":"))
@@ -157,6 +165,14 @@ def make(folder, d, out_dir, log=print):
     gv = [r["grid"]["verdict"] for r in res["rows"] if r.get("grid")]
     if gv:
         note += ". 격자 탐색(값 맵): 통과 %d, 그림자 통과 %d, 팔 스캔 걸림 %d, 닿음·길 없음 %d" % (gv.count("통과"), gv.count("그림자 통과"), gv.count("팔 스캔 걸림"), len(gv) - gv.count("통과") - gv.count("그림자 통과") - gv.count("팔 스캔 걸림"))
+    pv = [(k, p[k]["sim"]["verdict"], (p[k].get("sim_task") or {}).get("verdict")) for p in plays.values() for k in ("route", "grid") if p.get(k) and p[k].get("sim")]
+    if pv:
+        n_carry = sum(1 for _, v, _ in pv if v["carry"] in ("통과", "팔 스캔 걸림"))
+        n_tilt = sum(1 for _, v, _ in pv if v["carry"] == "기울면 닿음")
+        n_pre = sum(1 for _, v, _ in pv if v["pre"] == "닿음")
+        n_pre_ok = sum(1 for _, v, vt in pv if v["pre"] == "닿음" and vt and vt["pre"] != "닿음")
+        note += ". 기구학 재생 검사(DOFBOT 모델, 물리 없음) %d개 길: 옮기기 구간 통과 %d%s, 닿음 %d; 접근 구간 닿음 %d (그중 작업 순서대로면 통과 %d)" % (
+            len(pv), n_carry, (", 기울면 닿음 %d" % n_tilt) if n_tilt else "", len(pv) - n_carry - n_tilt, n_pre, n_pre_ok)
     t0 = tasks[0]
     note += ". 작업 계획(모두 옮기기): 단계 %d, 잠시 치우기·되돌리기 %d, 제외 %d, 총 %.0f s" % (t0["n_steps"], t0["n_temp"], len(t0["excluded"]), t0["time_total"])
     if len(tasks) > 1:

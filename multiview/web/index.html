@@ -13,16 +13,19 @@
   --bg:#eef0f3; --panel:#fbfcfd; --stage:#dfe3e8; --fg:#182028; --muted:#5a6673; --line:#cdd3da;
   --accent:#1f5fbf; --accent-soft:#dbe7f8; --warn:#a8530a; --warn-soft:#f8e8d4;
   --grid:#b4bcc6; --work:#1f5fbf; --det:#c2410c; --cam:#0f766e; --marker:#39424d; --srcT:#2563eb; --srcA:#d97706; --model:#c026d3;
+  --s-route:#257de0; --s-grid:#00b894; --t-solid:#4f5a66; --t-weak:#7a8591; --t-shadow:#a4aeb9; --v-grid:#e2e6eb; --v-axis:#9aa4af; --good:#1b7f4d; --crit:#c22f2f;
   --font:"IBM Plex Sans KR",system-ui,"Segoe UI","Noto Sans KR",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
 }
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
   --bg:#12161b; --panel:#1a2027; --stage:#0d1014; --fg:#e4e8ed; --muted:#93a0ae; --line:#2e3742;
   --accent:#7fb0f5; --accent-soft:#1d3050; --warn:#f0a35a; --warn-soft:#3a2a17;
-  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; --srcT:#60a5fa; --srcA:#fbbf24; --model:#e879f9; color-scheme:dark } }
+  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; --srcT:#60a5fa; --srcA:#fbbf24; --model:#e879f9;
+  --s-route:#338ced; --s-grid:#00a888; --t-solid:#c3cbd4; --t-weak:#8d98a4; --t-shadow:#5d6874; --v-grid:#283039; --v-axis:#5a6572; --good:#4cc38a; --crit:#ff7b72; color-scheme:dark } }
 :root[data-theme="dark"]{
   --bg:#12161b; --panel:#1a2027; --stage:#0d1014; --fg:#e4e8ed; --muted:#93a0ae; --line:#2e3742;
   --accent:#7fb0f5; --accent-soft:#1d3050; --warn:#f0a35a; --warn-soft:#3a2a17;
-  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; --srcT:#60a5fa; --srcA:#fbbf24; --model:#e879f9; color-scheme:dark }
+  --grid:#3b4652; --work:#7fb0f5; --det:#fb923c; --cam:#5eead4; --marker:#8a96a3; --srcT:#60a5fa; --srcA:#fbbf24; --model:#e879f9;
+  --s-route:#338ced; --s-grid:#00a888; --t-solid:#c3cbd4; --t-weak:#8d98a4; --t-shadow:#5d6874; --v-grid:#283039; --v-axis:#5a6572; --good:#4cc38a; --crit:#ff7b72; color-scheme:dark }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:15px;line-height:1.5;padding:16px}
 header{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;margin-bottom:12px}
@@ -72,6 +75,51 @@ tr.fr td{padding-top:0}
 .photos img{max-width:100%;display:block;border-radius:4px;border:1px solid var(--line)}
 .photos figcaption{font-size:.78rem;color:var(--muted);margin-top:3px}
 .note{font-size:.8rem;color:var(--muted);margin:8px 0 0}
+/* 물체별 보기: 둘째 조작 줄, 길 단면(계획기마다 작은 패널), 재생 검사 결과 */
+[hidden]{display:none !important}
+button:disabled,select:disabled,input:disabled{opacity:.5;cursor:default}
+label:has(input:disabled),label:has(select:disabled){opacity:.6}
+.fbar{background:var(--bg)}
+.fbar .tinfo{flex-basis:100%;margin:0;color:var(--muted);font-family:var(--mono);font-size:.8rem;font-variant-numeric:tabular-nums;min-height:1.3em}
+.pb{font-size:.86rem;padding:5px 12px;border:1px solid var(--accent);background:var(--accent-soft);color:var(--fg);border-radius:4px;cursor:pointer;min-width:5.6em}
+#tl{width:200px;flex:1 1 160px;max-width:360px}
+i.key{display:inline-block;width:11px;height:11px;border-radius:2px;background:var(--k);margin-right:6px;vertical-align:-1px}
+.prof{border-top:1px solid var(--line);padding:10px 12px 12px}
+.prof h2{font-size:.92rem;margin:0 0 8px;font-weight:600}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px}
+.pp{position:relative;border:1px solid var(--line);border-radius:6px;padding:8px 10px 4px;cursor:pointer;min-width:0}
+.pp[aria-pressed="true"]{border-color:var(--k);box-shadow:inset 0 0 0 1px var(--k)}
+.pp:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pp h4{margin:0;font-size:.86rem;font-weight:600;display:flex;align-items:center}
+.pp h4 i{width:11px;height:11px;border-radius:2px;background:var(--k);margin-right:6px;flex:none}
+.pp .pv{margin:2px 0 4px;font-size:.78rem;color:var(--muted)}
+.pp svg{display:block;width:100%;height:auto;touch-action:pan-y}
+.pp svg text{font-family:var(--mono);font-size:10.5px;fill:var(--muted)}
+.pp svg text.lb{font-family:var(--font);font-size:11.5px;fill:var(--fg)}
+.pp svg text.ax{font-family:var(--font)}
+.pp{container-type:inline-size}
+@container (max-width:400px){.pp svg text{font-size:13px}.pp svg text.lb{font-size:14px}}
+.tip{position:absolute;z-index:2;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:6px 8px;font-size:.78rem;box-shadow:0 2px 8px rgba(0,0,0,.18);white-space:nowrap}
+.tip div{display:flex;align-items:center;gap:6px}
+.tip i{width:10px;height:10px;border-radius:2px;background:var(--c);flex:none}
+.tip b{font-family:var(--mono);font-weight:500;font-variant-numeric:tabular-nums}
+.tip span{color:var(--muted)}
+.plegend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.78rem;color:var(--muted);margin:8px 0 0}
+.plegend span{display:inline-flex;align-items:center;gap:6px}
+.plegend i{display:inline-block;width:14px;height:10px;border-radius:2px;background:var(--k)}
+.plegend i.ln{height:2px;border-radius:0}
+.plegend i.dash{height:0;border-top:1.5px dashed var(--fg);background:none;border-radius:0}
+.simres{margin-top:10px;display:grid;gap:8px}
+.sr{font-size:.82rem;border-left:3px solid var(--k);padding-left:10px}
+.sr .sn{color:var(--muted);margin-right:6px}
+.sr small,.simres>small{display:block;color:var(--muted);font-size:.78rem;margin-top:2px}
+.st{display:inline-flex;align-items:center;gap:4px;padding:0 7px;margin:2px 6px 2px 0;border-radius:10px;border:1px solid var(--c);font-size:.78rem;white-space:nowrap}
+.st i{font-style:normal;color:var(--c);font-weight:600}
+.st[data-s="ok"]{--c:var(--good)} .st[data-s="warn"],.st[data-s="tilt"]{--c:var(--warn)} .st[data-s="hit"]{--c:var(--crit)}
+.lk{font-size:.78rem;padding:2px 8px;margin-top:4px;border:1px solid var(--line);background:transparent;color:var(--accent);border-radius:4px;cursor:pointer}
+.lk:hover{border-color:var(--accent)}
+details summary{cursor:pointer;font-size:.82rem;color:var(--muted);margin-top:8px}
+.keys[data-focus="1"] span[data-m="all"],.keys:not([data-focus="1"]) span[data-m="focus"]{display:none}
 </style>
 </head>
 <body>
@@ -88,6 +136,7 @@ tr.fr td{padding-top:0}
         <button data-v="tablet" aria-pressed="false">태블릿 쪽에서</button>
         <button data-v="top" aria-pressed="false">위에서</button>
         <button data-v="side" aria-pressed="false">옆에서</button>
+        <button data-v="iso" aria-pressed="false">비스듬히</button>
       </div>
       <div class="seg" id="colors" role="group" aria-label="점 색">
         <button data-c="0" aria-pressed="true">사진 색</button>
@@ -110,11 +159,42 @@ tr.fr td{padding-top:0}
         <button type="button" id="dlall">팔 스캔 장면 7개 내려받기</button>
       </div>
     </div>
+    <div class="bar fbar" id="fbar" hidden>
+      <label for="focus">물체별 보기 <select id="focus"><option value="">전체 (겹쳐 보기)</option></select></label>
+      <div class="seg" id="pk" role="group" aria-label="계획기">
+        <button type="button" data-k="route" aria-pressed="false" disabled><i class="key" style="--k:var(--s-route)"></i>후보 길</button>
+        <button type="button" data-k="grid" aria-pressed="false" disabled><i class="key" style="--k:var(--s-grid)"></i>격자 탐색</button>
+      </div>
+      <button type="button" class="pb" id="play" disabled>▶ 재생</button>
+      <input type="range" id="tl" min="0" max="1000" step="1" value="0" aria-label="재생 위치" disabled>
+      <label for="spd">속도 <select id="spd" disabled><option value="0.5">0.5배</option><option value="1">1배 (실제 속도)</option><option value="2" selected>2배</option><option value="4">4배</option></select></label>
+      <label for="held">든 물체 <select id="held" disabled><option value="up">수직 유지 (계획기 가정)</option><option value="rigid">그리퍼에 고정</option></select></label>
+      <label for="world">장면 <select id="world" disabled><option value="scene">그대로</option><option value="task">작업 순서대로</option></select></label>
+      <label for="showO"><input type="checkbox" id="showO" disabled> 다른 계획기 길도</label>
+      <label for="showS"><input type="checkbox" id="showS" disabled> 값 맵 단면 (지금 높이)</label>
+      <label for="showR"><input type="checkbox" id="showR" checked> 팔·상자 모델</label>
+      <p class="tinfo" id="tinfo"></p>
+    </div>
     <div class="box" id="box">
       <canvas id="gl"></canvas><canvas id="ov"></canvas>
       <div class="msg" id="msg">읽는 중</div>
     </div>
-    <div class="keys">
+    <div class="prof" id="prof" hidden>
+      <h2 id="proft">길 단면</h2>
+      <div class="pgrid" id="pgrid"></div>
+      <div class="plegend">
+        <span><i class="ln" style="--k:var(--fg)"></i>굵은 선: 그리퍼 끝 높이 (선 색 = 계획기)</span>
+        <span><i style="--k:var(--muted);opacity:.4"></i>옅은 띠: 계획기가 든 물체로 치는 높이</span>
+        <span><i style="--k:var(--t-solid)"></i>실측·모델 장애물, 상자 벽</span>
+        <span><i style="--k:var(--t-weak)"></i>팔 스캔만 찍은 셀</span>
+        <span><i style="--k:var(--t-shadow)"></i>그림자 (미관측)</span>
+        <span><i class="dash"></i>최소 여유 (띠 아래끝 − 장애물 꼭대기)</span>
+      </div>
+      <div class="simres" id="simres"></div>
+      <details><summary id="proftabt">표로 보기</summary><div class="tw"><table id="proftab"></table></div></details>
+      <p class="note">가로는 계획기의 길(들어올리기 ~ 상자 안으로)에서 그리퍼 끝이 간 수평 거리, 세로는 높이이고 가로·세로 축척이 같다. 회색은 든 물체 발자국(반지름 + 15 mm) 안에서 가장 높은 맵 셀의 꼭대기로, 물체 자신의 자리는 뺀다. 옅은 띠(끝 높이 − 쥐는 높이 − 5 mm ~ + 물체 높이)가 진한 회색에 닿지 않으면 계획기의 쓸기 판정이 통과다. 띠 아래끝은 재생 모델의 든 물체 바닥보다 5~12 mm 낮다(여유 5 mm + 끝과 쥐는 면의 높이 차). 그래프를 누르면 그 자리로 재생 위치가 옮겨 가고, 패널을 누르면 3D 화면의 계획기가 바뀐다. 재생 검사는 팔 도형 표면(8 mm 간격 표본)과 든 물체가 맵 장애물 셀·상자 벽·바닥과 겹치는지 본 것: "기울면 닿음"은 든 물체가 그리퍼와 함께 기울 때만 닿는 경우, "팔 스캔 걸림"은 팔 스캔만 찍은 셀을 지나는 경우. 물리 계산은 없다(실물 미시험).</p>
+    </div>
+    <div class="keys" id="keys" data-focus="0">
       <span style="--k:var(--work)">작업 영역 (X ±150, Y 150~300)</span>
       <span style="--k:var(--det)">팔 카메라 검출 위치</span>
       <span style="--k:var(--srcT)">출처 색: 태블릿</span>
@@ -125,14 +205,20 @@ tr.fr td{padding-top:0}
       <span style="--k:#eb5a28">맵: 실측 장애물 셀</span>
       <span style="--k:#be46d2">맵: 모델로 채운 셀</span>
       <span style="--k:#788491">맵: 그림자(미관측) 셀</span>
-      <span style="--k:#3ca05a">길: 통과</span>
-      <span style="--k:#e69628">길: 그림자 통과</span>
-      <span style="--k:#c86ec8">길: 팔 스캔만 걸림</span>
-      <span style="--k:#dc3232">길: 충돌</span>
-      <span style="--k:#3278e6">동시 이동 계획기가 고른 길 · 작업 계획: 상자로</span>
-      <span style="--k:#f08c1e">작업 계획: 잠시 치우기 길</span>
-      <span style="--k:#6ebe78">작업 계획: 되돌리기 길</span>
-      <span style="--k:#f08c1e">바깥 자리 PL·PR (네모)</span>
+      <span data-m="all" style="--k:#3ca05a">길: 통과</span>
+      <span data-m="all" style="--k:#e69628">길: 그림자 통과</span>
+      <span data-m="all" style="--k:#c86ec8">길: 팔 스캔만 걸림</span>
+      <span data-m="all" style="--k:#dc3232">길: 충돌</span>
+      <span data-m="all" style="--k:var(--s-route)">동시 이동 계획기가 고른 길 · 작업 계획: 상자로</span>
+      <span data-m="all" style="--k:var(--s-grid)">격자 탐색 길 (값 맵)</span>
+      <span data-m="all" style="--k:#f08c1e">작업 계획: 잠시 치우기 길</span>
+      <span data-m="all" style="--k:#6ebe78">작업 계획: 되돌리기 길</span>
+      <span data-m="all" style="--k:#f08c1e">바깥 자리 PL·PR (네모)</span>
+      <span data-m="focus" style="--k:var(--s-route)">후보 길: 옮기는 동안 그리퍼 끝이 간 길 (점 = 경유점)</span>
+      <span data-m="focus" style="--k:var(--s-grid)">격자 탐색: 옮기는 동안 그리퍼 끝이 간 길</span>
+      <span data-m="focus" style="--k:var(--muted)">접근·복귀 때 끝이 간 길 (회색) · 흐린 계획기 색은 든 물체 바닥이 간 길</span>
+      <span data-m="focus" style="--k:var(--fg)">세로 선: 최소 여유 자리</span>
+      <span data-m="focus" style="--k:var(--crit)">십자: 재생 검사에서 처음 닿는 곳</span>
     </div>
     <p class="hint">끌어서 회전, 휠·두 손가락으로 확대, Shift+끌기 또는 오른쪽 단추로 이동. 좌표는 매트 기준 mm (원점 로봇 베이스, X 오른쪽, Y 정면, Z 위). 눈금 간격 50 mm.</p>
   </div>
@@ -145,12 +231,14 @@ tr.fr td{padding-top:0}
       <p>"맞춘 모델"은 품목마다 정해진 도형(상자·원기둥·공)을 태블릿 윤곽과 팔 점군에 맞춘 것입니다. 깊이를 잰 것이 아니라 품목 모양을 아는 것으로 뒷면까지 채운 형상입니다.</p>
       <p>이름에 세움 보정이 붙은 장면은 물체 면을 품목 모양대로 세운 것입니다. 같은 시점에서 원본과 번갈아 골라 비교할 수 있습니다.</p>
       <p>이름에 "3D 맵"이 붙은 장면은 점군을 5 mm 격자에 넣어 셀마다 실측 장애물·모델로 채움·빈 곳·그림자(어느 카메라도 못 본 곳)로 가른 것입니다. 물체 뒤(팔 쪽)의 회색이 그림자입니다. 선은 기존 계획기가 낸 들고 가는 길을 든 물체의 바닥 높이에 그린 것이고, 색은 맵으로 쓸어 본 판정입니다. "작업 계획 길"을 켜면 작업 계획(아래 표)의 단계별 길이 대신 그려집니다: 주황은 잠시 치우기, 파랑은 상자로, 초록은 원래 자리로 되돌리기.</p>
+      <p>3D 화면 위 둘째 줄의 "물체별 보기"에서 물체를 고르면 겹쳐 있던 길과 점군을 걷어 내고 그 물체의 길 하나만 남깁니다. DOFBOT 모델이 관측 자세 → 물체 위 → 집기 → 계획한 길 → 놓기 → 관측 자세 순서로 움직이고, 아래 "길 단면"이 같은 길을 옆에서 본 높이 그래프로 보여 줍니다. 모델은 강의의 MuJoCo 모델(calib/homography/dofbot_simple.xml)의 도형을 실측 치수로 맞춘 것입니다. 기구학 재생이며 물리 계산은 하지 않습니다: 팔은 처짐 없는 강체라 실물보다 끝이 약 5 mm 높고, 든 물체는 미끄러지거나 흔들리지 않는 것으로 그립니다.</p>
       <p class="note" id="scnote"></p></div>
     <div class="card"><h2>촬영 조건</h2><dl class="kv" id="meta"></dl></div>
     <div class="card"><h2>물체별 측정</h2><div class="tw"><table id="objs"></table></div>
       <p class="note">높이는 깊이 점 / 윤곽 두 방식, 폭은 윤곽의 아래·가운데·위. 괄호는 품목의 기준 치수.</p></div>
     <div class="card" id="carrycard" hidden><h2>들고 가는 길 검사 (3D 맵)</h2><div class="tw"><table id="carry"></table></div>
-      <p class="note">계획 높이는 기존 계획기(grip_plan.plan_carry)의 이동 높이(쥐는 면 가운데). 쓸기는 든 물체의 원기둥(반지름 + 15 mm)이 지나는 셀 수. "팔만"은 팔 스캔 점군만 찍은 장애물 셀(태블릿이 못 보는 그림자 안)로, 스테레오가 틀린 곳일 수 있어 충돌과 따로 "팔 스캔 걸림"으로 둔다. 동시 이동 계획기(map/route_plan.py)는 곧장·반지름 우회 후보를 세 가지 높이(실측, 팔만 포함, 그림자 포함)로 검사해 시간 + 팔만 셀 0.2 s + 그림자 셀 0.005 s 가 가장 작은 길을 고른다. 팔 링크(어깨-팔꿈치-손목-끝, 반지름 20 mm)가 닿는 길은 뺀다. 격자 탐색(map/value_plan.py, VoxPoser 식 시험)은 끝점 셀마다 값 맵(든 물체 원기둥이 장애물과 겹치면 막힘, 30 mm 안이면 가까울수록 비용, 손목 원기둥, 팔만 찍은 셀·그림자 비용, 닿는지)을 만들고 10 mm 격자에서 다익스트라로 찾은 자유 곡선 길을 같은 IK·쓸기·링크 검사로 판정한 것. "값 맵 면"은 열마다 지날 수 있는 가장 낮은 높이(초록 비용 1 → 빨강 2.5, 바닥의 빨강은 어느 높이로도 못 지남). 실물 미시험. 필요 높이는 발자국 안 장애물 꼭대기 + 15 mm + 쥐는 높이로, "보수"는 그림자도 장애물로 친 값.</p></div>
+      <p class="note">계획 높이는 기존 계획기(grip_plan.plan_carry)의 이동 높이(쥐는 면 가운데). 쓸기는 든 물체의 원기둥(반지름 + 15 mm)이 지나는 셀 수. "팔만"은 팔 스캔 점군만 찍은 장애물 셀(태블릿이 못 보는 그림자 안)로, 스테레오가 틀린 곳일 수 있어 충돌과 따로 "팔 스캔 걸림"으로 둔다. 동시 이동 계획기(map/route_plan.py)는 곧장·반지름 우회 후보를 세 가지 높이(실측, 팔만 포함, 그림자 포함)로 검사해 시간 + 팔만 셀 0.2 s + 그림자 셀 0.005 s 가 가장 작은 길을 고른다. 팔 링크(어깨-팔꿈치-손목-끝, 반지름 20 mm)가 닿는 길은 뺀다. 격자 탐색(map/value_plan.py, VoxPoser 식 시험)은 끝점 셀마다 값 맵(든 물체 원기둥이 장애물과 겹치면 막힘, 30 mm 안이면 가까울수록 비용, 손목 원기둥, 팔만 찍은 셀·그림자 비용, 닿는지)을 만들고 10 mm 격자에서 다익스트라로 찾은 자유 곡선 길을 같은 IK·쓸기·링크 검사로 판정한 것. "값 맵 면"은 열마다 지날 수 있는 가장 낮은 높이(초록 비용 1 → 빨강 2.5, 바닥의 빨강은 어느 높이로도 못 지남). 실물 미시험. 필요 높이는 발자국 안 장애물 꼭대기 + 15 mm + 쥐는 높이로, "보수"는 그림자도 장애물로 친 값.</p>
+      <p class="note">기구학 재생(map/play_plan.py) 칸은 계획한 길에 집기 앞뒤 동작을 붙여 DOFBOT 모델을 움직였을 때 접근·집기 / 옮기기 / 놓기·복귀 구간에서 팔이나 든 물체가 맵 장애물·상자 벽·바닥에 닿는지 본 것. "장면 그대로"는 다른 물체가 모두 제자리에 있을 때, "작업 순서대로"는 작업 계획에서 먼저 옮기는 물체를 뺐을 때. "이 물체만 보기"를 누르면 그 길만 따로 보고 재생한다. 물리 계산 없음, 실물 미시험.</p></div>
     <div class="card" id="taskcard" hidden><h2>작업 계획 (잠시 치우기 · 집게 열림 · 3D 맵, map/task_plan.py)</h2>
       <p><label for="task">계획 <select id="task"></select></label></p>
       <p class="note" id="tasknote"></p>
@@ -164,11 +252,13 @@ tr.fr td{padding-top:0}
 "use strict";
 const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const rgbOf = n => { const c = document.createElement("canvas").getContext("2d"); c.fillStyle = css(n); const h = c.fillStyle; return [1,3,5].map(i => parseInt(h.substr(i,2),16)); };
+const _rgb = {}, _cx = document.createElement("canvas").getContext("2d");
+const rgbOf = n => { const v = css(n); if (!_rgb[v]) { _cx.fillStyle = "#000"; _cx.fillStyle = v; const h = _cx.fillStyle; _rgb[v] = [1,3,5].map(i => parseInt(h.substr(i,2),16)); } return _rgb[v]; };
 const VERDICT = { "통과": [60,160,90], "그림자 통과": [230,150,40], "팔 스캔 걸림": [200,110,200], "충돌": [220,50,50], "길 없음": [220,50,50] };
-const ROUTE_C = [50, 120, 230];   // 동시 이동 계획기가 고른 길
+const ROUTE_C = [37, 125, 224];   // 동시 이동 계획기(route_plan)가 고른 길. 값은 --s-route 를 따른다 (seriesColors)
 const TASK_C = { "치우기": [240, 140, 30], "다시 치우기": [240, 140, 30], "옮기기": ROUTE_C, "되돌리기": [110, 190, 120] };
-const GRID_C = [40, 200, 200];    // 값 맵 위 격자 탐색(value_plan)이 찾은 길 (청록)
+const GRID_C = [0, 184, 148];     // 값 맵 위 격자 탐색(value_plan)이 찾은 길 (청록). 값은 --s-grid 를 따른다
+const seriesColors = () => { [[ROUTE_C, "--s-route"], [GRID_C, "--s-grid"]].forEach(([a, n]) => { const c = rgbOf(n); a[0] = c[0]; a[1] = c[1]; a[2] = c[2]; }); };
 let TASK_I = 0;
 const curTask = () => (S && S.tasks && S.tasks.length) ? S.tasks[Math.min(TASK_I, S.tasks.length - 1)] : null;
 const taskOn = () => !!(curTask() && $("showW").checked);
@@ -180,7 +270,8 @@ let cam = { az:0, el:0.5, dist:620, t:[0,225,30] }, colorMode = 0;
 function b64(s, T){ const bin = atob(s), u = new Uint8Array(bin.length); for (let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return new T(u.buffer); }
 
 // ---------- WebGL
-let prog, bufP, bufC, bufLP, bufLC, bufAP, bufAC, bufMP, bufMC, bufKP, bufKC, bufVP, bufVC, nArm = 0, nMod = 0, nMap = 0, nVal = 0, loc = {};
+let prog, bufP, bufC, bufLP, bufLC, bufAP, bufAC, bufMP, bufMC, bufKP, bufKC, bufVP, bufVC, nArm = 0, nVal = 0, loc = {};
+let progT = null, locT = {}, bufTP, bufTC, bufTN, bufWP, bufWC, bufSP, bufSC;   // 삼각형(팔·상자·든 물체), 경유점, 값 맵 단면
 function initGL(){
   if (!gl) { $("msg").textContent = "이 브라우저는 WebGL 을 쓸 수 없어 점군을 그릴 수 없습니다."; return false; }
   const vs = "attribute vec3 p;attribute vec3 c;uniform mat4 m;uniform float ps,cut,mode;uniform vec3 tint;varying vec3 v;" +
@@ -189,13 +280,19 @@ function initGL(){
     "void main(){gl_Position=m*vec4(p,1.);if(p.z<cut)gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=ps;v=mode>1.5?tint*(.55+.45*clamp(p.z/120.,0.,1.)):mode>.5?ramp(p.z/150.):c;}";
   const fs = "precision mediump float;varying vec3 v;void main(){gl_FragColor=vec4(v,1.);}";
   const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); return x; };
-  prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog);
+  prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.bindAttribLocation(prog, 0, "p"); gl.bindAttribLocation(prog, 1, "c"); gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { $("msg").textContent = "그리기 준비에 실패했습니다: " + gl.getProgramInfoLog(prog); return false; }
   gl.useProgram(prog);
   ["m","ps","cut","mode","tint"].forEach(k => loc[k] = gl.getUniformLocation(prog, k));
   loc.p = gl.getAttribLocation(prog, "p"); loc.c = gl.getAttribLocation(prog, "c");
   gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.c);
   bufP = gl.createBuffer(); bufC = gl.createBuffer(); bufLP = gl.createBuffer(); bufLC = gl.createBuffer(); bufAP = gl.createBuffer(); bufAC = gl.createBuffer(); bufMP = gl.createBuffer(); bufMC = gl.createBuffer(); bufKP = gl.createBuffer(); bufKC = gl.createBuffer(); bufVP = gl.createBuffer(); bufVC = gl.createBuffer();
+  // 삼각형용 프로그램: 법선과 빛(카메라 왼쪽 위)으로 밝기를 준다. 속성 번호는 점용 프로그램과 같게 (p 0, c 1) 맞추고 법선만 2번
+  const vt = "attribute vec3 p;attribute vec3 c;attribute vec3 n;uniform mat4 m;uniform vec3 l;uniform float a;varying vec3 v;" +
+    "void main(){gl_Position=m*vec4(p,1.);v=c*(.34+.66*(.5+.5*dot(normalize(n),l)))+vec3(a);}";
+  progT = gl.createProgram(); gl.attachShader(progT, sh(gl.VERTEX_SHADER, vt)); gl.attachShader(progT, sh(gl.FRAGMENT_SHADER, fs)); ["p","c","n"].forEach((k, i) => gl.bindAttribLocation(progT, i, k)); gl.linkProgram(progT);
+  if (gl.getProgramParameter(progT, gl.LINK_STATUS)) ["m","l","a"].forEach(k => locT[k] = gl.getUniformLocation(progT, k)); else progT = null;
+  bufTP = gl.createBuffer(); bufTC = gl.createBuffer(); bufTN = gl.createBuffer(); bufWP = gl.createBuffer(); bufWC = gl.createBuffer(); bufSP = gl.createBuffer(); bufSC = gl.createBuffer();
   gl.enable(gl.DEPTH_TEST);
   return true;
 }
@@ -229,20 +326,22 @@ function buildLines(){
   (S.detections || []).forEach(d => { if (!d.mat) return; const pts = []; for (let i=0;i<24;i++) pts.push([d.mat[0]+14*Math.cos(i/24*6.283), d.mat[1]+14*Math.sin(i/24*6.283), .8]);
     loop(pts, col.det); L([d.mat[0]-6,d.mat[1],.8],[d.mat[0]+6,d.mat[1],.8],col.det); L([d.mat[0],d.mat[1]-6,.8],[d.mat[0],d.mat[1]+6,.8],col.det); });
   if (S.cam) { const c0 = S.cam.center, k = S.cam.corners; loop(k, col.cam); k.forEach(p => L(c0, p, col.cam)); L(c0, [c0[0],c0[1],0], col.cam); }
-  if ($("showP").checked) (S.carry || []).forEach(r => { const c = VERDICT[r.verdict] || VERDICT["통과"], z = r.z_bottom, t = r.track_mat || [];
+  const foc = !!focusRow(); nWp = 0;
+  if (foc) focusLines(L, col);                                                                        // 물체별 보기: 고른 물체의 길만 (겹쳐 보기의 길은 모두 뺀다)
+  if (!foc && $("showP").checked) (S.carry || []).forEach(r => { const c = VERDICT[r.verdict] || VERDICT["통과"], z = r.z_bottom, t = r.track_mat || [];
     for (let i = 1; i < t.length; i++) L([t[i-1][0], t[i-1][1], z], [t[i][0], t[i][1], z], c);
     if (t.length) { L([t[0][0], t[0][1], 0], [t[0][0], t[0][1], z], c); for (let i = 0; i < 12; i++) { const a = i/12*6.283, b = (i+1)/12*6.283;
       L([t[0][0] + r.r*Math.cos(a), t[0][1] + r.r*Math.sin(a), z], [t[0][0] + r.r*Math.cos(b), t[0][1] + r.r*Math.sin(b), z], c); } }
     const q = r.route; if (q && q.track_mat && !taskOn()) { const u = q.track_mat, zq = q.z_bottom;   // 동시 이동 계획기가 고른 길 (파랑). 작업 계획 길을 켜면 그쪽을 그린다
       for (let i = 1; i < u.length; i++) L([u[i-1][0], u[i-1][1], zq], [u[i][0], u[i][1], zq], ROUTE_C);
       L([u[0][0], u[0][1], z], [u[0][0], u[0][1], zq], ROUTE_C); } });
-  if (taskOn()) { const tk = curTask();                                                               // 작업 계획: 단계별 길 (치우기 주황, 상자로 파랑, 되돌리기 초록)
+  if (!foc && taskOn()) { const tk = curTask();                                                               // 작업 계획: 단계별 길 (치우기 주황, 상자로 파랑, 되돌리기 초록)
     Object.entries(S.park_spots || {}).forEach(([k, p]) => loop([[p[0]-25,p[1]-25,.6],[p[0]+25,p[1]-25,.6],[p[0]+25,p[1]+25,.6],[p[0]-25,p[1]+25,.6]], TASK_C["치우기"]));
     tk.steps.forEach(s => { const q = s.route; if (s.status !== "계획" || !q || !q.track_mat) return; const c = TASK_C[s.kind] || ROUTE_C, u = q.track_mat, z = q.z_bottom;
       for (let i = 1; i < u.length; i++) L([u[i-1][0], u[i-1][1], z], [u[i][0], u[i][1], z], c);
       L([u[0][0], u[0][1], 0], [u[0][0], u[0][1], z], c); const e = u[u.length-1]; L([e[0], e[1], 0], [e[0], e[1], z], c);
       if (s.to_mat) for (let i = 0; i < 12; i++) { const a = i/12*6.283, b = (i+1)/12*6.283; L([s.to_mat[0] + s.r*Math.cos(a), s.to_mat[1] + s.r*Math.sin(a), 1], [s.to_mat[0] + s.r*Math.cos(b), s.to_mat[1] + s.r*Math.sin(b), 1], c); } }); }
-  if ($("showG").checked && !taskOn()) (S.carry || []).forEach(r => { const q = r.grid; if (!q || !q.track_mat) return; const u = q.track_mat;   // 격자 탐색 길: z 는 든 물체 바닥 (청록)
+  if (!foc && $("showG").checked && !taskOn()) (S.carry || []).forEach(r => { const q = r.grid; if (!q || !q.track_mat) return; const u = q.track_mat;   // 격자 탐색 길: z 는 든 물체 바닥 (청록)
     for (let i = 1; i < u.length; i++) L(u[i-1], u[i], GRID_C); L([u[0][0], u[0][1], 0], u[0], GRID_C); });
   nLine = P.length / 3;
   gl.bindBuffer(gl.ARRAY_BUFFER, bufLP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW);
@@ -252,47 +351,63 @@ function buildLines(){
 function draw(){
   if (!S) return;
   const st = rgbOf("--stage"), M = matrix(), dpr = ov.width / box.clientWidth;
+  solids();
+  const foc = focusRow(), pl = curPlay(), held = !!(pl && T_NOW >= pl.t_grasp);   // 고른 물체를 집은 뒤에는 그 자리의 맵 셀·모델 점을 그리지 않는다 (도형이 대신 움직인다)
   gl.viewport(0, 0, ov.width, ov.height); gl.clearColor(st[0]/255, st[1]/255, st[2]/255, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.uniformMatrix4fv(loc.m, false, M);
   const bind = (bp, bc) => { gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0); gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.vertexAttribPointer(loc.c, 3, gl.UNSIGNED_BYTE, true, 0, 0); };
+  const cellPs = c => Math.max(2, 0.9 * c * ov.height / (2 * Math.tan(0.35) * cam.dist));
   bind(bufLP, bufLC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6); gl.uniform1f(loc.ps, 1); gl.drawArrays(gl.LINES, 0, nLineA);
   gl.uniform1f(loc.mode, colorMode); gl.uniform1f(loc.cut, $("floor").checked ? 6 : -1e6);
   gl.uniform1f(loc.ps, Math.max(1, +$("psize").value * dpr * 620 / cam.dist));
   const tint = n => { const c = rgbOf(n); gl.uniform3f(loc.tint, c[0]/255, c[1]/255, c[2]/255); };
   if (nArm && $("showA").checked) { bind(bufAP, bufAC); tint("--srcA"); gl.drawArrays(gl.POINTS, 0, nArm); }
   if (nPts && $("showT").checked) { bind(bufP, bufC); tint("--srcT"); gl.drawArrays(gl.POINTS, 0, nPts); }
-  if (nMap && $("showK").checked) { bind(bufKP, bufKC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6);
-    gl.uniform1f(loc.ps, Math.max(2, 0.9 * ((S.map && S.map.cell) || 5) * ov.height / (2 * Math.tan(0.35) * cam.dist))); gl.drawArrays(gl.POINTS, 0, nMap); }
+  if ((nMapO + nMapS) && $("showK").checked) { bind(bufKP, bufKC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6);
+    gl.uniform1f(loc.ps, cellPs((S.map && S.map.cell) || 5)); if (nMapO) gl.drawArrays(gl.POINTS, 0, nMapO); if (nMapS && !held) gl.drawArrays(gl.POINTS, nMapO, nMapS); }
   if (nVal && $("showV").checked) { bind(bufVP, bufVC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6);                 // 값 맵 면: 열마다 지날 수 있는 가장 낮은 높이 (초록 비용 1 → 빨강 2.5+, 바닥의 빨강 = 어느 높이로도 못 지남)
-    gl.uniform1f(loc.ps, Math.max(3, 0.9 * 10 * ov.height / (2 * Math.tan(0.35) * cam.dist))); gl.drawArrays(gl.POINTS, 0, nVal); }
-  if (nMod && $("showM").checked) { bind(bufMP, bufMC); tint("--model"); const skin = S.cloud_model && S.cloud_model.rgb && colorMode === 0;
+    gl.uniform1f(loc.ps, Math.max(3, cellPs(10))); gl.drawArrays(gl.POINTS, 0, nVal); }
+  if (foc && NOW && $("showS").checked) { buildSlice(NOW.g[2] - 5);                                                              // 값 맵 단면: 지금 쥐는 면 높이의 층 (명령 높이 = 모델의 쥐는 면 − 처짐 보정 약 5 mm)
+    if (nSl) { bind(bufSP, bufSC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6); gl.uniform1f(loc.ps, Math.max(3, cellPs(10))); gl.drawArrays(gl.POINTS, 0, nSl); } }
+  if ((nModO + nModS) && $("showM").checked) { bind(bufMP, bufMC); tint("--model"); const skin = S.cloud_model && S.cloud_model.rgb && colorMode === 0;
     gl.uniform1f(loc.mode, skin ? 0 : 2); gl.uniform1f(loc.cut, -1e6);
-    gl.uniform1f(loc.ps, Math.max(1, (skin ? Math.max(2.2, +$("psize").value) : 1.6) * dpr * 620 / cam.dist)); gl.drawArrays(gl.POINTS, 0, nMod); }
-  bind(bufLP, bufLC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6); gl.disable(gl.DEPTH_TEST); gl.drawArrays(gl.LINES, nLineA, nLine - nLineA); gl.enable(gl.DEPTH_TEST);
+    gl.uniform1f(loc.ps, Math.max(1, (skin ? Math.max(2.2, +$("psize").value) : 1.6) * dpr * 620 / cam.dist)); if (nModO) gl.drawArrays(gl.POINTS, 0, nModO); if (nModS && !held) gl.drawArrays(gl.POINTS, nModO, nModS); }
+  drawSolids(M);                                                                                                                 // 팔·상자·든 물체 (삼각형)
+  bind(bufLP, bufLC); gl.uniform1f(loc.mode, 0); gl.uniform1f(loc.cut, -1e6); gl.disable(gl.DEPTH_TEST); gl.drawArrays(gl.LINES, nLineA, nLine - nLineA);
+  if (nWp) { bind(bufWP, bufWC); gl.uniform1f(loc.ps, 4 * dpr); gl.drawArrays(gl.POINTS, 0, nWp); }                               // 옮기는 구간의 경유점 (8 mm 간격의 명령 하나하나)
+  gl.enable(gl.DEPTH_TEST);
 
   o2.clearRect(0, 0, ov.width, ov.height);
   const fg = css("--fg"), muted = css("--muted"), panel = css("--panel"), warn = css("--warn"), camc = css("--cam");
-  const text = (p, s, c, bold) => { if (!p) return; o2.font = (bold ? "600 " : "") + Math.round(12*dpr) + "px " + css("--font"); const w = o2.measureText(s).width;
-    o2.globalAlpha = .85; o2.fillStyle = panel; o2.fillRect(p[0]-w/2-4*dpr, p[1]-15*dpr, w+8*dpr, 19*dpr); o2.globalAlpha = 1; o2.fillStyle = c; o2.fillText(s, p[0]-w/2, p[1]); };
+  const text = (p, s, c, bold, side) => { if (!p) return; o2.font = (bold ? "600 " : "") + Math.round(12*dpr) + "px " + css("--font"); const w = o2.measureText(s).width, x = p[0] + (side || 0) * (w/2 + 10*dpr);
+    o2.globalAlpha = .85; o2.fillStyle = panel; o2.fillRect(x-w/2-4*dpr, p[1]-15*dpr, w+8*dpr, 19*dpr); o2.globalAlpha = 1; o2.fillStyle = c; o2.fillText(s, x-w/2, p[1]); };
   o2.font = Math.round(11*dpr) + "px " + css("--mono"); o2.fillStyle = muted;
   for (let x=-200; x<=200; x+=100) { const p = screen(M, x, 42, 0); if (p) o2.fillText("X " + x, p[0]-14*dpr, p[1]+4*dpr); }
   for (let y=100; y<=600; y+=100) { const p = screen(M, 258, y, 0); if (p) o2.fillText("Y " + y, p[0], p[1]+4*dpr); }
   if (S.cam) text(screen(M, S.cam.center[0], S.cam.center[1], S.cam.center[2]+18), "태블릿", camc, true);
   if ($("labels").checked && !S.objects.length) (S.detections || []).forEach(d => { if (d.mat) text(screen(M, d.mat[0], d.mat[1], (d.h || 30) + 14), (NAMES[d.cls] || d.cls) + (d.h ? " · 높이 " + Math.round(d.h) : ""), fg, true); });
   text(screen(M, 0, -6, 0), "로봇 베이스 (0, 0)", muted);
-  if ($("labels").checked && $("showP").checked) (S.carry || []).forEach(r => { const t = r.track_mat || []; if (t.length < 3) return; const k = Math.floor(t.length * 0.35);
+  if (ARM && $("showR").checked && $("labels").checked) Object.entries(ARM.boxc).forEach(([k, b]) => text(screen(M, b[0], b[1], 76), sideKo(k) + " 상자", muted));
+  if ($("labels").checked && $("showP").checked && !foc) (S.carry || []).forEach(r => { const t = r.track_mat || []; if (t.length < 3) return; const k = Math.floor(t.length * 0.35);
     text(screen(M, t[k][0], t[k][1], r.z_bottom + 8), (NAMES[r.cls] || r.cls) + " → " + (r.box === "left" ? "왼쪽" : "오른쪽") + " · " + r.verdict + " · 높이 " + Math.round(r.safe_plan), "rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")", true);
     const q = r.route; if (q && q.track_mat && q.track_mat.length > 3 && !taskOn()) { const u = q.track_mat, j = Math.floor(u.length * 0.6);
       text(screen(M, u[j][0], u[j][1], q.z_bottom + 8), "계획기: " + q.name + " · 높이 " + q.height + " · " + q.time + " s · " + q.verdict, "rgb(" + ROUTE_C.join(",") + ")", true); } });
-  if ($("labels").checked && $("showG").checked && !taskOn()) (S.carry || []).forEach(r => { const q = r.grid; if (!q || !q.track_mat || q.track_mat.length < 3) return; const u = q.track_mat, j = Math.floor(u.length * 0.45);
+  if ($("labels").checked && $("showG").checked && !taskOn() && !foc) (S.carry || []).forEach(r => { const q = r.grid; if (!q || !q.track_mat || q.track_mat.length < 3) return; const u = q.track_mat, j = Math.floor(u.length * 0.45);
     text(screen(M, u[j][0], u[j][1], u[j][2] + 8), "격자: 경유 " + q.n_wps + " · 끝 최고 " + q.tip_max_z + " · " + q.time + " s · " + q.verdict, "rgb(" + GRID_C.join(",") + ")", true); });
-  if ($("labels").checked && taskOn()) curTask().steps.forEach(s => { const q = s.route; if (s.status !== "계획" || !q || !q.track_mat || q.track_mat.length < 3) return; const u = q.track_mat, j = Math.floor(u.length * 0.55);
+  if ($("labels").checked && taskOn() && !foc) curTask().steps.forEach(s => { const q = s.route; if (s.status !== "계획" || !q || !q.track_mat || q.track_mat.length < 3) return; const u = q.track_mat, j = Math.floor(u.length * 0.55);
     text(screen(M, u[j][0], u[j][1], q.z_bottom + 8), s.n + ". " + s.kind + " " + (NAMES[s.cls] || s.cls) + " → " + s.to_name + " · 높이 " + q.height + " · " + q.time + " s · " + q.verdict, "rgb(" + (TASK_C[s.kind] || ROUTE_C).join(",") + ")", true); });
+  const gone = taskWorld() || [];
   if ($("labels").checked) S.objects.forEach(o => {
+    if (foc && (o.id === foc.id || gone.indexOf(o.id) >= 0)) return;                                                             // 고른 물체는 아래에서 지금 자리에 적는다. 먼저 옮긴 물체는 없다
     const name = NAMES[o.cls] || (o.id || "").replace(/^unassigned_\d+$/, "검출에 없는 덩어리");
     if (!o.base_xy) { if (o.det_xy) text(screen(M, o.det_xy[0], o.det_xy[1], 30), name + " · 가려 못 잼", warn, true); return; }
     const h = o.height_depth_mm || o.height_outline_mm || 0, w = o.width_mm && o.width_mm.low;
-    text(screen(M, o.base_xy[0], o.base_xy[1], h + 14), name + " · 높이 " + Math.round(h) + (w != null ? " · 폭 " + Math.round(w) : ""), fg, true); });
+    text(screen(M, o.base_xy[0], o.base_xy[1], h + 14), foc ? name : name + " · 높이 " + Math.round(h) + (w != null ? " · 폭 " + Math.round(w) : ""), foc ? muted : fg, !foc); });
+  if (foc && $("labels").checked) {
+    if (NOW && pl) text(screen(M, NOW.obj.t[0], NOW.obj.t[1], NOW.obj.t[2] + foc.play.h + 14), nameOf(foc.id) + (T_NOW < pl.t_grasp ? "" : T_NOW <= pl.t_release ? " · 드는 중" : " · 놓음"), fg, true);
+    const pr = pl && pl.profile, mc = pr && pr.min_clear;
+    if (mc) text(screen(M, mc.mat[0], mc.mat[1], (pr.gs[mc.j] + pr.zt[mc.j] + pr.band[0]) / 2), "최소 여유 " + mc.mm + " mm", fg, false, 1);
+    const fh = pl && simOf(pl).first_hit; if (fh) text(screen(M, fh.mat[0], fh.mat[1], fh.mat[2] + 12), "처음 닿는 곳: " + fh.what, css("--crit"), true); }
 }
 
 // ---------- 정보 열
@@ -323,17 +438,18 @@ function fillPanel(entry){
   $("objs").innerHTML = "<tr><th>물체</th><th>밑점 X, Y</th><th>높이 mm</th><th>폭 mm</th></tr>" + (rows.join("") || "<tr><td colspan=4>물체 없음</td></tr>");
   const cr = S.carry || [];
   $("carrycard").hidden = !cr.length;
-  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·팔만·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th><th>동시 이동 계획기: 길 · 높이 · 시간 · 판정</th><th>격자 탐색 (값 맵): 경유 · 끝 최고 · 시간 · 판정</th></tr>" + cr.map(r =>
-    "<tr><td>" + (NAMES[r.cls] || r.cls) + "<br><small>" + r.id + "</small></td><td>" + (r.box === "left" ? "왼쪽" : "오른쪽") + "</td><td class=num>" + r.h + (r.h_class != null && Math.abs(r.h - r.h_class) > 5 ? "<br><small>(상수 " + r.h_class + ")</small>" : "") +
+  $("carry").innerHTML = "<tr><th>물체</th><th>상자</th><th>높이 mm</th><th>계획 높이</th><th>쓸기: 장애물·팔만·모델·그림자 셀</th><th>필요 높이 실측 / 보수</th><th>판정</th><th>동시 이동 계획기: 길 · 높이 · 시간 · 판정</th><th>격자 탐색 (값 맵): 경유 · 끝 최고 · 시간 · 판정</th><th>기구학 재생 (DOFBOT 모델): 접근·집기 / 옮기기 / 놓기·복귀</th></tr>" + cr.map(r =>
+    "<tr><td>" + (NAMES[r.cls] || r.cls) + "<br><small>" + r.id + "</small>" + (canFocus(r) ? '<br><button type="button" class="lk" data-focus="' + r.id + '">이 물체만 보기</button>' : "") + "</td><td>" + (r.box === "left" ? "왼쪽" : "오른쪽") + "</td><td class=num>" + r.h + (r.h_class != null && Math.abs(r.h - r.h_class) > 5 ? "<br><small>(상수 " + r.h_class + ")</small>" : "") +
     "</td><td class=num>" + r.safe_plan + (r.safe_plan !== r.safe_spec ? "<br><small>(물체값 " + r.safe_spec + ")</small>" : "") + "</td><td class=num>" + r.sweep.occ + " · " + (r.sweep.weak || 0) + " · " + r.sweep.prior + " · " + r.sweep.unknown +
     "</td><td class=num>" + r.need_voxel + " / " + r.need_conservative + (r.reachable_at_need ? "" : "<br><small>보수 높이에 닿지 않음</small>") + "</td><td><span style=\"color:rgb(" + (VERDICT[r.verdict] || VERDICT["통과"]).join(",") + ")\">" + r.verdict + "</span>" +
     (r.sweep.hits && r.sweep.hits.length ? "<br><small>걸린 자리 (" + r.sweep.hits[0][0] + ", " + r.sweep.hits[0][1] + ") 높이 " + r.sweep.hits[0][2] + "</small>" : "") + "</td><td>" +
     (r.route ? (r.route.name ? r.route.name + " · " + r.route.height + " mm · " + r.route.time + " s · " : "") + "<span style=\"color:rgb(" + (VERDICT[r.route.verdict] || VERDICT["통과"]).join(",") + ")\">" + r.route.verdict + "</span>" +
       "<br><small>후보 " + r.route.n_candidates + "개 중 가능 " + r.route.n_ok + (r.route.sweep ? " · 쓸기 팔만 " + r.route.sweep.weak + "·그림자 " + r.route.sweep.shadow + " · 링크 " + (r.route.link.occ + r.route.link.prior) : "") + "</small>" : "-") + "</td><td>" +
     (r.grid ? (r.grid.n_wps ? "경유 " + r.grid.n_wps + " · " + r.grid.tip_max_z + " mm · " + r.grid.time + " s · " : "") + "<span style=\"color:rgb(" + (VERDICT[r.grid.verdict] || VERDICT["충돌"]).join(",") + ")\">" + r.grid.verdict + "</span>" +
-      "<br><small>" + (r.grid.sweep ? "쓸기 팔만 " + r.grid.sweep.weak + "·그림자 " + r.grid.sweep.shadow + " · 링크 " + (r.grid.link.occ + r.grid.link.prior) + " · 뛰는 곳 " + r.grid.jumps + " · " : "") + "막힌 셀 " + r.grid.n_blocked + "/" + r.grid.n_cells + " · 탐색 " + r.grid.t_search + " s" + (r.grid.why ? " · " + r.grid.why : "") + "</small>" : "-") + "</td></tr>").join("");
+      "<br><small>" + (r.grid.sweep ? "쓸기 팔만 " + r.grid.sweep.weak + "·그림자 " + r.grid.sweep.shadow + " · 링크 " + (r.grid.link.occ + r.grid.link.prior) + " · 뛰는 곳 " + r.grid.jumps + " · " : "") + "막힌 셀 " + r.grid.n_blocked + "/" + r.grid.n_cells + " · 탐색 " + r.grid.t_search + " s" + (r.grid.why ? " · " + r.grid.why : "") + "</small>" : "-") + "</td><td>" + simCell(r) + "</td></tr>").join("");
   $("vobj").innerHTML = cr.filter(r => r.grid && r.grid.surface).map(r => '<option value="' + r.id + '">' + (NAMES[r.cls] || r.cls) + " " + r.id + "</option>").join("");
   buildValue();
+  $("focus").innerHTML = '<option value="">전체 (겹쳐 보기)</option>' + cr.filter(canFocus).map(r => '<option value="' + r.id + '">' + esc(nameOf(r.id)) + " → " + sideKo(r.box) + " 상자</option>").join("");
   const tks = S.tasks || [];
   $("taskcard").hidden = !tks.length;
   if (tks.length) { TASK_I = Math.min(TASK_I, tks.length - 1); $("task").innerHTML = tks.map((t, i) => '<option value="' + i + '">' + t.name + "</option>").join(""); $("task").value = TASK_I; fillTask(); }
@@ -368,18 +484,278 @@ function fillTask(){
 
 function show(entry){
   $("msg").hidden = false; $("msg").textContent = "점군을 읽는 중 (" + entry.label + ")";
-  const load = (c, bp, bc) => { if (!c) return 0; const q = b64(c.xyz, Int16Array), f = new Float32Array(q.length); for (let i=0;i<q.length;i++) f[i] = q[i]*c.scale;
-    gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.bufferData(gl.ARRAY_BUFFER, f, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.bufferData(gl.ARRAY_BUFFER, c.rgb ? b64(c.rgb, Uint8Array) : new Uint8Array(q.length), gl.STATIC_DRAW); return c.n; };
-  const use = sc => { S = sc; nPts = load(sc.cloud, bufP, bufC); nArm = load(sc.cloud_arm, bufAP, bufAC); nMod = load(sc.cloud_model, bufMP, bufMC); nMap = load(sc.cloud_map, bufKP, bufKC);
-    buildLines(); fillPanel(entry); $("msg").hidden = true; draw(); };
+  const dec = c => { if (!c) return null; const q = b64(c.xyz, Int16Array), f = new Float32Array(q.length); for (let i=0;i<q.length;i++) f[i] = q[i]*c.scale; return { f, c:c.rgb ? b64(c.rgb, Uint8Array) : new Uint8Array(q.length), n:c.n }; };
+  const load = (c, bp, bc) => { const d = dec(c); if (!d) return 0;
+    gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.bufferData(gl.ARRAY_BUFFER, d.f, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bc); gl.bufferData(gl.ARRAY_BUFFER, d.c, gl.STATIC_DRAW); return d.n; };
+  const use = sc => { stop(); S = sc; nPts = load(sc.cloud, bufP, bufC); nArm = load(sc.cloud_arm, bufAP, bufAC); CL.model = dec(sc.cloud_model); CL.map = dec(sc.cloud_map);
+    prepArm(); fillPanel(entry); $("msg").hidden = true; setFocus(""); };   // setFocus 가 맵 셀·모델 점을 올리고 선·단면을 만들고 그린다
   if (cache[entry.key]) return use(cache[entry.key]);
   fetch("data/" + entry.file).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(sc => { cache[entry.key] = sc; if ($("scene").value === entry.key) use(sc); })
     .catch(e => { $("msg").textContent = "장면 파일을 읽지 못했습니다 (" + entry.file + ", " + e.message + "). 페이지를 새로 고쳐 보세요."; });
 }
 
+// ---------- 물체별 보기 · 기구학 재생 (팔 모델: calib/homography/dofbot_simple.xml 의 도형을 실측 치수로 맞춘 것. 물리 계산은 없다)
+let FOCUS = "", PK = "route", T_NOW = 0, PLAYING = false, RAF = 0, lastTs = 0, SAVED = null, ARM = null, PC = null, NOW = null, PF = null, VOL = null, SLK = "", SOLKEY = "";
+let nMapO = 0, nMapS = 0, nModO = 0, nModS = 0, nWp = 0, nSl = 0;
+const CL = {}, TIPS = {}, SOL = { p:new Float32Array(0), nm:new Float32Array(0), c:new Uint8Array(0), n:0, dirty:true };
+const OBJ_C = { vita500:[158,98,40], pingpong_ball:[250,170,60], wood_cube:[206,172,118], battery:[70,74,84], eraser:[70,115,215], paper_cup:[236,236,228] };
+const PKN = { route:"후보 길 (route_plan)", grid:"격자 탐색 (value_plan)" }, PKS = { route:"후보 길", grid:"격자 탐색" };
+const ST = { "통과":["ok","✓"], "팔 스캔 걸림":["warn","△"], "기울면 닿음":["tilt","◇"], "닿음":["hit","✕"] };
+const GRP = [["pre","접근·집기"],["carry","옮기기"],["post","놓기·복귀"]];
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const focusRow = () => (FOCUS && S) ? ((S.carry || []).find(r => r.id === FOCUS) || null) : null;
+const playOf = (r, k) => { const p = r && r.play && r.play[k]; return (p && p.kf) ? p : null; };
+const canFocus = r => !!(S && S.arm_model && r.play && (playOf(r, "route") || playOf(r, "grid")));
+const curPlay = () => playOf(focusRow(), PK);
+const endT = p => p.kf[p.kf.length - 1][0];
+const kIdx = (p, t) => { let i = 0; while (i < p.kf.length - 1 && p.kf[i][0] < t) i++; return i; };
+const sideKo = b => b === "left" ? "왼쪽" : "오른쪽";
+// 물체 이름: 같은 품목이 여럿이면 번호를 붙인다 (탁구공 1, 탁구공 2)
+function nameOf(id){ const rows = (S && S.carry) || [], o = rows.find(c => c.id === id); if (!o) return id; const nm = NAMES[o.cls] || o.cls, m = /_(\d+)$/.exec(id);
+  return rows.filter(c => c.cls === o.cls).length > 1 && m ? nm + " " + m[1] : nm; }
+// '작업 순서대로' 보기: 작업 계획(모두 옮기기)에서 이 물체보다 먼저 자리를 비우는 물체들. 고르지 않았거나 없으면 null
+const taskWorld = () => { const r = focusRow(), g = r && r.play && r.play.order && r.play.order.gone; return (g && g.length && $("world").value === "task") ? g : null; };
+const simOf = p => (taskWorld() && p.sim_task) ? p.sim_task : p.sim;
+
+// 강체 변환 {r: 3x3 행 우선, t: 3}
+const I3 = [1,0,0,0,1,0,0,0,1];
+const tmul = (A, B) => { const r = new Array(9), t = new Array(3); for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) r[i*3+j] = A.r[i*3]*B.r[j] + A.r[i*3+1]*B.r[3+j] + A.r[i*3+2]*B.r[6+j];
+  t[i] = A.r[i*3]*B.t[0] + A.r[i*3+1]*B.t[1] + A.r[i*3+2]*B.t[2] + A.t[i]; } return { r, t }; };
+const tinv = A => { const r = [A.r[0],A.r[3],A.r[6], A.r[1],A.r[4],A.r[7], A.r[2],A.r[5],A.r[8]];
+  return { r, t:[-(r[0]*A.t[0]+r[1]*A.t[1]+r[2]*A.t[2]), -(r[3]*A.t[0]+r[4]*A.t[1]+r[5]*A.t[2]), -(r[6]*A.t[0]+r[7]*A.t[1]+r[8]*A.t[2])] }; };
+const tpt = (A, p) => [A.r[0]*p[0]+A.r[1]*p[1]+A.r[2]*p[2]+A.t[0], A.r[3]*p[0]+A.r[4]*p[1]+A.r[5]*p[2]+A.t[1], A.r[6]*p[0]+A.r[7]*p[1]+A.r[8]*p[2]+A.t[2]];
+const rotAxis = (a, deg) => { const x = a[0], y = a[1], z = a[2], c = Math.cos(deg*Math.PI/180), s = Math.sin(deg*Math.PI/180), k = 1 - c;
+  return [c+x*x*k, x*y*k-z*s, x*z*k+y*s, y*x*k+z*s, c+y*y*k, y*z*k-x*s, z*x*k-y*s, z*y*k+x*s, c+z*z*k]; };
+
+// 도형 → 삼각형 (점·법선). lathe: [높이, 반지름] 꺾은선을 z 축 둘레로 돌린 면
+function lathe(prof, seg){ const P = [], N = []; seg = seg || 18;
+  const ring = (i, k) => { const a = k / seg * 2 * Math.PI; return [prof[i][1]*Math.cos(a), prof[i][1]*Math.sin(a), prof[i][0]]; };
+  for (let i = 0; i + 1 < prof.length; i++) { if (prof[i][1] < 1e-6 && prof[i+1][1] < 1e-6) continue;
+    const dz = prof[i+1][0] - prof[i][0], dr = prof[i+1][1] - prof[i][1], l = Math.hypot(dz, dr) || 1, nr = dz / l, nz = -dr / l;
+    for (let k = 0; k < seg; k++) { const a0 = k/seg*2*Math.PI, a1 = (k+1)/seg*2*Math.PI, n0 = [nr*Math.cos(a0), nr*Math.sin(a0), nz], n1 = [nr*Math.cos(a1), nr*Math.sin(a1), nz];
+      const A = ring(i, k), B = ring(i, k+1), D = ring(i+1, k+1), E = ring(i+1, k);
+      P.push(A[0],A[1],A[2], B[0],B[1],B[2], D[0],D[1],D[2], A[0],A[1],A[2], D[0],D[1],D[2], E[0],E[1],E[2]);
+      N.push(n0[0],n0[1],n0[2], n1[0],n1[1],n1[2], n1[0],n1[1],n1[2], n0[0],n0[1],n0[2], n1[0],n1[1],n1[2], n0[0],n0[1],n0[2]); } }
+  const cap = (i, s) => { if (prof[i][1] < 1e-6) return; for (let k = 0; k < seg; k++) { const A = ring(i, k), B = ring(i, k+1); P.push(0,0,prof[i][0], A[0],A[1],A[2], B[0],B[1],B[2]); N.push(0,0,s, 0,0,s, 0,0,s); } };
+  cap(0, -1); cap(prof.length - 1, 1);
+  return { p:P, n:N }; }
+function boxMesh(hx, hy, hz){ const P = [], N = [], h = [hx, hy, hz];
+  for (let k = 0; k < 3; k++) for (const s of [-1, 1]) { const a = (k+1)%3, b = (k+2)%3, n = [0,0,0]; n[k] = s;
+    const v = (sa, sb) => { const p = [0,0,0]; p[k] = s*h[k]; p[a] = sa*h[a]; p[b] = sb*h[b]; return p; }, q = [v(-1,-1), v(1,-1), v(1,1), v(-1,1)];
+    [0,1,2,0,2,3].forEach(i => { P.push(q[i][0], q[i][1], q[i][2]); N.push(n[0], n[1], n[2]); }); }
+  return { p:P, n:N }; }
+const sphereProf = (r, zc) => { const o = []; for (let k = 0; k <= 8; k++) o.push([zc - r*Math.cos(k/8*Math.PI), r*Math.sin(k/8*Math.PI)]); return o; };
+function meshOf(geoms){ const P = [], N = [], K = [];
+  (geoms || []).forEach(g => { const m = g.t === "box" ? boxMesh(g.s[0], g.s[1], g.s[2]) : g.t === "sphere" ? lathe(sphereProf(g.s[0], 0), 14) : lathe([[-g.s[1], g.s[0]], [g.s[1], g.s[0]]], 16);
+    const T = { r:g.r || I3, t:g.p || [0,0,0] }, R = { r:T.r, t:[0,0,0] };
+    for (let i = 0; i < m.p.length; i += 3) { const p = tpt(T, [m.p[i], m.p[i+1], m.p[i+2]]), n = tpt(R, [m.n[i], m.n[i+1], m.n[i+2]]); P.push(p[0], p[1], p[2]); N.push(n[0], n[1], n[2]); K.push(g.c[0], g.c[1], g.c[2]); } });
+  return { p:new Float32Array(P), n:new Float32Array(N), c:new Uint8Array(K), nv:P.length / 3 }; }
+function objMesh(r){ const sh = r.play.shape, c = OBJ_C[r.cls] || [200,200,200]; let m;
+  if (sh.kind === "box") { m = boxMesh(sh.size[0]/2, sh.size[1]/2, sh.size[2]/2); for (let i = 2; i < m.p.length; i += 3) m.p[i] += sh.size[2]/2; }
+  else if (sh.kind === "sphere") m = lathe(sphereProf(sh.r, sh.r), 16);
+  else m = lathe(sh.profile, 20);
+  const K = []; for (let i = 0; i < m.p.length; i += 3) K.push(c[0], c[1], c[2]);
+  return { p:new Float32Array(m.p), n:new Float32Array(m.n), c:new Uint8Array(K), nv:m.p.length / 3 }; }
+
+// 팔 모델: 몸체 나무 + 관절 (MuJoCo 와 같은 순서: 부모 · 자리 · 관절). arm_model.body_poses 와 같은 계산
+function prepArm(){ ARM = null; const m = S && S.arm_model; if (!m || !m.bodies) return; const A = m.mat_from_base;
+  ARM = { MB:{ r:[A[0][0], A[0][1], 0, A[1][0], A[1][1], 0, 0, 0, 1], t:[A[0][2], A[1][2], 0] }, grip:m.grip, tcp:m.tcp, look:m.look || [90,130,38,-39,90,4],
+    bodies:m.bodies.map(b => ({ name:b.name, parent:b.parent, pos:b.pos, joint:b.joint, mesh:meshOf(b.geoms) })), box:meshOf(m.boxes), boxc:{} };
+  (m.boxes || []).forEach(g => { if (g.s[2] <= 5) ARM.boxc[g.box] = tpt(ARM.MB, g.p); });
+  ARM.i5 = ARM.bodies.findIndex(b => b.name === "link5"); ARM.pg = [m.tcp.pos[0], m.tcp.pos[1], m.tcp.pos[2] - m.grip.grasp_back]; }
+const gripW = s6 => { const g = ARM.grip; return Math.min(g.open_max, Math.max(g.w_min, g.w0 + (g.deg0 - s6) / g.deg_per_mm)); };
+function armPoses(s){ const q = [s[0]-90, 90-s[1], 90-s[2], 90-s[3], s[4]-90, (ARM.grip.open_max - gripW(s[5])) / 2], out = [];
+  ARM.bodies.forEach(b => { const T = { r:I3, t:b.pos.slice() }, j = b.joint;
+    if (j) { if (j.type === "slide") { for (let i = 0; i < 3; i++) T.t[i] += j.axis[i] * q[j.qi]; } else T.r = rotAxis(j.axis, q[j.qi]); }
+    out.push(tmul(b.parent < 0 ? ARM.MB : out[b.parent], T)); });
+  return out; }
+function kfAt(p, t){ const k = p.kf, n = k.length; if (t <= 0) return { s:k[0].slice(1), i:Math.min(1, n-1) }; if (t >= k[n-1][0]) return { s:k[n-1].slice(1), i:n-1 };
+  let lo = 1, hi = n - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (k[mid][0] < t) lo = mid + 1; else hi = mid; }
+  const a = k[lo-1], b = k[lo], f = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 1; return { s:[1,2,3,4,5,6].map(j => a[j] + (b[j] - a[j]) * f), i:lo }; }
+function tipsOf(r, k){ const p = playOf(r, k); if (!p || !ARM) return null; const key = S.meta.folder + "|" + r.id + "|" + k;
+  if (!TIPS[key]) TIPS[key] = p.kf.map(q => tpt(armPoses(q.slice(1))[ARM.tcp.body], ARM.tcp.pos)); return TIPS[key]; }
+function playCache(){ const r = focusRow(), p = curPlay(); if (!r || !p || !ARM) return null; const key = S.meta.folder + "|" + r.id + "|" + PK; if (PC && PC.key === key) return PC;
+  const st = r.play.start, a = st.yaw * Math.PI / 180, T0 = { r:[Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1], t:[st.mat[0], st.mat[1], 0] };
+  const kg = kfAt(p, p.t_grasp), P5 = armPoses(kg.s)[ARM.i5];
+  PC = { key, T0, Trel:tmul(tinv(P5), T0), gobj:tpt(tinv(T0), tpt(P5, ARM.pg)), s1g:kg.s[0], mesh:objMesh(r) }; return PC; }
+// 든 물체 자세: 집기 전 = 제자리, 쥔 동안 = 그리퍼에 고정(rigid) 또는 쥔 점에 매달려 수직 유지(up), 놓은 뒤 = 그 자리에서 상자 바닥까지 내려놓은 그림 (물리 아님)
+function objPose(p, c, poses, s, t, mode){ if (t < p.t_grasp) return c.T0;
+  const held = (ps, ss) => { if (mode === "rigid") return tmul(ps[ARM.i5], c.Trel);
+    const R = tmul({ r:rotAxis([0,0,1], ss[0] - c.s1g), t:[0,0,0] }, { r:c.T0.r, t:[0,0,0] }).r, G = tpt(ps[ARM.i5], ARM.pg), o = tpt({ r:R, t:[0,0,0] }, c.gobj); return { r:R, t:[G[0]-o[0], G[1]-o[1], G[2]-o[2]] }; };
+  if (t <= p.t_release) return held(poses, s);
+  const kr = kfAt(p, p.t_release), T = held(armPoses(kr.s), kr.s), dt = (t - p.t_release) / 1000; return { r:T.r, t:[T.t[0], T.t[1], Math.max(Math.min(2, T.t[2]), T.t[2] - 4905 * dt * dt)] }; }
+function pushMesh(m, T){ const n0 = SOL.n, need = (n0 + m.nv) * 3;
+  if (SOL.p.length < need) { const grow = a => { const b = new a.constructor(need * 2); b.set(a); return b; }; SOL.p = grow(SOL.p); SOL.nm = grow(SOL.nm); SOL.c = grow(SOL.c); }
+  const r = T.r, t = T.t, P = SOL.p, N = SOL.nm; let o = n0 * 3;
+  for (let i = 0; i < m.nv * 3; i += 3, o += 3) { const x = m.p[i], y = m.p[i+1], z = m.p[i+2], a = m.n[i], b = m.n[i+1], c = m.n[i+2];
+    P[o] = r[0]*x + r[1]*y + r[2]*z + t[0]; P[o+1] = r[3]*x + r[4]*y + r[5]*z + t[1]; P[o+2] = r[6]*x + r[7]*y + r[8]*z + t[2];
+    N[o] = r[0]*a + r[1]*b + r[2]*c; N[o+1] = r[3]*a + r[4]*b + r[5]*c; N[o+2] = r[6]*a + r[7]*b + r[8]*c; }
+  SOL.c.set(m.c, n0 * 3); SOL.n += m.nv; }
+// 지금 시각의 팔·상자·든 물체 삼각형. 물체를 고르지 않았으면 상자만 (팔은 관측 자세로 서 있으면 앞줄을 가린다)
+function buildSolids(){ SOL.n = 0; NOW = null; if (!ARM) return; const r = focusRow(), p = curPlay(), c = p ? playCache() : null;
+  const st = p ? kfAt(p, T_NOW) : { s:ARM.look, i:0 }, poses = armPoses(st.s);
+  if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); if (r) ARM.bodies.forEach((b, i) => { if (b.mesh.nv) pushMesh(b.mesh, poses[i]); }); }
+  if (p && c) { const To = objPose(p, c, poses, st.s, T_NOW, $("held").value); pushMesh(c.mesh, To);
+    NOW = { i:st.i, s:st.s, tip:tpt(poses[ARM.tcp.body], ARM.tcp.pos), g:tpt(poses[ARM.i5], ARM.pg), obj:To }; } }
+function solids(){ const key = [S.meta.folder, FOCUS, PK, Math.round(T_NOW), $("held").value, $("showR").checked, $("world").value].join("|"); if (key === SOLKEY) return; SOLKEY = key; buildSolids(); SOL.dirty = true; info(); }
+function drawSolids(M){ if (!SOL.n || !progT) return; const { f, r, u } = basis(), l = [0,1,2].map(i => -.72*f[i] + .62*u[i] - .3*r[i]), ln = Math.hypot(l[0], l[1], l[2]), st = rgbOf("--stage");
+  gl.useProgram(progT); gl.uniformMatrix4fv(locT.m, false, M); gl.uniform3f(locT.l, l[0]/ln, l[1]/ln, l[2]/ln); gl.uniform1f(locT.a, st[0] + st[1] + st[2] < 300 ? .09 : .02);
+  const up = (b, a, at, type, norm) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); if (SOL.dirty) gl.bufferData(gl.ARRAY_BUFFER, a.subarray(0, SOL.n * 3), gl.DYNAMIC_DRAW); gl.vertexAttribPointer(at, 3, type, norm, 0, 0); };
+  up(bufTP, SOL.p, 0, gl.FLOAT, false); up(bufTC, SOL.c, 1, gl.UNSIGNED_BYTE, true); gl.enableVertexAttribArray(2); up(bufTN, SOL.nm, 2, gl.FLOAT, false); SOL.dirty = false;
+  gl.drawArrays(gl.TRIANGLES, 0, SOL.n); gl.disableVertexAttribArray(2); gl.useProgram(prog); }
+
+// 고른 물체의 길만: 끝 궤적(접근·복귀는 흐린 회색, 옮기기는 계획기 색), 든 물체 바닥이 지나는 길(흐린 계획기 색), 경유점, 최소 여유 자리, 처음 닿는 곳
+function focusLines(L, col){ const r = focusRow(), P = [], C = []; nWp = 0; if (!r || !ARM) return;
+  const stage = rgbOf("--stage"), mix = (c, f) => c.map((v, i) => Math.round(v * f + stage[i] * (1 - f)));
+  const one = (k, main) => { const p = playOf(r, k), tp = tipsOf(r, k); if (!p || !tp) return; const c = k === "route" ? ROUTE_C : GRID_C, dim = mix(c, .5), mu = mix(col.fg, .4), ig = kIdx(p, p.t_grasp), ir = kIdx(p, p.t_release);
+    for (let i = 1; i < tp.length; i++) { const carry = i > ig && i <= ir; if (!main && !carry) continue; L(tp[i-1], tp[i], carry ? c : mu); }
+    const z0 = tp[ig][2]; for (let i = ig + 1; i <= ir; i++) L([tp[i-1][0], tp[i-1][1], tp[i-1][2] - z0], [tp[i][0], tp[i][1], tp[i][2] - z0], dim);
+    if (!main) return;
+    for (let i = ig; i <= ir; i++) { P.push(tp[i][0], tp[i][1], tp[i][2]); C.push(c[0], c[1], c[2]); }
+    const q = p.profile, mc = q && q.min_clear; if (mc) L([mc.mat[0], mc.mat[1], q.gs[mc.j]], [mc.mat[0], mc.mat[1], q.zt[mc.j] + q.band[0]], col.fg);
+    const fh = simOf(p).first_hit; if (fh) { const m = fh.mat, red = rgbOf("--crit"); L([m[0]-9, m[1], m[2]], [m[0]+9, m[1], m[2]], red); L([m[0], m[1]-9, m[2]], [m[0], m[1]+9, m[2]], red); L([m[0], m[1], m[2]-9], [m[0], m[1], m[2]+9], red); } };
+  one(PK, true); if ($("showO").checked) one(PK === "route" ? "grid" : "route", false);
+  const s = r.play.start.mat, c0 = PK === "route" ? ROUTE_C : GRID_C;
+  for (let i = 0; i < 24; i++) { const a = i/24*6.283, b = (i+1)/24*6.283; L([s[0] + r.r*Math.cos(a), s[1] + r.r*Math.sin(a), .8], [s[0] + r.r*Math.cos(b), s[1] + r.r*Math.sin(b), .8], c0); }
+  nWp = P.length / 3; gl.bindBuffer(gl.ARRAY_BUFFER, bufWP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW); gl.bindBuffer(gl.ARRAY_BUFFER, bufWC); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(C), gl.STATIC_DRAW); }
+
+// 맵 셀·모델 점을 [다른 것 | 고른 물체 자리 | 숨길 것] 순서로 올린다. 고른 물체 자리는 집은 뒤에 그리지 않고, '작업 순서대로' 에서는 먼저 옮긴 물체 자리를 아예 그리지 않는다
+function partition(){ const r = focusRow(), up = (b, a) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); };
+  const split = (cl, bp, bc, cls) => { if (!cl) return [0, 0]; if (!cls) { up(bp, cl.f); up(bc, cl.c); return [cl.n, 0]; }
+    const n = cl.n, k = new Uint8Array(n), cnt = [0, 0, 0]; for (let i = 0; i < n; i++) cnt[k[i] = cls(cl.f[i*3], cl.f[i*3+1])]++;
+    const F = new Float32Array(n * 3), K = new Uint8Array(n * 3), at = [0, cnt[0], cnt[0] + cnt[1]];
+    for (let i = 0; i < n; i++) { const d = at[k[i]]++ * 3, j = i * 3; F[d] = cl.f[j]; F[d+1] = cl.f[j+1]; F[d+2] = cl.f[j+2]; K[d] = cl.c[j]; K[d+1] = cl.c[j+1]; K[d+2] = cl.c[j+2]; }
+    up(bp, F); up(bc, K); return [cnt[0], cnt[1]]; };
+  let fm = null, fo = null;
+  if (r && r.play && S.map) { const b = S.map.bounds, cell = S.map.cell, nx = Math.round((b[0][1] - b[0][0]) / cell), self = new Set(r.play.self_cols || []), gone = new Set(), spots = [];
+    (taskWorld() || []).forEach(id => { const o = (S.carry || []).find(c => c.id === id); if (!o || !o.play) return; (o.play.self_cols || []).forEach(v => gone.add(v)); spots.push([o.play.start.mat, (o.r + 8) * (o.r + 8)]); });
+    fm = (x, y) => { const key = Math.floor((y - b[1][0]) / cell) * nx + Math.floor((x - b[0][0]) / cell); return self.has(key) ? 1 : gone.has(key) ? 2 : 0; };
+    const c = r.play.start.mat, rr = (r.r + 8) * (r.r + 8), d2 = (x, y, q) => (x - q[0]) * (x - q[0]) + (y - q[1]) * (y - q[1]);
+    fo = (x, y) => d2(x, y, c) <= rr ? 1 : spots.some(q => d2(x, y, q[0]) <= q[1]) ? 2 : 0; }
+  [nMapO, nMapS] = split(CL.map, bufKP, bufKC, fm); [nModO, nModS] = split(CL.model, bufMP, bufMC, fo); }
+
+// 값 맵 단면: 쥐는 면이 높이 z 에 있을 때 막힌 셀(빨강: 장애물·벽·손목, 회색: 팔이 닿지 않는 곳)과 비용이 붙는 셀(옅은 → 짙은 주황)
+function buildSlice(z){ nSl = 0; const r = focusRow(), v = r && r.grid && r.grid.vol; if (!v) return;
+  if (!VOL || VOL.id !== r.id || VOL.sc !== S) VOL = { id:r.id, sc:S, u8:b64(v.b64, Uint8Array) };
+  const kz = Math.max(0, Math.min(v.n[0] - 1, Math.floor((z - v.o[2]) / v.cell))), key = r.id + ":" + kz; if (SLK === key) { nSl = VOL.n; return; }
+  const P = [], C = [], zc = v.o[2] + (kz + .5) * v.cell, mu = rgbOf("--grid");
+  for (let ky = 0; ky < v.n[1]; ky++) for (let kx = 0; kx < v.n[2]; kx++) { const b = VOL.u8[(kz * v.n[1] + ky) * v.n[2] + kx], Y = v.o[1] + (ky + .5) * v.cell; if (b < 6 || Y < 100) continue;
+    P.push(v.o[0] + (kx + .5) * v.cell, Y, zc); if (b === 255) C.push(214, 60, 60); else if (b === 254) C.push(mu[0], mu[1], mu[2]); else { const t = b / 250; C.push(250, Math.round(205 - 95 * t), Math.round(120 - 80 * t)); } }
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufSP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW); gl.bindBuffer(gl.ARRAY_BUFFER, bufSC); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(C), gl.STATIC_DRAW);
+  SLK = key; VOL.n = nSl = P.length / 3; VOL.z = zc; }
+
+// 재생
+function setT(t, fromSlider){ const p = curPlay(), T = p ? endT(p) : 0; T_NOW = Math.max(0, Math.min(T, t)); if (!fromSlider) $("tl").value = T ? Math.round(T_NOW / T * 1000) : 0; draw(); cursor(); }
+function stop(){ PLAYING = false; cancelAnimationFrame(RAF); $("play").textContent = "▶ 재생"; }
+function tick(ts){ if (!PLAYING) return; const p = curPlay(); if (!p) return stop(); const T = endT(p), dt = lastTs ? Math.min(250, ts - lastTs) : 0; lastTs = ts;
+  const t = T_NOW + dt * (+$("spd").value); if (t >= T) { setT(T); return stop(); } setT(t); RAF = requestAnimationFrame(tick); }
+function playToggle(){ const p = curPlay(); if (!p) return; if (PLAYING) return stop(); if (T_NOW >= endT(p) - 1) T_NOW = 0; PLAYING = true; lastTs = 0; $("play").textContent = "❚❚ 멈춤"; RAF = requestAnimationFrame(tick); }
+function info(){ const el = $("tinfo"), r = focusRow(), p = curPlay();
+  if (!r) { el.textContent = "물체를 고르면 겹친 길을 걷어 내고 그 물체의 길만 남깁니다. DOFBOT 모델이 그 길을 따라 집어 옮기는 모습을 재생합니다 (기구학 재생, 물리 계산 없음)."; return; }
+  if (!p) { el.textContent = "이 물체는 " + PKS[PK] + " 계획이 없어 재생할 수 없습니다."; return; }
+  const st = kfAt(p, T_NOW), ph = p.phases.find(h => st.i >= h.k0 && st.i <= h.k1) || p.phases[p.phases.length - 1], sim = simOf(p);
+  const ca = sim.clear_arm ? sim.clear_arm[st.i] : null, arr = $("held").value === "rigid" ? sim.clear_obj : sim.clear_up, co = arr ? arr[st.i] : null;
+  el.textContent = "t " + (T_NOW / 1000).toFixed(1) + " / " + (endT(p) / 1000).toFixed(1) + " s · " + ph.label + (NOW ? " · 끝 (" + NOW.tip.map(v => v.toFixed(0)).join(", ") + ") mm" : "") + " · 집게 " + gripW(st.s[5]).toFixed(0) + " mm" +
+    " · 가장 가까운 장애물까지 팔 " + (ca == null ? "-" : ca.toFixed(0) + " mm") + (co == null ? "" : ", 든 물체 " + co.toFixed(0) + " mm"); }
+function syncFocusUI(){ const rows = ((S && S.carry) || []).filter(canFocus), r = focusRow(), p = curPlay(); $("fbar").hidden = !rows.length; $("keys").dataset.focus = r ? "1" : "0";
+  ["play","tl","spd","held","showO","showS"].forEach(id => $(id).disabled = !p);
+  ["showP","showW","showG"].forEach(id => $(id).disabled = !!r);
+  [...$("pk").children].forEach(b => { b.setAttribute("aria-pressed", String(!!r && b.dataset.k === PK)); b.disabled = !r || !playOf(r, b.dataset.k); });
+  const g = r && r.play.order && r.play.order.gone, w = $("world"), can = !!(g && g.length && p && p.sim_task); w.disabled = !can; if (!can) w.value = "scene";
+  w.options[1].textContent = g && g.length ? "작업 순서대로 (" + g.map(nameOf).join(", ") + " 먼저 옮긴 뒤)" : "작업 순서대로";
+  if (PF) Object.entries(PF.panels).forEach(([k, q]) => q.el.setAttribute("aria-pressed", String(k === PK))); }
+function setFocus(id){ stop(); const was = FOCUS; FOCUS = id || ""; if (FOCUS && !focusRow()) FOCUS = ""; $("focus").value = FOCUS; T_NOW = 0; $("tl").value = 0; PC = null; SLK = ""; SOLKEY = "";
+  if (FOCUS && !was) { SAVED = { T:$("showT").checked, A:$("showA").checked }; $("showT").checked = $("showA").checked = false; }
+  if (!FOCUS && was && SAVED) { $("showT").checked = SAVED.T; $("showA").checked = SAVED.A; SAVED = null; }
+  const r = focusRow(); if (r && !playOf(r, PK)) { const o = PK === "route" ? "grid" : "route"; if (playOf(r, o)) PK = o; }
+  if (r && r.grid && r.grid.surface) { $("vobj").value = r.id; buildValue(); }
+  syncFocusUI(); partition(); buildLines(); buildProfile();
+  const v = [...$("views").children].find(b => b.getAttribute("aria-pressed") === "true");
+  if (FOCUS && !was && v && v.dataset.v === "arm") setView("iso"); else draw();   // 팔 쪽 시점은 팔 모델이 앞을 가리므로 비스듬한 시점으로 바꾼다 (직접 돌려 둔 시점은 그대로)
+  cursor(); }
+function setPK(k){ if (k === PK || !playOf(focusRow(), k)) return; stop(); PK = k; T_NOW = 0; $("tl").value = 0; PC = null; SOLKEY = ""; syncFocusUI(); buildLines(); fillProfTable(); draw(); cursor(); }
+function simCell(r){ if (!r.play) return "-"; const chips = s => GRP.map(([g, nm]) => { const x = ST[s.verdict[g]] || ST["닿음"]; return '<span class="st" data-s="' + x[0] + '" title="' + nm + '"><i>' + x[1] + "</i>" + esc(s.verdict[g]) + "</span>"; }).join("");
+  return ["route", "grid"].map(k => { const p = playOf(r, k); if (!p || !p.sim) return ""; return "<div><small>" + PKS[k] + (p.sim_task ? " · 장면 그대로" : "") + "</small><br>" + chips(p.sim) + (p.sim_task ? "<br><small>" + PKS[k] + " · 작업 순서대로</small><br>" + chips(p.sim_task) : "") + "</div>"; }).join("") || "-"; }
+
+// ---------- 길 단면 (그리퍼 끝이 간 수평 거리 - 높이). 계획기마다 패널 하나, 두 패널의 눈금은 같고 가로·세로 축척도 같다
+const SVGNS = "http://www.w3.org/2000/svg";
+function buildProfile(){ const box = $("prof"), r = focusRow(); PF = null; const ks = (r && r.play) ? ["route", "grid"].filter(k => playOf(r, k) && r.play[k].profile) : [];
+  if (!ks.length) { box.hidden = true; return; } box.hidden = false;
+  $("proft").textContent = "길 단면 · " + nameOf(r.id) + " → " + sideKo(r.box) + " 상자";
+  const pr = ks.map(k => r.play[k].profile), mx = a => a.reduce((m, v) => Math.max(m, v), 0);
+  const xD = Math.max(100, mx(pr.map(p => p.s[p.s.length - 1]))), yMax = Math.max(100, Math.ceil(mx(pr.map(p => Math.max(mx(p.zt) + p.band[1], mx(p.gs), mx(p.gw), mx(p.gh)))) / 50) * 50);
+  const W = 470, mL = 34, mR = 12, mT = 18, mB = 30, pw = W - mL - mR, sc = Math.min(pw / (xD * 1.03), 250 / yMax), xMax = pw / sc, ph = yMax * sc, H = Math.round(mT + ph + mB);
+  const X = s => mL + s * sc, Y = z => mT + ph - Math.max(0, Math.min(yMax, z)) * sc, f = v => v.toFixed(1);
+  const g = $("pgrid"); g.textContent = ""; PF = { r, panels:{}, X, Y, W, H };
+  ks.forEach(k => { const p = r.play[k].profile, n = p.s.length, el = document.createElement("div"); el.className = "pp"; el.tabIndex = 0; el.setAttribute("role", "button"); el.setAttribute("aria-pressed", String(k === PK)); el.style.setProperty("--k", "var(--s-" + k + ")");
+    const h4 = document.createElement("h4"), key = document.createElement("i"), nm = document.createElement("span"); nm.textContent = PKN[k]; h4.append(key, nm);
+    const pv = document.createElement("p"); pv.className = "pv"; const q = k === "route" ? r.route : r.grid;
+    pv.textContent = (k === "route" ? (q.name || "-") + " · 이동 높이 " + q.height + " mm" : "경유 " + q.n_wps + " · 끝 최고 " + q.tip_max_z + " mm") + " · " + q.time + " s · 계획기 판정 " + q.verdict + (p.min_clear ? " · 최소 여유 " + p.min_clear.mm + " mm (거리 " + Math.round(p.min_clear.s) + " mm 에서)" : " · 길 아래 장애물 없음");
+    let h = "";
+    for (let z = 0; z <= yMax; z += 50) h += '<line x1="' + mL + '" x2="' + (W - mR) + '" y1="' + f(Y(z)) + '" y2="' + f(Y(z)) + '" stroke="var(' + (z ? "--v-grid" : "--v-axis") + ')" stroke-width="1"/><text x="' + (mL - 5) + '" y="' + f(Y(z) + 3.5) + '" text-anchor="end">' + z + "</text>";
+    for (let s = 0, st = xMax > 600 ? 100 : 50; s <= xMax; s += st) h += '<text x="' + f(X(s)) + '" y="' + f(mT + ph + 14) + '" text-anchor="middle">' + s + "</text>";
+    h += '<text x="' + (W - mR) + '" y="' + (H - 3) + '" text-anchor="end" class="ax">그리퍼 끝이 간 수평 거리 mm</text><text x="2" y="11" class="ax">높이 mm</text>';
+    const area = (a, v) => { let d = "M" + f(X(p.s[0])) + " " + f(Y(0)); for (let i = 0; i < n; i++) d += "L" + f(X(p.s[i])) + " " + f(Y(a[i])); return '<path d="' + d + "L" + f(X(p.s[n-1])) + " " + f(Y(0)) + 'Z" fill="var(' + v + ')"/>'; };
+    h += area(p.gh, "--t-shadow") + area(p.gw, "--t-weak") + area(p.gs, "--t-solid");
+    let up = "", dn = "", lo = "", tip = ""; for (let i = 0; i < n; i++) { const x = f(X(p.s[i])); up += (i ? "L" : "M") + x + " " + f(Y(p.zt[i] + p.band[1])); lo += (i ? "L" : "M") + x + " " + f(Y(p.zt[i] + p.band[0])); tip += (i ? "L" : "M") + x + " " + f(Y(p.zt[i])); }
+    for (let i = n - 1; i >= 0; i--) dn += "L" + f(X(p.s[i])) + " " + f(Y(p.zt[i] + p.band[0]));
+    h += '<path d="' + up + dn + 'Z" fill="var(--k)" fill-opacity=".16"/><path d="' + lo + '" fill="none" stroke="var(--k)" stroke-width="1" stroke-opacity=".55"/><path d="' + tip + '" fill="none" stroke="var(--k)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+    [0, n - 1].forEach(i => { h += '<circle cx="' + f(X(p.s[i])) + '" cy="' + f(Y(p.zt[i])) + '" r="4" fill="var(--k)" stroke="var(--panel)" stroke-width="2"/>'; });
+    if (p.min_clear) { const j = p.min_clear.j, x = X(p.s[j]), y0 = Y(p.gs[j]), y1 = Y(p.zt[j] + p.band[0]), tall = y0 - y1 >= 16, right = x < W * .62;
+      h += '<line x1="' + f(x) + '" x2="' + f(x) + '" y1="' + f(y0) + '" y2="' + f(y1) + '" stroke="var(--fg)" stroke-width="1.5" stroke-dasharray="6 4"/>' +
+        '<text class="lb" x="' + f(tall ? x + (right ? 6 : -6) : Math.max(mL + 44, Math.min(W - mR - 44, x))) + '" y="' + f(tall ? (y0 + y1) / 2 + 4 : Math.max(12, Y(p.zt[j] + p.band[1]) - 6)) + '" text-anchor="' + (tall ? (right ? "start" : "end") : "middle") + '">최소 여유 ' + p.min_clear.mm + " mm</text>"; }
+    h += '<g class="cur" visibility="hidden"><line y1="' + mT + '" y2="' + f(mT + ph) + '" stroke="var(--fg)" stroke-width="1"/><circle r="5" fill="var(--k)" stroke="var(--panel)" stroke-width="2"/></g>' +
+      '<g class="hov" visibility="hidden"><line y1="' + mT + '" y2="' + f(mT + ph) + '" stroke="var(--muted)" stroke-width="1"/><circle r="4" fill="var(--panel)" stroke="var(--k)" stroke-width="2"/></g>';
+    const svg = document.createElementNS(SVGNS, "svg"); svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", PKN[k] + " 길 단면: 수평 거리 " + Math.round(p.s[n-1]) + " mm, 끝 최고 " + Math.round(mx(p.zt)) + " mm" + (p.min_clear ? ", 최소 여유 " + p.min_clear.mm + " mm" : "")); svg.innerHTML = h;
+    const tipEl = document.createElement("div"); tipEl.className = "tip"; tipEl.hidden = true; el.append(h4, pv, svg, tipEl); g.append(el);
+    const P = { el, svg, tipEl, p, k, idx:-1, cur:svg.querySelector(".cur"), hov:svg.querySelector(".hov") }; PF.panels[k] = P;
+    const near = e => { const b = svg.getBoundingClientRect(), sx = (e.clientX - b.left) / b.width * W, sy = (e.clientY - b.top) / b.height * H; let best = 0, bd = 1e18;
+      for (let i = 0; i < n; i++) { const dx = X(p.s[i]) - sx, dy = (Y(p.zt[i]) - sy) * .45, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = i; } } return best; };
+    svg.addEventListener("pointermove", e => hover(P, near(e))); svg.addEventListener("pointerleave", () => hover(P, -1));
+    el.addEventListener("click", e => { const i = e.target.closest("svg") ? near(e) : -1; setPK(k); if (i >= 0) { stop(); setT(p.t[i]); } });
+    el.addEventListener("keydown", e => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); hover(P, Math.max(0, Math.min(n - 1, (P.idx < 0 ? 0 : P.idx) + (e.key === "ArrowRight" ? 4 : -4)))); }
+      else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPK(k); if (P.idx >= 0) { stop(); setT(p.t[P.idx]); } } });
+    el.addEventListener("blur", () => hover(P, -1)); });
+  fillSim(r); fillProfTable(); cursor(); }
+function hover(P, i){ P.idx = i; if (i < 0) { P.hov.setAttribute("visibility", "hidden"); P.tipEl.hidden = true; return; }
+  const p = P.p, x = PF.X(p.s[i]), y = PF.Y(p.zt[i]), ln = P.hov.firstChild, c = P.hov.lastChild; ln.setAttribute("x1", x); ln.setAttribute("x2", x); c.setAttribute("cx", x); c.setAttribute("cy", y); P.hov.setAttribute("visibility", "visible");
+  const t = P.tipEl; t.textContent = ""; const row = (key, label, val) => { const d = document.createElement("div"); const k = document.createElement("i"); if (key) k.style.setProperty("--c", key); else k.style.visibility = "hidden"; d.append(k);
+    const b = document.createElement("b"); b.textContent = val; const s = document.createElement("span"); s.textContent = label; d.append(b, s); t.append(d); };
+  const bot = p.zt[i] + p.band[0];
+  row("", "거리 · 시각 " + (p.t[i] / 1000).toFixed(1) + " s", Math.round(p.s[i]) + " mm"); row("var(--k)", "그리퍼 끝 높이", p.zt[i].toFixed(0) + " mm"); row("var(--k)", "띠 아래끝 (든 물체 바닥 − 여유)", bot.toFixed(0) + " mm");
+  row("var(--t-solid)", "아래 실측·모델·벽 꼭대기", p.gs[i].toFixed(0) + " mm"); if (p.gw[i] > 0) row("var(--t-weak)", "팔 스캔만 찍은 셀 꼭대기", p.gw[i].toFixed(0) + " mm"); if (p.gh[i] > 0) row("var(--t-shadow)", "그림자(미관측) 꼭대기", p.gh[i].toFixed(0) + " mm");
+  if (p.gs[i] > 0) row("", "여유 (띠 아래끝 − 실측·모델·벽)", (bot - p.gs[i]).toFixed(0) + " mm");
+  t.hidden = false; const b = P.svg.getBoundingClientRect(), eb = P.el.getBoundingClientRect(), px = x / PF.W * b.width + (b.left - eb.left), left = px > eb.width * .55;
+  t.style.left = left ? "" : (px + 12) + "px"; t.style.right = left ? (eb.width - px + 12) + "px" : ""; t.style.top = (b.top - eb.top + 6) + "px"; }
+function cursor(){ if (!PF) return; const pl = curPlay(); Object.entries(PF.panels).forEach(([k, P]) => { const p = P.p; if (k !== PK || !pl || T_NOW < p.t[0] || T_NOW > p.t[p.t.length - 1]) { P.cur.setAttribute("visibility", "hidden"); return; }
+    let lo = 0, hi = p.t.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (p.t[mid] < T_NOW) lo = mid + 1; else hi = mid; }
+    const a = Math.max(0, lo - 1), fr = p.t[lo] > p.t[a] ? (T_NOW - p.t[a]) / (p.t[lo] - p.t[a]) : 0, x = PF.X(p.s[a] + (p.s[lo] - p.s[a]) * fr), y = PF.Y(p.zt[a] + (p.zt[lo] - p.zt[a]) * fr), ln = P.cur.firstChild, c = P.cur.lastChild;
+    ln.setAttribute("x1", x); ln.setAttribute("x2", x); c.setAttribute("cx", x); c.setAttribute("cy", y); P.cur.setAttribute("visibility", "visible"); }); }
+const stEl = (label, v) => { const e = document.createElement("span"), s = ST[v] || ST["닿음"]; e.className = "st"; e.dataset.s = s[0]; const i = document.createElement("i"); i.textContent = s[1]; e.append(i, document.createTextNode(label + " " + v)); return e; };
+function fillSim(r){ const box = $("simres"); box.textContent = ""; const od = r.play.order || {}, small = s => { const e = document.createElement("small"); e.textContent = s; return e; };
+  ["route", "grid"].forEach(k => { const p = playOf(r, k); if (!p || !p.sim) return; const d = document.createElement("div"); d.className = "sr"; d.style.setProperty("--k", "var(--s-" + k + ")");
+    const line = (title, sim) => { const l = document.createElement("div"), t = document.createElement("span"); t.className = "sn"; t.textContent = title; l.append(t); GRP.forEach(([g, name]) => l.append(stEl(name, sim.verdict[g]))); d.append(l);
+      d.append(small(GRP.map(([g, name]) => { const q = sim.groups[g], hit = q.arm.hit + q.wall.hit + q.floor.hit + (q.obj_up ? q.obj_up.hit + q.obj_up.wall : 0), tilt = q.obj ? q.obj.hit + q.obj.wall : 0;
+        return name + ": 팔 여유 " + q.arm.clear + " mm" + (q.obj_up ? ", 든 물체 여유 수직 " + q.obj_up.clear + " / 고정 " + q.obj.clear + " mm" : "") + ", 상자 벽 " + q.wall.clear + " mm" + (hit ? ", 닿은 표본 " + hit + "/" + q.n + (q.owners.length ? " (" + q.owners.map(o => o.name).join(", ") + ")" : "") : "") + (tilt ? ", 고정이면 닿는 표본 " + tilt : ""); }).join(" · "))); };
+    const h = document.createElement("div"), nm = document.createElement("b"); nm.textContent = PKN[k] + " · 기구학 재생 검사 (전체 " + p.total + " s)"; h.append(nm); d.append(h);
+    line(p.sim_task ? "장면 그대로 (다른 물체가 모두 제자리):" : "장면 그대로:", p.sim);
+    if (p.sim.first_hit) { const s = small("처음 닿는 곳: " + p.sim.first_hit.what + " · t " + (p.sim.first_hit.t / 1000).toFixed(1) + " s · 매트 (" + p.sim.first_hit.mat.join(", ") + ") "), b = document.createElement("button"); b.type = "button"; b.className = "lk"; b.textContent = "그 시각으로";
+      b.addEventListener("click", () => { setPK(k); stop(); setT(p.sim.first_hit.t); }); s.append(b); d.append(s); }
+    if (p.sim_task) line("작업 순서대로 (" + p.sim_task.gone.map(nameOf).join(", ") + " 먼저 옮긴 뒤):", p.sim_task);
+    (p.notes || []).forEach(n => d.append(small(n)));
+    box.append(d); });
+  if (od.excluded) box.append(small("작업 계획(모두 옮기기)에서는 이 물체를 제외합니다: " + od.excluded));
+  else if (od.n) box.append(small("작업 계획(모두 옮기기)의 " + od.n + "번째 단계" + (od.gone && od.gone.length ? " · 그 전에 자리를 비우는 물체: " + od.gone.map(nameOf).join(", ") : " · 가장 먼저 옮긴다"))); }
+function fillProfTable(){ const tb = $("proftab"), P = PF && PF.panels[PK]; if (!tb) return; if (!P) { tb.textContent = ""; return; } const p = P.p, rows = []; let last = -1e9;
+  for (let i = 0; i < p.s.length; i++) { if (i && i < p.s.length - 1 && p.s[i] - last < 20) continue; last = p.s[i]; const bot = p.zt[i] + p.band[0];
+    rows.push("<tr><td class=num>" + Math.round(p.s[i]) + "</td><td class=num>" + (p.t[i] / 1000).toFixed(1) + "</td><td class=num>" + p.zt[i].toFixed(0) + "</td><td class=num>" + bot.toFixed(0) + "</td><td class=num>" + p.gs[i].toFixed(0) + " · " + p.gw[i].toFixed(0) + " · " + p.gh[i].toFixed(0) + "</td><td class=num>" + (p.gs[i] > 0 ? (bot - p.gs[i]).toFixed(0) : "-") + "</td></tr>"); }
+  $("proftabt").textContent = "표로 보기 (" + PKS[PK] + ", 약 20 mm 간격)";
+  tb.innerHTML = "<tr><th>거리 mm</th><th>시각 s</th><th>끝 높이</th><th>띠 아래끝</th><th>아래 꼭대기: 실측·모델·벽 · 팔만 · 그림자</th><th>여유</th></tr>" + rows.join(""); }
+
 // ---------- 조작
-const VIEWS = { arm:[0,0.5,620,[0,225,30]], tablet:[Math.PI,0.32,560,[0,225,40]], top:[0,1.55,760,[0,250,0]], side:[Math.PI/2,0.12,620,[0,225,50]] };
+const VIEWS = { arm:[0,0.5,620,[0,225,30]], tablet:[Math.PI,0.32,560,[0,225,40]], top:[0,1.55,760,[0,250,0]], side:[Math.PI/2,0.12,620,[0,225,50]], iso:[2.72,0.4,680,[0,150,70]] };
 function setView(k){ const v = VIEWS[k]; cam = { az:v[0], el:v[1], dist:v[2], t:v[3].slice() }; [...$("views").children].forEach(b => b.setAttribute("aria-pressed", b.dataset.v === k)); draw(); }
 $("views").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setView(b.dataset.v); });
 $("colors").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; colorMode = +b.dataset.c; [...$("colors").children].forEach(x => x.setAttribute("aria-pressed", x === b)); draw(); });
@@ -388,6 +764,15 @@ $("showP").addEventListener("input", () => { if (S) { buildLines(); draw(); } })
 $("showW").addEventListener("input", () => { if (S) { buildLines(); draw(); } });
 $("showG").addEventListener("input", () => { if (S) { buildLines(); draw(); } });
 $("showV").addEventListener("input", draw);
+// 물체별 보기 · 재생
+$("focus").addEventListener("change", () => setFocus($("focus").value));
+$("pk").addEventListener("click", e => { const b = e.target.closest("button"); if (b && !b.disabled) setPK(b.dataset.k); });
+$("play").addEventListener("click", playToggle);
+$("tl").addEventListener("input", () => { stop(); const p = curPlay(); if (p) setT(+$("tl").value / 1000 * endT(p), true); });
+$("held").addEventListener("change", draw); ["showS","showR"].forEach(id => $(id).addEventListener("input", draw));
+$("world").addEventListener("change", () => { if (S) { partition(); buildLines(); draw(); } });
+$("showO").addEventListener("input", () => { if (S) { buildLines(); draw(); } });
+$("carry").addEventListener("click", e => { const b = e.target.closest("button[data-focus]"); if (!b) return; setFocus(b.dataset.focus); $("fbar").scrollIntoView({ block:"nearest", behavior:"smooth" }); });
 $("vobj").addEventListener("change", () => { buildValue(); draw(); });
 $("task").addEventListener("change", () => { TASK_I = +$("task").value; fillTask(); if (S) { buildLines(); draw(); } });
 $("scene").addEventListener("change", () => show(INDEX.find(e => e.key === $("scene").value)));
@@ -423,11 +808,11 @@ cvs.addEventListener("wheel", e => { e.preventDefault(); cam.dist = Math.max(120
 function fit(){ const w = box.clientWidth || 900, h = Math.round(Math.max(320, Math.min(w * 0.68, 720))), d = Math.min(2, window.devicePixelRatio || 1);
   box.style.height = h + "px"; [cvs, ov].forEach(c => { c.width = Math.round(w*d); c.height = Math.round(h*d); }); draw(); }
 window.addEventListener("resize", fit);
-const retheme = () => { if (S) { buildLines(); draw(); } };
+const retheme = () => { seriesColors(); SLK = ""; if (S) { buildLines(); draw(); } };
 new MutationObserver(retheme).observe(document.documentElement, { attributes:true, attributeFilter:["data-theme"] });
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", retheme);
 
-if (initGL()) { fit();
+if (initGL()) { seriesColors(); info(); fit();
   fetch("data/index.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(idx => { INDEX = idx;
     if (!idx.length) { $("msg").textContent = "올라온 장면이 없습니다."; return; }
     $("scene").innerHTML = idx.map(e => '<option value="' + e.key + '">' + e.label + "</option>").join(""); show(idx[0]); })

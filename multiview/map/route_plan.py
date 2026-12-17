@@ -74,7 +74,7 @@ def column_tops(vm, m):
     st = vm.state
     shadow, _, _ = vm.shadow_mask()
     zt = vm.z_top()
-    strong = (((st == OCC) & ~vm.weak_mask) | (st == PRIOR))[:, m]
+    strong = (((st == OCC) & ~vm.weak_mask) | (st == PRIOR) | wall_mask(vm))[:, m]      # 상자 벽도 넘어야 할 장애물
     weak = vm.weak_mask[:, m]
     sh = shadow[:, m]
 
@@ -99,11 +99,43 @@ def sweep_cells(vm, pts_base, radius, z_off_bottom, h, exclude, exclude_mask=Non
     return count_states(vm, swept)
 
 
+def wall_mask(vm, cfg=None):
+    """상자 벽이 차지하는 셀 (nz, ny, nx). 벽은 점군 맵에 없다(작업 영역 밖이라 모델로 채우지 않는다): 설정의 상자 자리·크기(pick_yolo.BOX,
+    stereo_bridge.box_geom)로 격자 안에 들어오는 부분만 채운다 (왼쪽·오른쪽 상자의 매트 쪽 벽과 옆벽 일부). 한 번 만들어 vm 에 붙여 둔다.
+    2026-12-17 기구학 재생(play_plan)에서 찾은 문제: 작은 물체의 이동 높이 80 은 든 물체 바닥(60)이 벽 꼭대기(60)에 닿고, 격자 길은 벽보다 낮게 넘어갔다."""
+    m = getattr(vm, "_wall_mask", None)
+    if m is not None:
+        return m
+    cfg = cfg or carry_check.load_cfg()
+    P = C.load_pick()
+    g = SB.box_geom(cfg)
+    ix, iy, t, wh = float(g["inner"][0]), float(g["inner"][1]), float(g["wall_t"]), float(g["wall_h"])
+    xs, ys = vm.centers_xy()
+    X, Y = np.meshgrid(xs, ys)
+    cols = np.zeros((vm.ny, vm.nx), bool)
+    for iy_ in range(vm.ny):
+        for ix_ in range(vm.nx):
+            x, y = mat_to_base(X[iy_, ix_], Y[iy_, ix_])
+            for side in ("left", "right"):
+                c = P.BOX.get(side)
+                if c is None:
+                    continue
+                dx, dy = abs(x - c[0]), abs(y - c[1])
+                # 벽 띠: 안쪽 반 크기 ~ 바깥 반 크기 사이에 셀 가운데가 드는 열 (벽 두께 5 mm = 한 셀)
+                if dx <= ix / 2 + t and dy <= iy / 2 + t and (dx >= ix / 2 or dy >= iy / 2):
+                    cols[iy_, ix_] = True
+    m = np.zeros(vm.shape(), bool)
+    iz1 = min(vm.nz, int(math.ceil((wh - vm.z0) / vm.cell)))
+    m[:iz1][:, cols] = True
+    vm._wall_mask = m
+    return m
+
+
 def count_states(vm, mask):
     st = vm.state
     shadow, _, _ = vm.shadow_mask()
     return {"cells": int(mask.sum()), "occ": int((mask & (st == OCC) & ~vm.weak_mask).sum()), "weak": int((mask & vm.weak_mask).sum()),
-            "prior": int((mask & (st == PRIOR)).sum()), "shadow": int((mask & shadow).sum())}
+            "prior": int((mask & (st == PRIOR)).sum()), "shadow": int((mask & shadow).sum()), "wall": int((mask & wall_mask(vm)).sum())}
 
 
 def link_points(P, s6, step=10.0):
@@ -246,14 +278,14 @@ def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None, place_lab
             sols_h = [steps[0][1][-1]] + flatten(steps[1:])
             sw = sweep_cells(vm, traj(P, sols_h), rad, z_g, float(me["h"]), exclude, self_mask)
             lk = link_cells(vm, P, sols_h, exclude, self_mask)
-            blocked = sw["occ"] + sw["prior"] + lk["occ"] + lk["prior"]
+            blocked = sw["occ"] + sw["prior"] + sw["wall"] + lk["occ"] + lk["prior"] + lk["wall"]
             score = t_total + W_WEAK * (sw["weak"] + lk["weak"]) + W_SHADOW * sw["shadow"]
             row.update(ok=blocked == 0, time=round(t_total, 1), n_via=len(sols), jumps=jumps, sweep=sw, link=lk, score=round(score, 2),
                        z_bottom=round(h - z_g, 1), _steps=steps, _ms=ms)
             if blocked:
-                row["why"] = "닿음: 물체 원기둥 %d·링크 %d 셀" % (sw["occ"] + sw["prior"], lk["occ"] + lk["prior"])
+                row["why"] = "닿음: 물체 원기둥 %d·링크 %d 셀 (그중 상자 벽 %d·%d)" % (sw["occ"] + sw["prior"] + sw["wall"], lk["occ"] + lk["prior"] + lk["wall"], sw["wall"], lk["wall"])
                 # 링크(손목·그리퍼 몸체)만 닿으면 더 높이 들어 다시 본다 (08:31 탁구공: 끝 125 로 병(140) 옆을 지나면 그리퍼 몸체가 병 뚜껑에 닿음)
-                if sw["occ"] + sw["prior"] == 0 and h + LINK_RAISE <= max_safe and (h + LINK_RAISE) not in tried and (h + LINK_RAISE) not in queue:
+                if sw["occ"] + sw["prior"] + sw["wall"] == 0 and h + LINK_RAISE <= max_safe and (h + LINK_RAISE) not in tried and (h + LINK_RAISE) not in queue:
                     queue.append(h + LINK_RAISE)
     good = [r for r in rows if r["ok"]]
     best = min(good, key=lambda r: r["score"]) if good else None
@@ -268,9 +300,9 @@ def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None, place_lab
         cmds = [[int(v) for v in s6] + [int(t)] for s6, t in zip(flatten(best["_steps"])[1:], best["_ms"])]
         out.update(verdict=verdict, chosen=dict((a, b) for a, b in best.items() if not a.startswith("_")),
                    steps=[(label, rows_) for label, rows_ in best["_steps"]], commands=cmds)
-        log("  %-8s %-10s 높이 %3.0f  %.1f s  경유점 %d(뛰는 곳 %d)  쓸기 장애물 %d·팔만 %d·모델 %d·그림자 %d  링크 장애물 %d·팔만 %d  → %s   (후보 %d, 가능 %d)" % (
+        log("  %-8s %-10s 높이 %3.0f  %.1f s  경유점 %d(뛰는 곳 %d)  쓸기 장애물 %d·팔만 %d·모델 %d·그림자 %d  링크 장애물 %d·팔만 %d  → %s   (후보 %d, 가능 %d; 필요 높이 실측·벽 %.0f)" % (
             out["ko"], best["route"], best["height"], best["time"], best["n_via"], best["jumps"], sw["occ"], sw["weak"], sw["prior"], sw["shadow"],
-            lk["occ"] + lk["prior"], lk["weak"], verdict, len(rows), len(good)))
+            lk["occ"] + lk["prior"], lk["weak"], verdict, len(rows), len(good), best["need"]["solid"]))
     out["candidates"] = [dict((a, b) for a, b in r.items() if not a.startswith("_") and a != "track_mat") for r in rows]
     return out
 

@@ -50,6 +50,8 @@ WRIST_Z = (20.0, 110.0) # 끝 위 이 구간을 손목으로 본다 (링크 검�
 REACH_R = (150.0, 310.0)
 REACH_ANG = 80.0        # 정면 ±도
 SIMPLIFY_MM = 5.0       # 셀 열 → 직선 줄이기 허용 오차
+TIP_BELOW = 5.0         # 검증(route_plan.sweep_cells)은 그리퍼 끝(FK) 높이로 든 물체 바닥을 잡는다: 끝은 쥐는 면보다 GRASP_BACK(10) 아래, 처짐 보정으로 약 5 위
+                        #   → 쥐는 면 기준인 값 맵보다 약 5 mm 낮게 본다. 값 맵도 그만큼 낮춰 탐색한 길이 검증에서 걸리지 않게 한다 (2026-12-17: 상자 벽 꼭대기를 스치던 길)
 NEIGH = [(dz, dy, dx) for dz in (-1, 0, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1) if (dz, dy, dx) != (0, 0, 0)]
 
 
@@ -89,13 +91,15 @@ def value_maps(vm, me, exclude, self_mask, rad, z_g, h):
     sh = shadow.copy()
     for a in (strong, weak, sh):
         a[:, ex_cols] = False
+    strong |= RP.wall_mask(vm)                               # 상자 벽 (맵에는 없고 설정의 상자 자리로 채운다. 자기 자리 제외와 상관없이 막는다)
     iz_floor = int(math.ceil((RP.FLOOR_SKIP_MM - vm.z0) / vm.cell))
     strong[:iz_floor] = False
     weak[:iz_floor] = False
     d_strong, d_weak, d_sh = layer_edt(strong, vm.cell), layer_edt(weak, vm.cell), layer_edt(sh, vm.cell)
-    D_obj = band_min(d_strong, vm, -z_g - 5.0, -z_g + h)
-    D_wk = band_min(d_weak, vm, -z_g - 5.0, -z_g + h)
-    D_sh = band_min(d_sh, vm, -z_g - 5.0, -z_g + h)
+    lo = -z_g - 5.0 - TIP_BELOW
+    D_obj = band_min(d_strong, vm, lo, -z_g + h)
+    D_wk = band_min(d_weak, vm, lo, -z_g + h)
+    D_sh = band_min(d_sh, vm, lo, -z_g + h)
     D_wr = band_min(d_strong, vm, WRIST_Z[0], WRIST_Z[1])
     blocked = (D_obj <= rad) | (D_wr <= WRIST_R)
     avoid = np.clip(1.0 - (D_obj - rad) / CLEAR_MM, 0.0, 1.0)
@@ -109,7 +113,7 @@ def value_maps(vm, me, exclude, self_mask, rad, z_g, h):
     ang = np.degrees(np.arctan2(Yb, Xb))
     unreach = (r < REACH_R[0]) | (r > REACH_R[1]) | (np.abs(ang) > REACH_ANG)
     blocked |= unreach[None, :, :]
-    return dict(blocked=blocked, cost=cost.astype(np.float32), D_obj=D_obj, D_wk=D_wk, D_sh=D_sh, D_wr=D_wr, ex_cols=ex_cols,
+    return dict(blocked=blocked, cost=cost.astype(np.float32), D_obj=D_obj, D_wk=D_wk, D_sh=D_sh, D_wr=D_wr, ex_cols=ex_cols, unreach=unreach,
                 n_strong=int(strong.sum()), n_weak=int(weak.sum()))
 
 
@@ -197,6 +201,20 @@ def simplify(pts, tol):
     return simplify(pts[:bi + 1], tol)[:-1] + simplify(pts[bi:], tol)
 
 
+def volume(g, blocked, cost, unreach=None):
+    """값 맵 덩어리 (뷰어의 높이 단면용): 탐색 격자 셀마다 1바이트. 255 = 막힘(장애물·벽·손목), 254 = 닿지 않는 곳(1차 거름), 0~250 = 비용 1 ~ COST_TOP (선형).
+    순서 z, y, x. 반환 {"cell", "n": [nz, ny, nx], "o": [x0, y0, z0], "top": COST_TOP, "b64"}"""
+    import base64
+    top = 1.0 + W_AVOID + W_WEAK + W_SHADOW
+    v = np.clip(np.round((cost - 1.0) / (top - 1.0) * 250.0), 0, 250).astype(np.uint8)
+    v[blocked] = 255
+    if unreach is not None:
+        f = g.f
+        u = unreach[:g.ny * f, :g.nx * f].reshape(g.ny, f, g.nx, f).any(axis=(1, 3))
+        v[:, u] = 254
+    return {"cell": g.cell, "n": [g.nz, g.ny, g.nx], "o": [g.x0, g.y0, g.z0], "top": round(top, 2), "b64": base64.b64encode(v.tobytes()).decode("ascii")}
+
+
 def surface(g, blocked, cost, z_lo, z_hi, z_g):
     """값 맵 면 (뷰어용): 탐색 격자 열마다 끝점이 지날 수 있는 가장 낮은 층의 (든 물체 바닥 높이, 비용). 전부 막힌 열은 z None.
     반환 {"cell": mm, "pts": [[X, Y, z_bottom|None, cost], ...]}"""
@@ -264,7 +282,7 @@ def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None):
     cells, dcost, stat = dijkstra(g, blocked, cost, ks, kg, z_lo, z_hi, reach_fn, log)
     t_search = time.time() - t0
     out.update(n_blocked=int(blocked.sum()), n_cells=int(blocked.size), t_maps=round(t_maps, 1), t_search=round(t_search, 1), search=stat, notes=notes,
-               surface=surface(g, blocked, cost, z_lo, z_hi, z_g), z_off=z_g)
+               surface=surface(g, blocked, cost, z_lo, z_hi, z_g), z_off=z_g, vol=volume(g, blocked, cost, V["unreach"]))
     if cells is None:
         out.update(verdict="길 없음", why="격자 탐색 실패 (꺼낸 셀 %d, 닿지 않음 %d)" % (stat["pops"], stat["unreach"]))
         log("  %-8s 격자 길 없음 (%s)" % (out["ko"], out["why"]))
@@ -290,21 +308,21 @@ def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None):
     sols_h = [steps[0][1][-1]] + RP.flatten(steps[1:])
     sw = RP.sweep_cells(vm, RP.traj(P, sols_h), rad, z_g, float(me["h"]), exclude, self_mask)
     lk = RP.link_cells(vm, P, sols_h, exclude, self_mask)
-    blocked_n = sw["occ"] + sw["prior"] + lk["occ"] + lk["prior"]
+    blocked_n = sw["occ"] + sw["prior"] + sw["wall"] + lk["occ"] + lk["prior"] + lk["wall"]
     score = t_total + RP.W_WEAK * (sw["weak"] + lk["weak"]) + RP.W_SHADOW * sw["shadow"]
     tips = [RP.tip(P, s) for s in sols]
     row.update(time=round(t_total, 1), n_via=len(sols), jumps=jumps, sweep=sw, link=lk, score=round(score, 2), ok=blocked_n == 0,
                tip_max_z=round(max(p[2] for p in tips), 1), length=round(sum(float(np.linalg.norm(np.subtract(a, b))) for a, b in zip(tips[:-1], tips[1:])), 0))
     if blocked_n:
         verdict = "닿음"
-        row["why"] = "닿음: 물체 원기둥 %d·링크 %d 셀" % (sw["occ"] + sw["prior"], lk["occ"] + lk["prior"])
+        row["why"] = "닿음: 물체 원기둥 %d·링크 %d 셀 (그중 상자 벽 %d·%d)" % (sw["occ"] + sw["prior"] + sw["wall"], lk["occ"] + lk["prior"] + lk["wall"], sw["wall"], lk["wall"])
     else:
         verdict = "팔 스캔 걸림" if (sw["weak"] + lk["weak"]) else ("그림자 통과" if sw["shadow"] else "통과")
     cmds = [[int(v) for v in s6] + [int(t)] for s6, t in zip(sols[1:], ms)]
     out.update(verdict=verdict, chosen=row, steps=[(label, rows_) for label, rows_ in steps], commands=cmds)
-    log("  %-8s 격자 %d셀→경유 %d  끝 최고 %3.0f  %.1f s  경유점 %d(뛰는 곳 %d)  쓸기 장애물 %d·팔만 %d·모델 %d·그림자 %d  링크 장애물 %d·팔만 %d  → %s   (값 맵 %.0fs, 탐색 %.0fs, 꺼냄 %d·닿지 않음 %d)" % (
-        out["ko"], len(cells), len(wps), row["tip_max_z"], t_total, len(sols), jumps, sw["occ"], sw["weak"], sw["prior"], sw["shadow"],
-        lk["occ"] + lk["prior"], lk["weak"], verdict, t_maps, t_search, stat["pops"], stat["unreach"]))
+    log("  %-8s 격자 %d셀→경유 %d  끝 최고 %3.0f  %.1f s  경유점 %d(뛰는 곳 %d)  쓸기 장애물 %d·팔만 %d·모델 %d·그림자 %d·벽 %d  링크 장애물 %d·팔만 %d·벽 %d  → %s   (값 맵 %.0fs, 탐색 %.0fs, 꺼냄 %d·닿지 않음 %d)" % (
+        out["ko"], len(cells), len(wps), row["tip_max_z"], t_total, len(sols), jumps, sw["occ"], sw["weak"], sw["prior"], sw["shadow"], sw["wall"],
+        lk["occ"] + lk["prior"], lk["weak"], lk["wall"], verdict, t_maps, t_search, stat["pops"], stat["unreach"]))
     return out
 
 
@@ -312,7 +330,7 @@ def compact(gp):
     """장면 JSON(뷰어)용 요약"""
     c = gp.get("chosen") or {}
     d = dict(verdict=gp["verdict"], why=gp.get("why"), t_search=gp.get("t_search"), n_blocked=gp.get("n_blocked"), n_cells=gp.get("n_cells"),
-             surface=gp.get("surface"), z_off=gp.get("z_off"), notes=gp.get("notes"))
+             surface=gp.get("surface"), z_off=gp.get("z_off"), notes=gp.get("notes"), vol=gp.get("vol"))
     if c:
         d.update(n_wps=c["n_wps"], tip_max_z=c["tip_max_z"], time=c.get("time"), jumps=c.get("jumps"), n_via=c.get("n_via"), sweep=c.get("sweep"), link=c.get("link"),
                  length=c.get("length"), track_mat=c["track_mat"], wps=c["wps"], score=c.get("score"))
