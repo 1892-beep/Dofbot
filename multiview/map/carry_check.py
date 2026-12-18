@@ -145,6 +145,11 @@ def check_scene(scene, vm=None, cfg=None, log=print):
         log("  검출 장애물 %s %s: 매트 (%.0f, %.0f) 높이 %.0f mm%s" % (C.KO.get(it["cls"], it["cls"]), it["id"], it["mat"][0], it["mat"][1], it["h"],
                                                        "" if it.get("h_measured") is None else " (실측)"))
     rows = []
+    for me in [i for i in items if i.get("spec")]:                    # 낮게 놓기 (대회 코드 agent.plan_pick 과 같은 호출: 빈 상자의 첫 자리, 쌓인 것 없음)
+        spec = me["spec"]
+        if spec.get("box") in P.BOX and not spec.get("target_xy"):
+            spec["drop_spec"] = float(spec["drop"])
+            spec["drop"], spec["release"], spec["place_note"] = GP.place_height(me, spec, spec["box"], 0, 0.0, cfg)
     for me in [i for i in items if i.get("spec")]:
         spec = me["spec"]
         others = [o for o in items if o is not me] + walls
@@ -177,6 +182,7 @@ def check_scene(scene, vm=None, cfg=None, log=print):
         me["_self_zone"], me["_self_mask"] = self_zone, self_mask                  # route_plan 이 같은 자기 자리 제외를 쓴다
         row = dict(id=me["id"], cls=me["cls"], ko=C.KO.get(me["cls"], me["cls"]), mat=[round(v, 1) for v in me["mat"]], self_cols=int(self_mask.sum()),
                    h=round(float(me["h"]), 1), h_measured=me.get("h_measured"), h_class=me.get("h_class"), r=r_me, box=spec["box"],
+                   drop=float(spec["drop"]), drop_spec=spec.get("drop_spec"), place_note=spec.get("place_note"),
                    route=route, via_base=[[round(v, 1) for v in p] for p in via], safe_plan=round(float(safe), 1), safe_spec=float(spec["safe"]),
                    z_bottom=round(z_bot, 1), sweep=sw, need_voxel=round(need_vox, 1), need_conservative=round(need_cons, 1),
                    reachable_at_need=bool(reach), verdict=verdict,

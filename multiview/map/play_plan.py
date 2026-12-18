@@ -12,7 +12,7 @@
 검사 (기구학 재생): arm_model 의 실측 치수 모델(calib/homography/dofbot_simple.xml 의 도형)을 그 자세들로 움직이며
   팔 도형 표면 표본점(8 mm)과 든 물체(두 가지로 본다: 집는 순간의 자세로 그리퍼에 고정 / 쥔 점에 매달려 수직 유지 = 계획기의 가정)의 표면이
   복셀 맵의 실측·모델 장애물 셀(자기 자리·바닥층·팔 자신이 찍힌 셀 제외), 상자 벽(도형), 바닥과 겹치는지, 가장 가까운 거리가 얼마인지 센다.
-  든 물체 ↔ 바닥 (2026-12-18): 집은 자리에서 수평 FLOOR_FREE_MM(10) 넘게 벗어난 뒤 든 물체의 가장 낮은 점이 작업대 위 FLOOR_TOUCH_MM(5) 아래면 닿음으로 센다.
+  든 물체 ↔ 바닥 (2026-12-18): 집은 자리에서 수평 FLOOR_FREE_MM(10) 넘게 벗어난 뒤(놓는 자리 둘레 10 mm 안은 내려놓기라 빼고) 든 물체의 가장 낮은 점이 작업대 위 FLOOR_TOUCH_MM(5) 아래면 닿음으로 센다.
   계획기의 검사(끝점 아래 수직 원기둥 + 링크 캡슐)와 다른 형상으로 다시 보는 것이라 서로 견줄 수 있다.
   한계: 모델은 강체(처짐 없음, 명령 각도 그대로), 도형은 기본 도형 근사, 집게 관절부의 폭은 없다. 물리(미끄러짐·떨어짐·밀림)는 보지 않는다.
 단면 (뷰어의 길 단면): 끝 궤적을 따라 간 수평 거리 - 높이. 든 물체가 쓰는 높이 띠와 발자국(반지름 + 여유) 아래 맵 꼭대기(실측·모델 / 팔만 / 그림자).
@@ -101,7 +101,12 @@ def cycle(P, me, plan, cfg, others, kind):
     last = [int(v) for v in steps[-1][1][-1]]
     dst = tuple(spec.get("target_xy") or P.BOX[spec["box"]])
     z_d = float(spec["drop"])
-    rel = int(P.GRIP_OPEN) if (z_d - P.GRASP_BACK) >= float(geom["wall_h"]) else int(GP.release_deg(me, spec, cfg))
+    if spec.get("release") is not None:                   # 낮게 놓기(grip_plan.place_height)가 정한 값: 벽 안에서도 끝까지 열 수 있으면 끝까지
+        rel = int(spec["release"])
+    else:
+        rel = int(P.GRIP_OPEN) if (z_d - P.GRASP_BACK) >= float(geom["wall_h"]) else int(GP.release_deg(me, spec, cfg))
+    if spec.get("place_note"):
+        notes.append("놓기 높이 %.0f mm (%s%s)" % (z_d, spec["place_note"], "" if spec.get("drop_spec") is None else ", 물체 값 %.0f" % spec["drop_spec"]))
     # 내려가기 = 집는 자세에서 수직으로 올라가는 길을 거꾸로 (집는 자세가 계획기의 첫 자세와 정확히 이어지게)
     up, z_top = vertical_from(P, a0, x0, y0, z_g, z_app, roll)
     if z_top < z_app - 1:
@@ -437,6 +442,11 @@ def replay_check(world, model, kf, marks, obj_pts, T_obj0, items=(), per_kf=True
     t_g, t_r = marks.get("t_grasp"), marks.get("t_release")
     T_rel, g_obj, q1_g = None, None, 0.0
     at = track_fn(tr) if tr else None                             # 궤적이 있으면 키프레임 사이를 직선으로 잇지 않고 궤적을 따라간다
+    xy_put = None                                                 # 놓는 순간 쥔 점의 자리: 그 둘레(FLOOR_FREE_MM)에서 내려가는 것은 내려놓기다 (낮게 놓기: 물체 바닥이 상자 바닥 위 5 mm 까지 간다)
+    if t_r is not None:
+        s_r = at(t_r) if at else next(([p + (q - p) * ((t_r - a[0]) / max(1e-9, b[0] - a[0])) for p, q in zip(a[1:], b[1:])] for a, b in zip(kf[:-1], kf[1:]) if a[0] <= t_r <= b[0]), kf[-1][1:])
+        T5 = AM.body_poses(model, AM.qvec(s_r, grip))[i5]
+        xy_put = (T5[:3, :3].dot(p_g) + T5[:3, 3])[:2]
 
     def blank(with_obj):
         d = dict(arm=dict(hit=0, weak=0, clear=999.0, at=None), wall=dict(hit=0, clear=999.0, at=None), floor=dict(hit=0, min_z=999.0, at=None), owners=[], n=0)
@@ -538,7 +548,9 @@ def replay_check(world, model, kf, marks, obj_pts, T_obj0, items=(), per_kf=True
                         g[key]["wall"] += 1
                         hit_now = hit_now or ("%s ↔ 상자 벽" % label, XY[iw], p[iw, 2])
                     # 든 물체 ↔ 바닥: 집은 자리에서 벗어난 뒤(들어 올리지 않고 옆으로 가면 끌린다)
-                    if math.hypot(TT[0, 3] - T_obj0[0, 3], TT[1, 3] - T_obj0[1, 3]) > FLOOR_FREE_MM:
+                    Gn = poses[i5][:3, :3].dot(p_g) + poses[i5][:3, 3]
+                    landing = xy_put is not None and math.hypot(Gn[0] - xy_put[0], Gn[1] - xy_put[1]) <= FLOOR_FREE_MM
+                    if math.hypot(TT[0, 3] - T_obj0[0, 3], TT[1, 3] - T_obj0[1, 3]) > FLOOR_FREE_MM and not landing:
                         il = int(p[:, 2].argmin())
                         zl = float(p[il, 2])
                         if g[key]["floor_z"] is None or zl < g[key]["floor_z"]:

@@ -279,6 +279,15 @@ def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None):
         if blocked[kk]:
             notes.append("%s 셀이 막혀 있어 억지로 연다" % name)
             blocked[kk] = False
+    # 낮게 놓기: 상자 안으로 내려가는 목적지 열. 큰 물체(종이컵 반지름 36 + 여유)는 쓸기 반지름이 벽 셀에 걸려 열 전체가 막힌다.
+    # 대회 코드는 상자 자리 여유(stereo_bridge.slot_clearance >= 0)만 보고 내려가므로 같은 조건이면 벽 높이까지의 목적지 열을 연다 (실제로 닿는지는 재생 검사가 본다).
+    if spec.get("box") in P.BOX and dst == tuple(P.BOX[spec["box"]]) and SB.slot_clearance(cfg, spec["box"], 0, r_me) >= 0:
+        kz_top = min(g.nz - 1, int(math.ceil((z_g + float(SB.box_geom(cfg)["wall_h"]) + 15.0 - g.z0) / g.cell)))
+        col = [(kz, kg[1], kg[2]) for kz in range(kg[0] + 1, kz_top + 1) if blocked[kz, kg[1], kg[2]]]
+        for kk in col:
+            blocked[kk] = False
+        if col:
+            notes.append("목적지 열의 막힌 셀 %d개를 연다 (상자 안으로 내려가기: 벽까지 여유 %.0f mm)" % (len(col), SB.slot_clearance(cfg, spec["box"], 0, r_me)))
     cache = {}
 
     def reach_fn(X, Y, z):

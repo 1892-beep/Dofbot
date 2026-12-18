@@ -20,6 +20,9 @@ Python 3.10 이상 + mujoco 가 있어야 한다 (Jetson 의 시스템 Python 3.
     명령 각도에는 dofbot_arm._corrected 의 처짐 보정이 들어 있어, 시뮬레이션의 끝은 실제 끝이 있을 곳보다 보정량(약 5 mm)만큼 높다 (기구학 재생과 같은 한계).
     물체는 바닥에서 집혀 명령만큼 올라가므로 든 물체 바닥의 높이는 이 차이의 영향을 거의 받지 않는다. 달라지는 것은 물체의 어디를 쥐는가(약 5 mm 위)다.
   - 집게: 닫으라는 명령이면 명령 폭까지 닫은 뒤 0.3 초에 걸쳐 더 조이고 물체에 막혀 멈춘다. 힘 한계 8 N (두 손가락이 기구로 묶여 패드 하나에 약 4 N).
+    CAD 모델(yahboom_mesh.py)이면 집게는 링크 기구다: 기어 막대 관절(grip_l/r)을 위치 구동하고 턱(jaw_l/r)은 equality 로 방향을 지킨다.
+    쥐는 면은 턱에 붙인 손가락 끝 상자(pad_l/r). 턱 사이 = 2 x (L sin(막대 각) - c). yahboom_mesh 가 턱을 실측 열림(70 mm)에 맞춰 펴 둔다 (명령 폭이 한계보다 넓으면 한계까지).
+    토크 한계는 걸음마다 8 N x L x cos(막대 각) 으로 바꿔 옆으로 미는 힘을 같게 둔다.
     실물의 폭 식(40 + (122 - 각도)/1.8)은 근사이고 고무 패드가 눌리는 것을 이렇게 대신했다. 힘 한계 8 N 과 패드 마찰 2.0 은 원본 강의 모델의 값이다 (실측 아님).
   - 접촉: 타원 마찰 원뿔, impratio 10, noslip 5 회 (쥔 물체가 마찰 한계 안에서 천천히 미끄러지는 수치 오차를 막는다), 다중 접촉점(multiccd).
   - 물체: 강체, 모양은 뷰어·기구학 재생과 같은 품목 도형. 종이컵만 속이 빈 모양(벽 조각 20개, 두께 1.5 mm)으로 만든다. 실제 종이컵은 눌리고 휘므로 컵 결과는 가장 덜 믿을 만하다.
@@ -64,9 +67,11 @@ CUP_WALL_MM, CUP_SIDES = 1.5, 20
 RATE_MS = 40                         # 기록 간격 (25 Hz)
 SETTLE_S, TAIL_S = 0.5, 1.5          # 시작 전 가라앉히기, 끝난 뒤 지켜보기
 TOUCH_N = 0.05                       # 이 힘 이상이면 닿은 것으로 센다
-ARM_BODIES = ("base", "link1", "link2", "link3", "link4", "link5", "finger_l", "finger_r")
+ARM_BODIES = ("base", "link1", "link2", "link3", "link4", "link5", "finger_l", "finger_r", "gear_l", "gear_r", "jaw_l", "jaw_r")
+LINK_KP, LINK_KV = 2.0, 0.05         # 링크 집게(CAD 모델): 기어 막대 관절의 위치 구동기 (N·m/rad). 힘 한계는 걸음마다 GRIP_FORCE x 막대 길이 x cos(막대 각)
 BODY_KO = {"base": "베이스", "link1": "1번 축 몸체", "link2": "위팔", "link3": "아래팔", "link4": "손목", "link5": "그리퍼 몸체",
-           "finger_l": "집게 손가락(왼쪽)", "finger_r": "집게 손가락(오른쪽)"}
+           "finger_l": "집게 손가락(왼쪽)", "finger_r": "집게 손가락(오른쪽)", "gear_l": "집게 막대(왼쪽)", "gear_r": "집게 막대(오른쪽)",
+           "jaw_l": "집게 손가락(왼쪽)", "jaw_r": "집게 손가락(오른쪽)"}
 SIDE_KO = {"left": "왼쪽", "right": "오른쪽"}
 NONE, ARM, TARGET, OTHER, LUMP, WALL, BFLOOR, TABLE = range(8)
 
@@ -169,20 +174,32 @@ def compose(S, present, fr):
             g.set("contype", "1" if arm else "2")
             g.set("conaffinity", "2" if arm else "3")
         if not arm:
+            # 상자 자리는 장면 파일의 것(계획기가 쓴 설정)을 쓴다. 모델 파일의 자리는 그 파일을 만든 때의 설정이라 어긋날 수 있다
+            # (2026-12-18: sort_config 의 상자 자리를 적용한 뒤에도 dofbot_measured.xml 이 기본값 (45, ±215) 로 남아 23 mm 어긋났다)
+            fl = [g for g in am.get("boxes") or [] if g.get("box") == (b.get("name") or "")[4:] and g["s"][2] < 5.0]
+            if fl:
+                b.set("pos", "%.5f %.5f 0" % (fl[0]["p"][0] / 1000.0, fl[0]["p"][1] / 1000.0))
             for k, g in enumerate(b.findall("geom")):
                 g.set("name", "%s_%s" % (b.get("name"), "floor" if float(g.get("size").split()[2]) < 0.005 else "wall%d" % k))
     half = grip["open_max"] / 2000.0                                 # 손가락이 끝까지(틈 0) 닫힐 수 있게 연다 (종이컵 벽처럼 얇은 것을 집는다)
+    link = link_of(root)
     for b in wb.iter("body"):
-        if b.get("name") in ("finger_l", "finger_r"):
-            b.find("joint").set("range", "0 %.5f" % half)
+        if b.get("name") in ("finger_l", "finger_r", "jaw_l", "jaw_r"):
+            if b.get("name").startswith("finger"):
+                b.find("joint").set("range", "0 %.5f" % half)
             for g in b.findall("geom"):
                 if g.get("friction"):
                     g.set("friction", PAD_FRICTION)
                     g.set("condim", "4")
                     g.set("name", "pad_" + b.get("name")[-1])
-    jr = dict((j.get("name"), [float(v) for v in j.get("range").split()]) for j in wb.iter("joint"))
+    jr = dict((j.get("name"), [float(v) for v in j.get("range").split()]) for j in wb.iter("joint") if j.get("range"))
     for a in root.find("actuator").findall("position"):
-        if a.get("name") == "grip":
+        if a.get("name") == "grip" and link:
+            a.set("kp", "%g" % LINK_KP)
+            a.set("kv", "%g" % LINK_KV)
+            a.set("forcerange", "%g %g" % (-GRIP_FORCE * link["L"] / 1000.0, GRIP_FORCE * link["L"] / 1000.0))
+            a.set("ctrlrange", "%.5f %.5f" % (link_q(-SQUEEZE_MM, link), link_q(link["w_max"], link)))
+        elif a.get("name") == "grip":
             a.set("kp", "%g" % GRIP_KP)
             a.set("kv", "%g" % GRIP_KV)
             a.set("forcerange", "%g %g" % (-GRIP_FORCE, GRIP_FORCE))
@@ -227,6 +244,25 @@ def compose(S, present, fr):
 
 
 # ------------------------------------------------------------ 한 번 돌리기
+def link_of(root):
+    """CAD 모델의 링크 집게 값 (yahboom_mesh.grip_mjcf 가 적어 둔 것). 단순 모델이면 None.
+    턱 사이 = 2 x (L sin(막대 각) - c), 관절 값 = 막대 각 - th0."""
+    e = root.find("custom/numeric[@name='grip_link']")
+    if e is None:
+        return None
+    L, c, th0, ext = [float(v) for v in e.get("data").split()]
+    return dict(L=L, c=c, th0=math.radians(th0), ext=ext, w_max=2.0 * (L - c))
+
+
+def link_q(gap, link):
+    """턱 사이(mm, 음수 = 물체 속까지 조이기) → 기어 막대 관절 값 (rad)"""
+    return math.asin(max(-1.0, min(1.0, (gap / 2.0 + link["c"]) / link["L"]))) - link["th0"]
+
+
+def link_gap(q, link):
+    return 2.0 * (link["L"] * math.sin(q + link["th0"]) - link["c"])
+
+
 def grip_width(s6, grip):
     return min(grip["open_max"], max(grip["w_min"], grip["w0"] + (grip["deg0"] - s6) / grip["deg_per_mm"]))
 
@@ -280,6 +316,7 @@ def run(S, row, kind, world, fr, trace=None):
     gone = list((row["play"].get("order") or {}).get("gone") or []) if world == "task" else []
     present = [r for r in S["carry"] if r.get("play") and r["id"] not in gone]
     xml, masses = compose(S, present, fr)
+    link = link_of(ET.fromstring(xml))
     m = mujoco.MjModel.from_xml_string(xml)
     d, d2 = mujoco.MjData(m), mujoco.MjData(m)
     dt = m.opt.timestep
@@ -333,13 +370,32 @@ def run(S, row, kind, world, fr, trace=None):
         s = servo(t)
         q = [math.radians(v) for v in (s[0] - 90.0, 90.0 - s[1], 90.0 - s[2], 90.0 - s[3], s[4] - 90.0)]
         gap = grip_width(s[5], grip)
+        if link:
+            gap = min(gap, link["w_max"])                              # 링크가 벌어지는 한계 (명령 폭이 더 넓어도 여기까지)
         if t_b < t < t_rel:
             gap = w_close - (w_close + SQUEEZE_MM) * min(1.0, (t - t_b) / SQUEEZE_MS)   # 명령 폭까지 닫은 뒤 더 조인다 (물체에 막혀 멈추고 힘 한계까지 민다)
-        return q, (grip["open_max"] - gap) / 2000.0
+        return q, (link_q(gap, link) if link else (grip["open_max"] - gap) / 2000.0)
+
+    J = mujoco.mjtObj.mjOBJ_JOINT
+    qa = lambda n: int(m.jnt_qposadr[mujoco.mj_name2id(m, J, n)])                    # noqa: E731
+    if link:
+        fa = [(qa("grip_l"), 1.0), (qa("jaw_l"), -1.0), (qa("grip_r"), 1.0), (qa("jaw_r"), -1.0)]
+        a_grip = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, "grip")
+    else:
+        fa = [(qa("finger_l"), 1.0), (qa("finger_r"), 1.0)]
+
+    def set_fingers(dd, f):
+        for adr, sgn in fa:
+            dd.qpos[adr] = sgn * f
+
+    def gap_now():
+        if link:
+            return (link_gap(d.qpos[fa[0][0]], link) + link_gap(d.qpos[fa[2][0]], link)) / 2.0
+        return grip["open_max"] - (d.qpos[fa[0][0]] + d.qpos[fa[1][0]]) * 1000.0
 
     q0, f0 = targets(0.0)
     d.qpos[:5] = q0
-    d.qpos[5] = d.qpos[6] = f0
+    set_fingers(d, f0)
     d.ctrl[:5] = q0
     d.ctrl[5] = f0
     shifted = settle_overlap(m, d, obj_b)
@@ -372,6 +428,9 @@ def run(S, row, kind, world, fr, trace=None):
         q, f = targets(tc)
         d.ctrl[:5] = q
         d.ctrl[5] = f
+        if link:                                                      # 옆으로 미는 힘이 막대 각과 상관없이 GRIP_FORCE 가 되게 (토크 = 힘 x 막대 길이 x cos)
+            lim = GRIP_FORCE * link["L"] / 1000.0 * max(0.3, math.cos(d.qpos[fa[0][0]] + link["th0"]))
+            m.actuator_forcerange[a_grip] = (-lim, lim)
         if i:
             mujoco.mj_step(m, d)
         # 접촉: 먼저 패드가 대상을 쥐고 있는지 보고, 그다음 닿음을 적는다
@@ -438,7 +497,7 @@ def run(S, row, kind, world, fr, trace=None):
             in_hand.append(rel_pose())
         if i % every == 0:
             qd = np.degrees(d.qpos[:5])
-            gap = grip["open_max"] - (d.qpos[5] + d.qpos[6]) * 1000.0
+            gap = gap_now()
             rec_t.append(t)
             rec_arm.append([qd[0] + 90.0, 90.0 - qd[1], 90.0 - qd[2], 90.0 - qd[3], qd[4] + 90.0, grip["deg0"] + (grip["w0"] - gap) * grip["deg_per_mm"]])
             for oid, b in obj_b.items():
@@ -447,7 +506,7 @@ def run(S, row, kind, world, fr, trace=None):
                 trace(t, m, d, fpad)
             if t <= T_end:
                 d2.qpos[:5] = q
-                d2.qpos[5] = d2.qpos[6] = f
+                set_fingers(d2, f)
                 mujoco.mj_kinematics(m, d2)
                 e_tip = float(np.linalg.norm(d.site_xpos[tcp] - d2.site_xpos[tcp])) * 1000.0
                 err_tip = max(err_tip, e_tip)
@@ -542,7 +601,7 @@ def main():
     if a.arm == "cad" and not os.path.exists(XML_CAD):
         raise SystemExit("%s 가 없다 (sim/yahboom_mesh.py 를 먼저 돌린다)" % XML_CAD)
     if a.arm != "simple" and os.path.exists(XML_CAD):
-        MODEL.update(path=XML_CAD, name="Yahboom CAD 형상 + 실측 치수 (multiview/sim/yahboom_mesh.py 가 만든 dofbot_yahboom.xml: 부품별 볼록 껍질 충돌, 손가락·패드는 단순 도형)")
+        MODEL.update(path=XML_CAD, name="Yahboom CAD 형상 + 실측 치수 (multiview/sim/yahboom_mesh.py 가 만든 dofbot_yahboom.xml: 부품별 볼록 껍질 충돌, 집게는 CAD 링크 + 손가락 끝 상자)")
     print("팔 모델: %s" % MODEL["name"])
     only = set(a.only.split(",")) if a.only else None
     for path in a.scenes:
@@ -576,6 +635,8 @@ def main():
                              masses_g=dict((k, round(v * 1000.0, 1)) for k, v in MASS_KG.items()), masses_src=MASS_SRC,
                              assume=["서보는 명령 각도를 거의 그대로 따라감 (kp %g, 토크 한계 3 N·m, 처짐·유격 없음. 끝은 실물보다 처짐 보정량 약 5 mm 높다)" % ARM_KP,
                                      "집게는 명령 폭까지 닫은 뒤 물체에 막힐 때까지 조임 (힘 한계 %g N, 패드 하나에 약 %g N, 패드 마찰 2.0)" % (GRIP_FORCE, GRIP_FORCE / 2.0),
+                                     "집게는 CAD 링크(기어 막대 관절 + 턱)와 손가락 끝 상자(CAD 에 없는 부품: 폭 20 mm, 턱 사이 30 mm 일 때 끝이 실측 끝점). 턱은 실측 열림 70 mm 에 맞춰 폈다 (CAD 그대로는 45 mm). 끝까지 벌리면 손가락 끝이 뒤로 28 mm 물러난다. 실물 집게를 재서 맞춘 것이 아니다" if MODEL["path"] != XML else
+                                     "집게는 실측 폭의 미끄럼 손가락 (단순 도형)",
                                      "물체는 강체 (종이컵 벽이 눌리는 것은 보지 못함), 질량은 비타500(103 g) 말고는 가정",
                                      "검출에 없는 덩어리는 움직이지 않는 상자, 작업 순서대로 장면은 먼저 옮긴 물체를 뺀 것",
                                      "다른 물체에 닿는 길은 그 뒤의 결과가 마찰·접촉 설정에 민감함"]), runs=runs)

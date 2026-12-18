@@ -2,6 +2,10 @@
 
 ## 2026-12-18
 
+- 추가: `multiview/map/carry_check.py`, `multiview/map/play_plan.py`, `multiview/map/value_plan.py` — 낮게 놓기(사용자 요청). 대회 코드의 `grip_plan.place_height` 로 놓기 높이·열림을 정한다(물체 바닥이 상자 바닥 위 5 mm). 재생 검사는 놓는 자리 둘레의 내려놓기를 바닥 닿음으로 세지 않고, 격자 탐색은 상자 안으로 내려가는 목적지 열을 연다. 실물 미시험.
+- 변경: `multiview/sim/yahboom_mesh.py`, `multiview/sim/mj_play.py`, `multiview/web/index.html` — 패드를 지우고 링크 집게가 직접 쥔다(사용자 요청). CAD 턱은 최대 45 mm 라 턱만 실측 열림 70 mm 에 맞춰 펴고, CAD 에 없는 손가락 끝(폭 20 mm)을 실측 끝점에 맞춰 붙였다. 물리는 기어 막대 관절 + 턱 + 손가락 끝 상자. 실물을 재서 맞춘 것이 아닌 가정이다. 실물 미시험.
+- 수정: `multiview/sim/mj_play.py`, `multiview/sim/dofbot_measured.xml` — 물리 모델의 상자가 기본 자리 (45, ±215) 에 남아 계획기의 상자(설정 자리)와 21~23 mm 어긋나 있었다. 장면 파일의 상자 자리를 쓰고 모델 파일을 다시 만들었다.
+- 측정: 세 장면 맵·물리 다시 실행(49회) — 상자 안에 놓임 46 → 42, 못 집음 3 → 7(04:08 지우개 4회: 긴 쪽이 집게 축과 나란해 손가락 끝이 윗면에 얹힘, 08:31 탁구공 2 격자 길: 손가락이 옆 병을 밂). 놓인 물체는 선 채로 놓인다. 종이컵은 낮게 놓을 때 컵이 상자 벽에 닿는다(테두리 집기의 35 mm 치우침을 `place_height` 가 보지 않음). 자세한 것은 `multiview/README.md`.
 - 수정: `multiview/map/carry_check.py` — 3D 맵 계획기가 `l2_sort_v2/sort_config.json` 을 읽지 않던 것(사용자 지적: 대회 때 넣은 손목 뒤집어 집기가 반영되지 않음). vla_agent 처럼 두 설정을 합쳐 `C.apply_config` 를 적용한다: 원목 큐브·건전지·지우개·탁구공 손목 270°(전 90°), 상자 자리 (45, ±215) → 실측 (24, -214)·(22, 216), 집는 점 보정·컵 테두리·close_max. vla_agent·l2_sort_v2 는 읽기만 함. 실물 미시험.
 - 수정: `multiview/map/value_plan.py` — 거친 도달 각도 `REACH_ANG` 80 → 88°. 실측 상자 자리(83.6°)가 통째로 막혀 격자 탐색이 모두 실패했다.
 - 변경: `multiview/map/play_plan.py` — 재생 시간을 대회 코드(`sort_core.run_plan`·`TrajRunner`)와 같은 궤적으로(사용자 지적: 움직임이 부드럽지 않음). 이어진 단계를 한 동작으로, 30°/s, 가속·감속 0.6 초 최소 저크, 모서리 깎기, 반올림 전 경유점. `play.tr`(0.1 초 간격)을 뷰어·기구학 검사·`multiview/sim/mj_play.py` 가 따라간다. `route_plan.py`·`value_plan.py` 는 고른 길의 반올림 전 값을 `fine` 으로 남긴다.
