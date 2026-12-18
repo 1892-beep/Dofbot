@@ -146,6 +146,60 @@ def sdf_prims(P, geoms):
     return best
 
 
+def holes(Vb, Fk):
+    """납작한 부품(두께 방향 = 몸체 x)의 둥근 구멍들 [(y, z, r)]: 옆벽 삼각형을 이어진 묶음으로 나눠 원에 맞는 것만 고른다."""
+    T = Vb[Fk]
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+    wall = Fk[np.abs(n[:, 0]) < 0.2]
+    idx, W = np.unique(wall, return_inverse=True)
+    g = components(W.reshape(-1, 3), len(idx))
+    out = []
+    for j in range(g.max() + 1):
+        Q = Vb[idx[g == j]][:, 1:]
+        c = (Q.max(0) + Q.min(0)) / 2.0
+        r = np.hypot(*(Q - c).T)
+        if len(Q) >= 12 and r.std() < 0.15:
+            out.append((float(c[0]), float(c[1]), float(r.mean())))
+    return out
+
+
+def grip_parts(Vb, F, lab, far, cell, unit, color):
+    """link5.STL 의 집게 부품(턱 2, 기어 막대 2, 평행 막대 4)을 따로 꺼내 평행 링크로 움직일 수 있게 한다 (뷰어용).
+    CAD 의 구조: 기어 막대는 손목 판의 축(y ±10)에서 돌고 서로 기어로 물려 반대로 돈다. 평행 막대는 판의 다른 축(y ±5)에서 같은 각으로 돈다.
+    턱은 두 막대 끝에 걸려 방향을 바꾸지 않고 원호를 따라 움직인다 (벌어지면 뒤로, 닫히면 앞으로).
+    반환 dict(L 막대 길이, th0 CAD 자세의 막대 각(도, 앞 +z 에서 바깥 +y 쪽), c: 턱 사이 절반 = L sin(th) - c, parts=[dict(kind, side, pivot[y, z], 형상)])"""
+    fl = lab[F[:, 0]]
+    parts, left = [], {}
+    for k in far.tolist():
+        P = Vb[lab == k]
+        side = 1 if P[:, 1].mean() > 0 else -1
+        kind = "jaw" if P[:, 2].max() > 80.0 else ("gear" if P[:, 2].min() < 30.0 else "bar")
+        hs = [h for h in holes(Vb, F[fl == k]) if abs(h[2] - 1.5) < 0.1]
+        parts.append((k, kind, side, hs, P))
+        if side > 0:
+            left.setdefault(kind, []).append((hs, P))
+    hs_gear, hs_bar, (hs_jaw, P_jaw) = left["gear"][0][0], left["bar"][0][0], left["jaw"][0]
+    piv_gear = min(hs_gear, key=lambda h: abs(h[0]))                     # 판에 꽂히는 축 (안쪽 구멍)
+    end_gear = max(hs_gear, key=lambda h: abs(h[0]))                     # 턱에 꽂히는 축
+    piv_bar = min(hs_bar, key=lambda h: abs(h[0]))
+    L = math.hypot(end_gear[0] - piv_gear[0], end_gear[1] - piv_gear[1])
+    th0 = math.atan2(end_gear[0] - piv_gear[0], end_gear[1] - piv_gear[1])
+    end_bar = max(hs_bar, key=lambda h: abs(h[0]))
+    Lb = math.hypot(end_bar[0] - piv_bar[0], end_bar[1] - piv_bar[1])
+    if abs(Lb - L) > 0.2 or abs(math.atan2(end_bar[0] - piv_bar[0], end_bar[1] - piv_bar[1]) - th0) > 0.03:   # CAD 자세에서 두 막대의 각은 0.6° 다르다 (같은 만큼 돌린다)
+        raise SystemExit("집게 막대가 평행 링크가 아니다 (길이 %.2f / %.2f)" % (L, Lb))
+    c = L * math.sin(th0) - (float(P_jaw[:, 1].min()) - piv_gear[0]) - piv_gear[0]   # 턱 안쪽 면 y(= 턱 사이 절반) = L sin(th) - c
+    out = dict(L=round(L, 3), th0=round(math.degrees(th0), 3), c=round(c, 3), tip_z=round(float(P_jaw[:, 2].max()), 2), parts=[])
+    for k, kind, side, hs, P in parts:
+        Pk, Gk = cluster(Vb, F[fl == k], cell)
+        piv = piv_gear if kind == "gear" else piv_bar
+        q = np.round(Pk / unit).astype("<i2")
+        out["parts"].append(dict(kind=kind, side=side, pivot=[round(side * piv[0], 3), round(piv[1], 3)], c=color, nv=len(Pk), nf=len(Gk),
+                                 p=b64(q), f=b64(Gk.astype("<u2")), f_bytes=2))
+    return out
+
+
 def write_stl(path, V, F):
     tri = (V[F] / 1000.0).astype("<f4")
     n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
@@ -195,7 +249,7 @@ def main():
     if not os.path.isdir(mesh_dir):
         os.makedirs(mesh_dir)
     asset = root.find("asset")
-    web = dict(src="Yahboom dofbot_info (URDF·STL) → multiview/sim/yahboom_mesh.py", unit_mm=0.01, cell_mm=a.cell, bodies={})
+    web = dict(src="Yahboom dofbot_info (URDF·STL) → multiview/sim/yahboom_mesh.py", unit_mm=0.01, cell_mm=a.cell, bodies={}, finger_keep=[1])   # finger_keep: 손가락 몸체에서 그릴 도형 (패드)
     report = []
     for bname, lname in LINKS:
         V, F = weld(load_stl(os.path.join(a.src, "meshes", lname + ".STL")))
@@ -207,6 +261,10 @@ def main():
             jaw = V[far[lab]]
             print("link5: 부품 %d개 가운데 턱·막대 %d개 제외 (CAD 자세: 턱 사이 %.1f mm, 끝 높이 %.1f mm)" % (
                 len(far), int(far.sum()), 2 * np.abs(jaw[jaw[:, 2] > 70][:, 0]).min(), jaw[:, 2].max()))
+            web["grip"] = grip_parts(V.dot((W_BASE.dot(R_link[lname])).T), F, lab, np.nonzero(far)[0], a.cell, web["unit_mm"], color[lname])
+            g = web["grip"]
+            print("link5 집게 링크: 막대 길이 %.2f mm, CAD 자세 %.1f° (0 = 앞으로 곧게), 턱 사이 = 2 x (%.2f x sin - %.2f) → 최대 %.1f mm, 닫으면 끝이 %.1f mm 앞으로 나온다 (부품 %d개)" % (
+                g["L"], g["th0"], g["L"], g["c"], 2 * (g["L"] - g["c"]), g["L"] * (math.cos(math.asin(g["c"] / g["L"])) - math.cos(math.radians(g["th0"]))), len(g["parts"])))
             F = F[~far[fl]]
             fl = lab[F[:, 0]]
         Vb = V.dot((W_BASE.dot(R_link[lname])).T)                         # 몸체 좌표 mm
@@ -243,7 +301,7 @@ def main():
                 kept.append(i)
                 continue
             b.remove(g)
-        web["bodies"][bname]["keep"] = kept                               # 뷰어가 함께 그릴 단순 도형 (장면 JSON 의 arm_model 도형 번호와 같다)
+        web["bodies"][bname]["keep"] = [] if bname == "link5" else kept   # 뷰어가 함께 그릴 단순 도형 (장면 JSON 의 arm_model 도형 번호와 같다). 그리퍼 가로대는 CAD 집게를 그리므로 뺀다
         ET.SubElement(asset, "mesh", dict(name="vis_" + bname, file="vis_%s.stl" % bname))
         at = 0
         for g in (ET.Element("geom", dict(type="mesh", mesh="vis_" + bname, contype="0", conaffinity="0", group="1", mass="0",

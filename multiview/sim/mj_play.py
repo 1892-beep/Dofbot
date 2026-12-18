@@ -11,7 +11,7 @@ Python 3.10 이상 + mujoco 가 있어야 한다 (Jetson 의 시스템 Python 3.
   1. sim/dofbot_measured.xml(실측 치수 DOFBOT) 에 장면의 물체(자유 몸체)와 검출에 없는 덩어리(고정 상자, 맵의 sim_static)를 넣어 모델을 만든다.
      ~/dofbot_data/yahboom_model/mj/dofbot_yahboom.xml (sim/yahboom_mesh.py 가 Yahboom CAD 형상을 입힌 모델) 이 있으면 그것을 쓴다 (--arm simple 이면 쓰지 않는다).
      그 모델은 베이스~그리퍼 몸체의 충돌이 CAD 부품별 볼록 껍질이고 (카메라·브래킷·서보가 실제 자리에 있다), 손가락·패드는 같다. 결과 meta.arm 에 어느 모델인지 적는다.
-  2. 장면 JSON 의 carry[].play.<계획기>.kf (기구학 재생과 같은 키프레임 [t_ms, 서보 1~6])를 시간에 따라 보간해 위치 구동기 목표로 준다.
+  2. 장면 JSON 의 carry[].play.<계획기>.tr (기구학 재생과 같은 궤적 [t_ms, 서보 1~6], 0.1 초 간격. 없으면 키프레임 kf)를 시간에 따라 보간해 위치 구동기 목표로 준다.
   3. 접촉(팔 ↔ 다른 물체·덩어리·상자 벽·바닥, 든 물체 ↔ 주변), 집혔는지, 옮기다 떨어뜨렸는지, 상자 안에 놓였는지, 다른 물체가 밀렸는지를 센다.
   4. 팔 관절·물체 자세를 25 Hz 로 적어 scene_<폴더>_mj.json 으로 저장한다 (뷰어의 "MuJoCo 물리" 재생이 읽는다). index.json 의 맵 항목에 "mj" 를 적는다.
 
@@ -318,7 +318,8 @@ def run(S, row, kind, world, fr, trace=None):
     b5 = mujoco.mj_name2id(m, B, "link5")
     # 시간표
     kf = np.array(p["kf"], float)
-    T_end = float(kf[-1, 0])
+    tr = np.array(p["tr"], float) if p.get("tr") else kf           # 궤적(play_plan.timeline: 대회 코드와 같은 가속·감속 궤적을 0.1 초마다 찍은 것)이 있으면 그것을 따라간다
+    T_end = float(tr[-1, 0])
     ph = p["phases"]
     k_g = next(h for h in ph if h["kind"] == "grasp")["k0"]
     t_a, t_b = float(kf[k_g - 1, 0]), float(kf[k_g, 0])                # 닫기 시작 · 명령 폭에 닿는 때
@@ -326,7 +327,7 @@ def run(S, row, kind, world, fr, trace=None):
     w_close = grip_width(p["grip"]["close"], grip)
 
     def servo(t):
-        return [float(np.interp(t, kf[:, 0], kf[:, c])) for c in range(1, 7)]
+        return [float(np.interp(t, tr[:, 0], tr[:, c])) for c in range(1, 7)]
 
     def targets(t):
         s = servo(t)
@@ -507,7 +508,7 @@ def run(S, row, kind, world, fr, trace=None):
         a = a[:1] if still else a
         bodies[oid] = [int(round(v)) for v in np.concatenate([a[:, :3] * 10.0, a[:, 3:] * 10000.0], axis=1).ravel()]
     res["rec"] = dict(dt=RATE_MS, n=len(rec_t), arm=[int(round(v * 10.0)) for row_ in rec_arm for v in row_], bodies=bodies)
-    res["sig"] = [len(p["kf"]), int(T_end), int(round(float(kf[:, 1:].sum())))]     # 어느 키프레임으로 돌렸는지 (맵을 다시 만들면 달라진다)
+    res["sig"] = [len(p["kf"]), int(T_end), int(np.round(kf[:, 1:] * 100.0).sum())]     # 어느 키프레임으로 돌렸는지 (맵을 다시 만들면 달라진다)
     return res
 
 

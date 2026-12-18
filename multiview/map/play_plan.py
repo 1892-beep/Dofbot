@@ -5,8 +5,9 @@
 
 물체마다 route_plan(후보 길)·value_plan(격자 탐색)이 고른 길에 집기 앞뒤 동작을 붙여 '집어 옮기기 한 번' 전체를 만든다:
   관측 자세 → 물체 위(관절 보간) → 내려가기(집게 열림) → 집기 → [계획기의 길: 들어올리기 · 옮기기 · 상자 안으로] → 놓기 → 올라오기 → 관측 자세
-앞뒤 동작은 pick_yolo.plan_path 와 같은 방식(관절 보간, 수직 구간 8 mm IK)이고, 계획기의 길은 그대로 쓴다. 시간은 동시 이동 규칙
-(경유점마다 관절 최대 변화 / 20°/s, 최소 0.25 s, 집게를 닫은 뒤 0.5 s).
+앞뒤 동작은 pick_yolo.plan_path 와 같은 방식(관절 보간, 수직 구간 8 mm IK)이고, 계획기의 길은 그대로 쓴다. 물체 값·상자 자리는 vla_agent 와 같은 설정이다
+(carry_check.apply_agent_config: sort_config.json 의 손목 270° 집기 등). 시간은 대회 코드(sort_core.run_plan + TrajRunner)와 같은 방식의 궤적이다 (timeline 참고, 2026-12-18):
+집게가 그대로인 단계들을 하나로 이어 30°/s, 가속·감속 0.6 초(최소 저크), 모서리 깎기, 소수 각도 경유점. 집게 단계는 한 번에 보내고 닫은 뒤 0.5 s.
 
 검사 (기구학 재생): arm_model 의 실측 치수 모델(calib/homography/dofbot_simple.xml 의 도형)을 그 자세들로 움직이며
   팔 도형 표면 표본점(8 mm)과 든 물체(두 가지로 본다: 집는 순간의 자세로 그리퍼에 고정 / 쥔 점에 매달려 수직 유지 = 계획기의 가정)의 표면이
@@ -50,6 +51,8 @@ HIT_MM = 0.5            # 상자 벽(도형)까지 이 거리 안이면 닿음
 FLOOR_TOUCH_MM = 5.0    # 든 물체의 가장 낮은 점이 작업대 위 이 높이보다 낮으면 바닥에 닿는 것으로 센다: 계획기의 쓸기(route_plan.sweep_cells)가 든 물체 아래로 보는 여유 5 mm,
                         #   명령 각도에 든 처짐 보정(약 5 mm)과 같은 크기. 04:08 비타500 격자 길(2026-12-18)은 바닥 여유 0~3 mm 로 80 mm 넘게 갔고 MuJoCo 에서 병이 작업대에 끌렸다
 FLOOR_FREE_MM = 10.0    # 집은 자리에서 수평으로 이만큼 벗어나기 전에는 바닥 닿음을 세지 않는다 (집는 순간 물체는 바닥에 놓여 있다)
+PLAY_SPEED = 30.0       # 재생 속도 deg/s: vla_agent/agent.py 의 --speed 기본값 (motion.max_speed 45 가 상한, 든 동안은 motion.carry_speed)
+TICK_MS = 100.0         # 궤적을 찍는 간격: 실물이 명령을 보내는 간격 (motion.tick 0.1 초)
 SAMPLES = 4             # 단면 표본 (경유점 사이, route_plan.SAMPLES 와 같음)
 
 
@@ -134,27 +137,172 @@ def cycle(P, me, plan, cfg, others, kind):
     return phases, grip, notes, dict(z_app=z_top, z_up=z_top2, z_drop=z_d)
 
 
-def timeline(P, phases):
-    """단계 → 키프레임 [[t_ms, s1..s6]...] 과 단계 범위. 집게가 닫히는 경유점 뒤에는 GRIP_SETTLE_MS 를 기다린다(같은 자세 키프레임 하나 더)."""
+def motion_opt(cfg):
+    """sort_core.MOTION 위에 sort_config.json 의 motion 을 덮어쓴 값 (TrajRunner 의 opt 와 같다)"""
+    o = dict(C.MOTION)
+    o.update({k: v for k, v in ((cfg or {}).get("motion") or {}).items() if not k.startswith("_")})
+    return o
+
+
+def fine_of(s5, fine=None):
+    """경유점(서보 1~5 정수)의 반올림 전 값: 계획기가 남긴 것(plan["fine"]) → sort_core.FINE_WP → 정수 그대로"""
+    key = tuple(int(v) for v in s5[:5])
+    f = (fine or {}).get(key)
+    return [float(v) for v in f] if f else C.fine_wp(key)
+
+
+def _locate(orig, pts, cum):
+    """원래 경유점(orig)이 모서리를 깎은 꺾은선(pts, 누적 거리 cum) 위 어디인가 → 지난 거리 목록. 깎여 없어진 점은 가장 가까운 자리."""
+    line = C.path_fn(pts, cum, 0.0)
+    out, idx = [], 0
+    for q in orig:
+        j = next((i for i in range(idx, len(pts)) if pts[i] == q), None)
+        out.append(None if j is None else cum[j])
+        idx = idx if j is None else j
+    out[0], out[-1] = 0.0, cum[-1]
+    i = 1
+    while i < len(out):
+        if out[i] is not None:
+            i += 1
+            continue
+        j = i
+        while out[j] is None:
+            j += 1
+        lo, hi = out[i - 1], out[j]
+        for m in range(i, j):
+            f = min((k / 60.0 for k in range(61)), key=lambda f: sum((u - v) ** 2 for u, v in zip(line(lo + (hi - lo) * f)[:5], orig[m][:5])))
+            out[m] = max(out[m - 1], lo + (hi - lo) * f)
+        i = j
+    return out
+
+
+def timeline(P, phases, cfg=None, fine=None):
+    """단계 → 키프레임·단계 범위·표시·궤적. 대회 코드(vla_agent 가 쓰는 l2_sort_v2/sort_core.py)의 run_plan + TrajRunner 와 같은 방식으로 시간을 정한다 (2026-12-18).
+      - 집게가 그대로이고 관절이 움직이는 이어진 단계들은 하나의 동작이다(TrajRunner.traj): 경유점을 반올림 전 값으로 바꾸고(fine_path), 단계가 꺾이는 모서리를 깎고(blend_path),
+        관절 공간 길이(구간마다 관절 최대 변화의 합)를 가속·감속 구간이 있는 속도 곡선(profile: scurve 면 최소 저크)으로 가며, 경유점에서 꺾이는 방향은 fillet 창으로 둥글린다(path_fn).
+        동작이 끝나면 max(ahead, settle) 초 기다린다(실물은 그동안 각도를 읽는다).
+      - 집기·놓기·집게 맞추기는 한 번에 보낸다(FlowRunner.go): max(MIN_MS, 관절 변화 / 속도, 집게 변화 / GRIP_DPS), 닫을 때는 GRIP_SETTLE_MS 를 더 기다린다.
+      - 막힐 때까지 닫기(close_until_blocked)는 서보를 읽어야 해서 따라 하지 않는다: 정한 각도(close)로 한 번에 닫는다.
+    kf: [[t_ms, s1..s6]...] 경유점마다 하나 (예전과 같은 번호. 값은 궤적 위의 자리라 소수다). tr: 궤적을 TICK_MS(실물의 명령 간격)마다 찍은 [[t_ms, s1..s6]...] — 재생·검사·물리가 이것을 따라간다.
+    2026-12-18 까지는 경유점마다 max(250 ms, 관절 변화 / 20°/s) 로 끊어 갔다(pick_yolo --smooth 방식): 정수 도 반올림 때문에 관절 속도가 경유점마다 오르내렸다."""
+    o = motion_opt(cfg)
+    speed = min(float(C.SPEED_MAX), PLAY_SPEED)
     look = [int(v) for v in P.arm.LOOK] + [int(P.GRIP_OPEN)]
-    kf, t, cur, ranges = [[0] + look], 0, look, []
-    marks = {}
-    for label, kind, rows in phases:
-        k0 = len(kf)
-        if kind == "release":
-            marks["t_release"] = t                        # 열기 시작하는 순간 물체가 떨어진다
-        for s6 in rows:
-            d = max(abs(a - b) for a, b in zip(cur[:5], s6[:5]))
-            t += int(max(MIN_MS, d / P.SPEED * 1000))
-            kf.append([t] + [int(v) for v in s6])
-            if s6[5] > cur[5]:
-                t += GRIP_SETTLE_MS
-                kf.append([t] + [int(v) for v in s6])
-            cur = s6
+    kf, tr, ranges, marks = [[0] + look], [[0.0] + [float(v) for v in look]], [], {}
+    st = dict(t=0.0, cur=[float(v) for v in look], carrying=False)
+    stats = dict(moves=0, blends=0, fine=0, points=0)
+
+    def put(s6):
+        tr.append([round(st["t"], 1)] + [round(float(v), 2) for v in s6])
+
+    def key(s6):
+        kf.append([int(round(st["t"]))] + [round(float(v), 2) for v in s6])
+
+    def go(s6):
+        cur = st["cur"]
+        dmax = max(abs(a - b) for a, b in zip(cur[:5], s6[:5]))
+        v = min(speed, float(o["carry_speed"])) if st["carrying"] else speed
+        ms = int(max(MIN_MS, dmax / v * 1000, abs(s6[5] - cur[5]) / C.GRIP_DPS * 1000))
+        closing = s6[5] > cur[5]
+        st["t"] += ms
+        st["cur"] = [float(x) for x in s6]
+        put(s6)
+        key(s6)
+        if closing:
+            st["t"] += GRIP_SETTLE_MS
+            put(s6)
+            key(s6)
+
+    def traj(group):
+        """group = [rows, ...] (단계마다). 경유점마다 키프레임을 넣는다."""
+        cur = st["cur"]
+        grip = float(group[-1][-1][5])
+        pts, corners = [list(cur[:5]) + [grip]], []
+        for rows in group:
+            pts.extend([float(v) for v in r[:5]] + [grip] for r in rows)
+            corners.append(len(pts) - 1)
+        corners = corners[:-1]
+        stats["points"] += len(pts) - 1
+        if o.get("fine_path"):
+            for i in range(1, len(pts) - 1):
+                f = fine_of(pts[i], fine) + [grip]
+                if f != pts[i] and P.tip_z(f) >= P.Z_FLOOR:
+                    pts[i] = f
+                    stats["fine"] += 1
+        orig = [list(q) for q in pts]
+        pts, _, info = C.blend_path(pts, corners, float(o["blend"]), float(o["blend_mm"]))
+        stats["blends"] += sum(1 for _, used, _ in info if used)
+        cum = [0.0]
+        for a, b in zip(pts, pts[1:]):
+            cum.append(cum[-1] + C._seglen(a, b))
+        total = cum[-1]
+        if total < 0.5:
+            for q in orig[1:]:
+                go(q)
+            return
+        v = min(speed, float(o["carry_speed"])) if st["carrying"] else speed
+        dur, dist = C.profile(total, v, float(o["ramp"]), float(o["min_dur"]), bool(o.get("scurve")))
+        where = C.path_fn(pts, cum, float(o.get("fillet") or 0.0))
+        t0 = st["t"]
+        for k in range(1, int(math.ceil(dur * 1000.0 / TICK_MS))):
+            st["t"] = t0 + k * TICK_MS
+            put(where(dist(k * TICK_MS / 1000.0)))
+        for s_i in _locate(orig, pts, cum)[1:-1]:
+            lo, hi = 0.0, dur
+            for _ in range(40):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if dist(mid) < s_i else (lo, mid)
+            st["t"] = t0 + hi * 1000.0
+            key(where(s_i))
+        goal = [float(int(q)) for q in group[-1][-1][:5]] + [grip]
+        st["t"] = t0 + dur * 1000.0
+        put(goal)
+        key(goal)
+        st["cur"] = goal
+        st["t"] += 1000.0 * max(float(o["ahead"]), float(o["settle"]))
+        put(goal)
+        stats["moves"] += 1
+
+    def chainable(kind, rows):
+        return kind not in ("grasp", "release", "open") and bool(rows) and all(int(r[5]) == int(rows[-1][5]) for r in rows)
+
+    i = 0
+    while i < len(phases):
+        label, kind, rows = phases[i]
         if kind == "grasp":
-            marks["t_grasp"], marks["k_grasp"] = t, len(kf) - 1   # 닫고 기다린 뒤부터 물체가 그리퍼에 붙는다
+            st["carrying"] = True
+        elif kind == "release":
+            st["carrying"] = False
+            marks["t_release"] = int(round(st["t"]))               # 열기 시작하는 순간 물체가 떨어진다
+        cur = st["cur"]
+        moves = any(int(r[c]) != int(round(cur[c])) for r in rows for c in range(5))
+        if chainable(kind, rows) and moves and (not st["carrying"] or int(rows[-1][5]) == int(round(cur[5]))):
+            j = i + 1
+            while j < len(phases) and chainable(phases[j][1], phases[j][2]) and int(phases[j][2][-1][5]) == int(rows[-1][5]) and phases[j][0] != phases[j - 1][0]:
+                j += 1
+            k0 = len(kf)
+            traj([ph[2] for ph in phases[i:j]])
+            for ph in phases[i:j]:
+                ranges.append(dict(label=ph[0], kind=ph[1], k0=k0, k1=k0 + len(ph[2]) - 1))
+                k0 += len(ph[2])
+            i = j
+            continue
+        k0 = len(kf)
+        for s6 in rows:
+            go(s6)
+        if kind == "grasp":
+            marks["t_grasp"], marks["k_grasp"] = int(round(st["t"])), len(kf) - 1   # 닫고 기다린 뒤부터 물체가 그리퍼에 붙는다
         ranges.append(dict(label=label, kind=kind, k0=k0, k1=len(kf) - 1))
-    return kf, ranges, marks
+        i += 1
+    for k in range(1, len(kf)):                                # 반올림으로 시각이 뒤집히지 않게
+        kf[k][0] = max(kf[k][0], kf[k - 1][0])
+    return kf, ranges, marks, tr, stats
+
+
+def track_fn(tr):
+    """궤적 tr → 시각(ms) → 서보 6개"""
+    a = np.array(tr, float)
+    return lambda t: [float(np.interp(t, a[:, 0], a[:, c])) for c in range(1, 7)]
 
 
 # ------------------------------------------------------------ 든 물체 도형
@@ -279,7 +427,7 @@ def _owner(XY, items):
     return best[1].get("id"), C.KO.get(best[1].get("cls"), best[1].get("cls"))
 
 
-def replay_check(world, model, kf, marks, obj_pts, T_obj0, items=(), per_kf=True):
+def replay_check(world, model, kf, marks, obj_pts, T_obj0, items=(), per_kf=True, tr=None):
     """키프레임을 따라 모델을 움직이며 검사. 구간(접근·집기 / 옮기기 / 놓기·복귀)마다 닿은 표본 수·최소 여유를 낸다.
     든 물체는 두 가지로 본다: rigid = 집는 순간의 자세로 그리퍼에 고정(그리퍼가 기울면 같이 기운다), up = 쥔 점에 매달려 수직 유지(계획기의 가정)."""
     grip = model["grip"]
@@ -288,6 +436,7 @@ def replay_check(world, model, kf, marks, obj_pts, T_obj0, items=(), per_kf=True
     p_g = np.array(model["tcp"]["pos"], float) - np.array([0.0, 0.0, grip["grasp_back"]])     # 쥐는 면 가운데 (link5 좌표)
     t_g, t_r = marks.get("t_grasp"), marks.get("t_release")
     T_rel, g_obj, q1_g = None, None, 0.0
+    at = track_fn(tr) if tr else None                             # 궤적이 있으면 키프레임 사이를 직선으로 잇지 않고 궤적을 따라간다
 
     def blank(with_obj):
         d = dict(arm=dict(hit=0, weak=0, clear=999.0, at=None), wall=dict(hit=0, clear=999.0, at=None), floor=dict(hit=0, min_z=999.0, at=None), owners=[], n=0)
@@ -320,7 +469,7 @@ def replay_check(world, model, kf, marks, obj_pts, T_obj0, items=(), per_kf=True
         for j in range(1, n + 1):
             f = j / float(n)
             t = a[0] + (b[0] - a[0]) * f
-            s6 = [p + (q - p) * f for p, q in zip(a[1:], b[1:])]
+            s6 = at(t) if at else [p + (q - p) * f for p, q in zip(a[1:], b[1:])]
             qv = AM.qvec(s6, grip)
             poses = AM.body_poses(model, qv)
             carrying = t_g is not None and t >= t_g and (t_r is None or t <= t_r)
@@ -511,15 +660,17 @@ def play_item(vm, P, me, cfg, items, walls, plan, kind, model, world, tops, yaw,
     except RuntimeError as e:
         log("  %-8s %s 재생 실패: %s" % (C.KO.get(me["cls"], me["cls"]), kind, e))
         return dict(error="앞뒤 동작 IK 실패: %s" % e)
-    kf, ranges, marks = timeline(P, phases)
+    kf, ranges, marks, tr, mstat = timeline(P, phases, cfg, plan.get("fine"))
     T0 = object_pose0(me, yaw)
-    sim = replay_check(world, model, kf, marks, obj_pts, T0, items)
+    sim = replay_check(world, model, kf, marks, obj_pts, T0, items, tr=tr)
     prof = profile(vm, P, model, plan, kf, marks, tops, float(spec["z"]), float(me["h"]))
-    out = dict(kf=kf, phases=ranges, t_grasp=marks["t_grasp"], t_release=marks["t_release"], total=round(kf[-1][0] / 1000.0, 1), grip=grip, notes=notes,
+    out = dict(kf=kf, tr=tr, motion=mstat, phases=ranges, t_grasp=marks["t_grasp"], t_release=marks["t_release"], total=round(tr[-1][0] / 1000.0, 1), grip=grip, notes=notes,
                heights=zs, sim=sim, profile=prof)
-    log("  %-8s %-5s 전체 %.1f s (키프레임 %d, 표본 %d)  %s" % (C.KO.get(me["cls"], me["cls"]), "후보 길" if kind == "route" else "격자", out["total"], len(kf), sim["samples"], sim_line(sim)))
+    log("  %-8s %-5s 전체 %.1f s (키프레임 %d, 궤적 %d점: 동작 %d·깎은 모서리 %d·소수 경유점 %d/%d, 표본 %d)  %s" % (
+        C.KO.get(me["cls"], me["cls"]), "후보 길" if kind == "route" else "격자", out["total"], len(kf), len(tr), mstat["moves"], mstat["blends"], mstat["fine"], mstat["points"],
+        sim["samples"], sim_line(sim)))
     if world_task is not None:
-        st = replay_check(world_task[0], model, kf, marks, obj_pts, T0, items)
+        st = replay_check(world_task[0], model, kf, marks, obj_pts, T0, items, tr=tr)
         st["gone"] = world_task[1]
         out["sim_task"] = st
         log("  %-8s %-5s   └ 작업 순서 기준(%s 없음): %s" % ("", "", ", ".join(world_task[1]), sim_line(st)))

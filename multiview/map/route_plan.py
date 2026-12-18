@@ -299,7 +299,7 @@ def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None, place_lab
         verdict = "팔 스캔 걸림" if (sw["weak"] + lk["weak"]) else ("그림자 통과" if sw["shadow"] else "통과")
         cmds = [[int(v) for v in s6] + [int(t)] for s6, t in zip(flatten(best["_steps"])[1:], best["_ms"])]
         out.update(verdict=verdict, chosen=dict((a, b) for a, b in best.items() if not a.startswith("_")),
-                   steps=[(label, rows_) for label, rows_ in best["_steps"]], commands=cmds)
+                   steps=[(label, rows_) for label, rows_ in best["_steps"]], commands=cmds, fine=carry_check.fine_snapshot(best["_steps"]))
         log("  %-8s %-10s 높이 %3.0f  %.1f s  경유점 %d(뛰는 곳 %d)  쓸기 장애물 %d·팔만 %d·모델 %d·그림자 %d  링크 장애물 %d·팔만 %d  → %s   (후보 %d, 가능 %d; 필요 높이 실측·벽 %.0f)" % (
             out["ko"], best["route"], best["height"], best["time"], best["n_via"], best["jumps"], sw["occ"], sw["weak"], sw["prior"], sw["shadow"],
             lk["occ"] + lk["prior"], lk["weak"], verdict, len(rows), len(good), best["need"]["solid"]))

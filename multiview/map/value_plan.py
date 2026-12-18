@@ -51,7 +51,7 @@ W_SHADOW = 0.15         # 그림자 셀과 겹칠 때
 WRIST_R = 20.0          # 손목·그리퍼 몸체 반지름 (route_plan LINK_R 과 같은 값. import 시점에 RP 를 읽지 않는다: map_scene 를 스크립트로 돌리면 route_plan 이 아직 초기화 중)
 WRIST_Z = (20.0, 110.0) # 끝 위 이 구간을 손목으로 본다 (링크 검사가 끝에서 40 mm 를 빼는 것과 비슷하게)
 REACH_R = (150.0, 310.0)
-REACH_ANG = 80.0        # 정면 ±도
+REACH_ANG = 88.0        # 정면 ±도 (거친 1차 거름. 셀마다 P.reachable 로 다시 본다). 80 이던 때는 실측 상자 자리(sort_config.json: 정면 24·22 mm, 옆 ±215 → 83.6°)가 통째로 막혔다
 LIFT_MM = 30.0          # 옆으로 가기 전에 수직으로 올리는 높이의 하한 (탐색 격자 층 가운데에 맞춰 올림: 30~40 mm). 옮기는 동안 든 물체 바닥의 최소 높이이기도 하다.
                         #   20 으로는 04:08 지우개가 들어올린 자리에서 자기 그림자 셀 5개(높이 10~15 층)에 든 물체 아래 여유 띠가 걸려 "그림자 통과" 가 됐다
 SIMPLIFY_MM = 5.0       # 셀 열 → 직선 줄이기 허용 오차
@@ -332,7 +332,7 @@ def plan_item(vm, P, me, cfg, scene, log=print, dst=None, z_drop=None):
     else:
         verdict = "팔 스캔 걸림" if (sw["weak"] + lk["weak"]) else ("그림자 통과" if sw["shadow"] else "통과")
     cmds = [[int(v) for v in s6] + [int(t)] for s6, t in zip(sols[1:], ms)]
-    out.update(verdict=verdict, chosen=row, steps=[(label, rows_) for label, rows_ in steps], commands=cmds)
+    out.update(verdict=verdict, chosen=row, steps=[(label, rows_) for label, rows_ in steps], commands=cmds, fine=carry_check.fine_snapshot(steps))
     log("  %-8s 격자 %d셀→경유 %d  끝 최고 %3.0f  %.1f s  경유점 %d(뛰는 곳 %d)  쓸기 장애물 %d·팔만 %d·모델 %d·그림자 %d·벽 %d  링크 장애물 %d·팔만 %d·벽 %d  → %s   (값 맵 %.0fs, 탐색 %.0fs, 꺼냄 %d·닿지 않음 %d)" % (
         out["ko"], len(cells), len(wps), row["tip_max_z"], t_total, len(sols), jumps, sw["occ"], sw["weak"], sw["prior"], sw["shadow"], sw["wall"],
         lk["occ"] + lk["prior"], lk["weak"], lk["wall"], verdict, t_maps, t_search, stat["pops"], stat["unreach"]))

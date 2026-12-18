@@ -178,7 +178,7 @@ details summary{cursor:pointer;font-size:.82rem;color:var(--muted);margin-top:8p
       <label for="showO"><input type="checkbox" id="showO" disabled> 다른 계획기 길도</label>
       <label for="showS"><input type="checkbox" id="showS" disabled> 값 맵 단면 (지금 높이)</label>
       <label for="showR"><input type="checkbox" id="showR" checked> 팔·상자 모델</label>
-      <label for="showC" id="showCl" hidden title="Yahboom 이 나눠 주는 DOFBOT CAD 형상. 끄면 계획기의 기구학 검사가 쓰는 단순 도형 모델을 그립니다. 손가락은 실측 치수 도형 그대로입니다."><input type="checkbox" id="showC" checked> 팔 CAD 형상</label>
+      <label for="showC" id="showCl" hidden title="Yahboom 이 나눠 주는 DOFBOT CAD 형상. 끄면 계획기의 기구학 검사가 쓰는 단순 도형 모델을 그립니다. 집게는 CAD 의 턱·기어 막대·평행 막대를 평행 링크로 움직입니다(닫히면 턱이 앞으로 나옵니다). CAD 링크는 턱 사이 약 45 mm 까지만 벌어져, 계획이 그보다 넓게 여는 동안에는 45 mm 로 그립니다. 끝의 네모는 실측 자리의 패드입니다(CAD 에 없는 부품)."><input type="checkbox" id="showC" checked> 팔 CAD 형상</label>
       <p class="tinfo" id="tinfo"></p>
     </div>
     <div class="box" id="box">
@@ -521,7 +521,7 @@ const focusRow = () => (FOCUS && S) ? ((S.carry || []).find(r => r.id === FOCUS)
 const playOf = (r, k) => { const p = r && r.play && r.play[k]; return (p && p.kf) ? p : null; };
 const canFocus = r => !!(S && S.arm_model && r.play && (playOf(r, "route") || playOf(r, "grid")));
 const curPlay = () => playOf(focusRow(), PK);
-const endT = p => p.kf[p.kf.length - 1][0];
+const endT = p => Math.floor(p.tr && p.tr.length ? p.tr[p.tr.length - 1][0] : p.kf[p.kf.length - 1][0]);   // 궤적이 있으면 그 끝 (마지막 동작 뒤 기다리는 시간까지)
 const kIdx = (p, t) => { let i = 0; while (i < p.kf.length - 1 && p.kf[i][0] < t) i++; return i; };
 const sideKo = b => b === "left" ? "왼쪽" : "오른쪽";
 // 물체 이름: 같은 품목이 여럿이면 번호를 붙인다 (탁구공 1, 탁구공 2)
@@ -580,7 +580,12 @@ function cadMesh(b){ const q = b64(b.p, Int16Array), f = b64(b.f, b.f_bytes === 
     for (let k = 0; k < 3; k++) { const o = (i + k) * 3; P[o] = v[k][0]; P[o+1] = v[k][1]; P[o+2] = v[k][2]; N[o] = nx; N[o+1] = ny; N[o+2] = nz; K[o] = b.c[0]; K[o+1] = b.c[1]; K[o+2] = b.c[2]; } }
   return { p:P, n:N, c:K, nv:n }; }
 const catMesh = (a, b) => { const j = (x, y, T) => { const o = new T(x.length + y.length); o.set(x); o.set(y, x.length); return o; }; return { p:j(a.p, b.p, Float32Array), n:j(a.n, b.n, Float32Array), c:j(a.c, b.c, Uint8Array), nv:a.nv + b.nv }; };
-function cadLoaded(d){ if (!d || !d.bodies) return; CAD = {}; Object.keys(d.bodies).forEach(k => { CAD[k] = { mesh:cadMesh(d.bodies[k]), keep:d.bodies[k].keep || [] }; }); $("showCl").hidden = false; if (S) { prepArm(); SOLKEY = ""; draw(); } }
+// CAD 집게 (arm_mesh.json 의 grip): 기어 막대·평행 막대는 손목 판의 축에서 돌고, 턱은 방향을 바꾸지 않고 막대 끝의 원호를 따라간다 (평행 링크). 턱 사이 절반 = L sin(th) - c
+let CADG = null;
+function cadLoaded(d){ if (!d || !d.bodies) return; CAD = {}; Object.keys(d.bodies).forEach(k => { CAD[k] = { mesh:cadMesh(d.bodies[k]), keep:d.bodies[k].keep || [] }; });
+  const fk = d.grip && d.finger_keep; if (fk) ["finger_l", "finger_r"].forEach(k => { CAD[k] = { mesh:{ p:new Float32Array(0), n:new Float32Array(0), c:new Uint8Array(0), nv:0 }, keep:fk }; });
+  CADG = d.grip ? { L:d.grip.L, th0:d.grip.th0, c:d.grip.c, max:2 * (d.grip.L - d.grip.c), parts:d.grip.parts.map(q => ({ kind:q.kind, side:q.side, pivot:q.pivot, mesh:cadMesh(q) })) } : null;
+  $("showCl").hidden = false; if (S) { prepArm(); SOLKEY = ""; draw(); } }
 function prepArm(){ ARM = null; const m = S && S.arm_model; if (!m || !m.bodies) return; const A = m.mat_from_base;
   ARM = { MB:{ r:[A[0][0], A[0][1], 0, A[1][0], A[1][1], 0, 0, 0, 1], t:[A[0][2], A[1][2], 0] }, grip:m.grip, tcp:m.tcp, look:m.look || [90,130,38,-39,90,4],
     bodies:m.bodies.map(b => { const c = CAD && CAD[b.name], simple = meshOf(b.geoms);
@@ -589,14 +594,24 @@ function prepArm(){ ARM = null; const m = S && S.arm_model; if (!m || !m.bodies)
   ARM.i5 = ARM.bodies.findIndex(b => b.name === "link5"); ARM.pg = [m.tcp.pos[0], m.tcp.pos[1], m.tcp.pos[2] - m.grip.grasp_back]; }
 const gripW = s6 => { const g = ARM.grip; return Math.min(g.open_max, Math.max(g.w_min, g.w0 + (g.deg0 - s6) / g.deg_per_mm)); };
 const gapOf = s6 => { const g = ARM.grip; return Math.max(0, Math.min(g.open_max, g.w0 + (g.deg0 - s6) / g.deg_per_mm)); };   // 물리 기록의 집게 틈 (서보 각도로 환산해 적혀 있다. 명령 범위 밖까지 닫힌다)
-function armPoses(s, raw){ const q = [s[0]-90, 90-s[1], 90-s[2], 90-s[3], s[4]-90, (ARM.grip.open_max - (raw ? gapOf(s[5]) : gripW(s[5]))) / 2], out = [];
+const cadOn = () => !!(CADG && $("showC").checked);
+const gapNow = (s6, raw) => { const w = raw ? gapOf(s6) : gripW(s6); return cadOn() ? Math.min(w, CADG.max) : w; };   // CAD 집게는 링크가 벌어지는 한계(약 45 mm)까지만 그린다
+function gripParts(P5, w){ const th = Math.asin(Math.min(1, (w / 2 + CADG.c) / CADG.L)), t0 = CADG.th0 * Math.PI / 180, dy = CADG.L * (Math.sin(th) - Math.sin(t0)), dz = CADG.L * (Math.cos(th) - Math.cos(t0));
+  return CADG.parts.map(q => { let T;
+    if (q.kind === "jaw") T = { r:I3, t:[0, q.side * dy, dz] };
+    else { const r = rotAxis([1,0,0], q.side * (CADG.th0 - th * 180 / Math.PI)), pv = [0, q.pivot[0], q.pivot[1]], rp = tpt({ r, t:[0,0,0] }, pv); T = { r, t:[0, pv[1] - rp[1], pv[2] - rp[2]] }; }
+    return { mesh:q.mesh, T:tmul(P5, T) }; }); }
+function armPoses(s, raw){ const q = [s[0]-90, 90-s[1], 90-s[2], 90-s[3], s[4]-90, (ARM.grip.open_max - gapNow(s[5], raw)) / 2], out = [];
   ARM.bodies.forEach(b => { const T = { r:I3, t:b.pos.slice() }, j = b.joint;
     if (j) { if (j.type === "slide") { for (let i = 0; i < 3; i++) T.t[i] += j.axis[i] * q[j.qi]; } else T.r = rotAxis(j.axis, q[j.qi]); }
     out.push(tmul(b.parent < 0 ? ARM.MB : out[b.parent], T)); });
   return out; }
 function kfAt(p, t){ const k = p.kf, n = k.length; if (t <= 0) return { s:k[0].slice(1), i:Math.min(1, n-1) }; if (t >= k[n-1][0]) return { s:k[n-1].slice(1), i:n-1 };
   let lo = 1, hi = n - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (k[mid][0] < t) lo = mid + 1; else hi = mid; }
-  const a = k[lo-1], b = k[lo], f = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 1; return { s:[1,2,3,4,5,6].map(j => a[j] + (b[j] - a[j]) * f), i:lo }; }
+  const a = k[lo-1], b = k[lo], f = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 1; return { s:trAt(p, t) || [1,2,3,4,5,6].map(j => a[j] + (b[j] - a[j]) * f), i:lo }; }
+// 궤적 (play.tr: 대회 코드와 같은 방식으로 만든 가속·감속 궤적을 0.1 초마다 찍은 것). 있으면 키프레임 사이를 직선으로 잇지 않고 이것을 따라간다
+function trAt(p, t){ const k = p.tr; if (!k || k.length < 2) return null; let lo = 1, hi = k.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (k[mid][0] < t) lo = mid + 1; else hi = mid; }
+  const a = k[lo-1], b = k[lo], f = b[0] > a[0] ? Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0]))) : 1; return [1,2,3,4,5,6].map(j => a[j] + (b[j] - a[j]) * f); }
 function tipsOf(r, k){ const p = playOf(r, k); if (!p || !ARM) return null; const key = S.meta.folder + "|" + r.id + "|" + k;
   if (!TIPS[key]) TIPS[key] = p.kf.map(q => tpt(armPoses(q.slice(1))[ARM.tcp.body], ARM.tcp.pos)); return TIPS[key]; }
 function playCache(){ const r = focusRow(), p = curPlay(); if (!r || !p || !ARM) return null; const key = S.meta.folder + "|" + r.id + "|" + PK; if (PC && PC.key === key) return PC;
@@ -604,7 +619,7 @@ function playCache(){ const r = focusRow(), p = curPlay(); if (!r || !p || !ARM)
   const kg = kfAt(p, p.t_grasp), P5 = armPoses(kg.s)[ARM.i5];
   PC = { key, T0, Trel:tmul(tinv(P5), T0), gobj:tpt(tinv(T0), tpt(P5, ARM.pg)), s1g:kg.s[0], mesh:objMesh(r) }; return PC; }
 // ---------- MuJoCo 물리 재생 (sim/mj_play.py 가 만든 scene_*_mj.json): 팔 관절과 물체 자세를 25 Hz 로 적은 기록을 그대로 그린다
-const sigOf = p => { let n = 0; p.kf.forEach(k => { for (let j = 1; j < 7; j++) n += k[j]; }); return [p.kf.length, endT(p), Math.round(n)]; };
+const sigOf = p => { let n = 0; p.kf.forEach(k => { for (let j = 1; j < 7; j++) n += Math.round(k[j] * 100); }); return [p.kf.length, endT(p), n]; };
 function mjRunOf(r, k, w){ const p = playOf(r, k), a = MJ && p && MJ.runs[r.id] && MJ.runs[r.id][k], run = a && (a[w] || null); if (!run || !run.rec) return null;
   if (run.ok == null) { const g = sigOf(p); run.ok = !!run.sig && run.sig.every((v, i) => v === g[i]); }   // 다른 키프레임으로 돌린 결과(맵을 다시 만든 뒤)는 쓰지 않는다
   return run.ok ? run : null; }
@@ -638,11 +653,11 @@ function pushMesh(m, T){ const n0 = SOL.n, need = (n0 + m.nv) * 3;
 // 지금 시각의 팔·상자·든 물체 삼각형. 물체를 고르지 않았으면 상자만 (팔은 관측 자세로 서 있으면 앞줄을 가린다)
 function buildSolids(){ SOL.n = 0; NOW = null; if (!ARM) return; const r = focusRow(), p = curPlay(), c = p ? playCache() : null, run = mjRun();
   if (run && p) { const fr = mjFrame(run, T_NOW), ps = armPoses(fr.s, true);                                                      // 물리: 팔은 시뮬레이션된 관절 각도, 물체는 모두 시뮬레이션된 자세
-    if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); ARM.bodies.forEach((b, i) => { const m = armMesh(b); if (m.nv) pushMesh(m, ps[i]); }); }
+    if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); ARM.bodies.forEach((b, i) => { const m = armMesh(b); if (m.nv) pushMesh(m, ps[i]); }); if (cadOn()) gripParts(ps[ARM.i5], gapNow(fr.s[5], true)).forEach(g => pushMesh(g.mesh, g.T)); }
     (S.carry || []).forEach(o => { if (o.play && fr.b[o.id]) pushMesh(meshFor(o), fr.b[o.id]); });
     NOW = { i:kfAt(p, Math.min(T_NOW, endT(p))).i, s:fr.s, tip:tpt(ps[ARM.tcp.body], ARM.tcp.pos), g:tpt(ps[ARM.i5], ARM.pg), obj:fr.b[r.id] || c.T0, b:fr.b, mj:true }; return; }
   const st = p ? kfAt(p, T_NOW) : { s:ARM.look, i:0 }, poses = armPoses(st.s);
-  if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); if (r) ARM.bodies.forEach((b, i) => { const m = armMesh(b); if (m.nv) pushMesh(m, poses[i]); }); }
+  if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); if (r) { ARM.bodies.forEach((b, i) => { const m = armMesh(b); if (m.nv) pushMesh(m, poses[i]); }); if (cadOn()) gripParts(poses[ARM.i5], gapNow(st.s[5])).forEach(g => pushMesh(g.mesh, g.T)); } }
   if (p && c) { const To = objPose(p, c, poses, st.s, T_NOW, $("held").value); pushMesh(c.mesh, To);
     NOW = { i:st.i, s:st.s, tip:tpt(poses[ARM.tcp.body], ARM.tcp.pos), g:tpt(poses[ARM.i5], ARM.pg), obj:To }; } }
 function solids(){ const key = [S.meta.folder, FOCUS, PK, Math.round(T_NOW), $("held").value, $("showR").checked, $("showC").checked, $("world").value, mjRun() ? "mj" : "kin"].join("|"); if (key === SOLKEY) return; SOLKEY = key; buildSolids(); SOL.dirty = true; info(); }

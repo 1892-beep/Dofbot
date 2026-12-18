@@ -2,6 +2,11 @@
 
 ## 2026-12-18
 
+- 수정: `multiview/map/carry_check.py` — 3D 맵 계획기가 `l2_sort_v2/sort_config.json` 을 읽지 않던 것(사용자 지적: 대회 때 넣은 손목 뒤집어 집기가 반영되지 않음). vla_agent 처럼 두 설정을 합쳐 `C.apply_config` 를 적용한다: 원목 큐브·건전지·지우개·탁구공 손목 270°(전 90°), 상자 자리 (45, ±215) → 실측 (24, -214)·(22, 216), 집는 점 보정·컵 테두리·close_max. vla_agent·l2_sort_v2 는 읽기만 함. 실물 미시험.
+- 수정: `multiview/map/value_plan.py` — 거친 도달 각도 `REACH_ANG` 80 → 88°. 실측 상자 자리(83.6°)가 통째로 막혀 격자 탐색이 모두 실패했다.
+- 변경: `multiview/map/play_plan.py` — 재생 시간을 대회 코드(`sort_core.run_plan`·`TrajRunner`)와 같은 궤적으로(사용자 지적: 움직임이 부드럽지 않음). 이어진 단계를 한 동작으로, 30°/s, 가속·감속 0.6 초 최소 저크, 모서리 깎기, 반올림 전 경유점. `play.tr`(0.1 초 간격)을 뷰어·기구학 검사·`multiview/sim/mj_play.py` 가 따라간다. `route_plan.py`·`value_plan.py` 는 고른 길의 반올림 전 값을 `fine` 으로 남긴다.
+- 변경: `multiview/sim/yahboom_mesh.py`, `multiview/web/index.html` — CAD 집게(턱·기어 막대·평행 막대)를 따로 꺼내 뷰어에서 평행 링크로 움직인다(사용자 요청). CAD 링크는 턱 사이 45.4 mm 까지만 벌어진다(설정의 70 mm 는 외삽값 → 실물에서 재야 함). 패드는 실측 자리의 네모, 물리 모델의 손가락은 그대로.
+- 측정: 세 장면 맵·물리 다시 실행 — 격자 길 14개 모두 먼저 오름(수평 0.6~2.3 mm), 기구학 판정이 나빠진 길 없음, 재생 시간 평균 27.1 → 23.0 s. 물리 49회: 놓임 43 → 46, 못 집음 4 → 3(08:31 장면 그대로에서 탁구공 1 후보 길은 놓임 → 못 집음, 탁구공 1·2 격자는 못 집음 → 놓임). 아직 넣지 않은 대회 로직(낮게 놓기, 막힐 때까지 닫기, 놓침 판정 등)은 `multiview/README.md` 의 표.
 - 추가: `multiview/sim/yahboom_mesh.py` — Yahboom `dofbot_info` 의 URDF·STL(저장소 밖 `~/dofbot_data/yahboom_model`, 해시가 `demo/wood_cube_lift20_cad_preview.json` 기록과 같음)을 실측 치수 모델에 입힌다(사용자 요청: 팔 모델이 너무 단순). 겉모습 33.4만 → 5.7만 삼각형, 충돌은 부품별 볼록 껍질 71개, `dofbot_yahboom.xml`·`arm_mesh.json` 을 저장소 밖에 쓴다. 그리퍼 턱은 CAD(열림 41 mm, 끝 161~180 mm)가 실측(70 mm, 189 mm)과 달라 쓰지 않고 손가락·패드는 실측 도형 그대로. 실물 미시험.
 - 변경: `multiview/sim/mj_play.py` — `dofbot_yahboom.xml` 이 있으면 그 모델로 돈다(`--arm auto|cad|simple`), 결과 `meta.arm` 에 모델을 적는다. `multiview/web/index.html` — `data/arm_mesh.json` 이 있으면 팔을 CAD 형상으로 그린다("팔 CAD 형상" 체크). 없으면 이전과 같다.
 - 측정: CAD 모델로 물리 47회 재실행 — 판정 47개가 단순 도형 때와 모두 같고 새 접촉 없음(카메라·브래킷이 닿는 길 없음). 단순 도형은 실제 형상보다 최대 29 mm 작다(손목의 카메라: CAD 는 축 뒤 80 mm, 단순 모델 47 mm). 기구학 재생 검사는 여전히 단순 도형. 뷰어는 헤드리스 Chromium 에서 47개 조합 재생 확인(오류 0).
