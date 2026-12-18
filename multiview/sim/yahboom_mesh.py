@@ -13,8 +13,9 @@
      URDF 관절의 rpy 는 90° 배수로 반올림한다 (CAD 조립 오차로 보이는 0.62°·0.48° 를 버린다). 링크 길이·어깨 높이·끝점은 실측 모델 값 그대로다
      (형상은 관절 축에 붙어 따라간다: 위팔·아래팔 82.85 → 83.0 mm 차이 0.15 mm 는 그대로 둔다).
   3. 그리퍼(link5): CAD 는 집게 턱·평행 막대·기어 막대가 열린 자세로 한 덩어리다. 그 자세의 열림은 턱 사이 41 mm, 끝은 4번 축에서 161 mm 로
-     실측(열림 최대 70 mm, 끝 189 mm)과 맞지 않는다. 턱·막대 8개 부품을 따로 꺼내 링크로 움직이되(grip_parts), 턱은 실측 열림에 맞춰 펴고
-     CAD 에 없는 손가락 끝(상자)을 실측 끝점에 맞춰 붙인다. 물리 모델도 이 링크 집게다(grip_mjcf). 실물을 재서 맞춘 모양이 아니다.
+     실측(열림 최대 70 mm, 끝 189 mm)과 맞지 않는다. 턱·막대 8개 부품을 따로 꺼내 링크로 움직인다(grip_parts). 턱은 CAD 그대로(턱 사이 최대 45 mm:
+     기록의 "끝 70·관절부 90" 은 가장 벌렸을 때의 바깥 폭 67·88 mm 와 맞는다)이고, 실측 끝점까지 모자란 길이는 손가락 끝(상자)으로 잇는다. 서보6 ↔ 폭은 직결 링크식.
+     물리 모델도 이 링크 집게다(grip_mjcf). 실물을 재서 맞춘 것이 아니다.
   4. 겉모습: 격자(--cell mm)로 꼭짓점을 묶어 삼각형을 줄인다 → MuJoCo 용 STL(몸체 좌표, m) 과 뷰어용 arm_mesh.json(0.01 mm 정수, base64).
   5. 충돌: 부품마다 볼록 껍질 (대각선 --min-part mm 미만인 나사 따위는 뺀다). 오목한 ㄷ자 브래킷은 속이 채워진다.
   6. dofbot_measured.xml 의 베이스~그리퍼 몸체 도형(상자·원기둥)을 위 형상으로 바꾼 dofbot_yahboom.xml 을 쓴다. 1~5번 관절·구동기·상자는 그대로, 집게는 링크 집게로 바꾼다.
@@ -48,14 +49,7 @@ KEEP = {"base": ("riser",)}   # 단순 도형 가운데 남길 것: 베이스 �
 TIP_W_REF = 30.0         # 손가락 끝(CAD 에 없는 부품) 길이를 정하는 기준: 턱 사이가 이 폭일 때 끝이 실측 끝점(4번 축에서 189 mm)에 온다
 TIP_T, TIP_Z0 = 6.0, 75.0   # 손가락 끝 두께(mm), 시작 자리(link5 좌표 z, CAD 자세: 턱 끝 구멍 81.5 를 덮는다)
 TIP_COLOR = [48, 48, 54]
-OPEN_MAX_MM = 70.0       # 실물 집게 끝이 벌어지는 한계 (vla_agent/agent_config.json grip.open_max_mm 이 있으면 그 값. 2026-12-08 사용자 측정: 끝 70, 관절부 90)
-
-
-def open_max_mm():
-    try:
-        return float(json.load(open(os.path.join(HERE, "..", "..", "vla_agent", "agent_config.json"), encoding="utf-8"))["grip"]["open_max_mm"])
-    except Exception:
-        return OPEN_MAX_MM
+GRIP_POINTS = ((122.0, 40.0), (139.0, 30.0))   # 서보6 각도 ↔ 턱 사이 폭 (calib/homography/pick_yolo.py DEG_PER_MM 의 근거인 contract 두 점)
 
 
 def load_stl(path):
@@ -184,7 +178,7 @@ def box_mesh(lo, hi):
     return P, G
 
 
-def grip_parts(Vb, F, lab, far, cell, unit, color, tcp=None, finger_w=20.0, open_max=None):
+def grip_parts(Vb, F, lab, far, cell, unit, color, tcp=None, finger_w=20.0):
     """link5.STL 의 집게 부품(턱 2, 기어 막대 2, 평행 막대 4)을 따로 꺼내 평행 링크로 움직일 수 있게 한다 (뷰어용).
     CAD 의 구조: 기어 막대는 손목 판의 축(y ±10)에서 돌고 서로 기어로 물려 반대로 돈다. 평행 막대는 판의 다른 축(y ±5)에서 같은 각으로 돈다.
     턱은 두 막대 끝에 걸려 방향을 바꾸지 않고 원호를 따라 움직인다 (벌어지면 뒤로, 닫히면 앞으로).
@@ -210,21 +204,16 @@ def grip_parts(Vb, F, lab, far, cell, unit, color, tcp=None, finger_w=20.0, open
     if abs(Lb - L) > 0.2 or abs(math.atan2(end_bar[0] - piv_bar[0], end_bar[1] - piv_bar[1]) - th0) > 0.03:   # CAD 자세에서 두 막대의 각은 0.6° 다르다 (같은 만큼 돌린다)
         raise SystemExit("집게 막대가 평행 링크가 아니다 (길이 %.2f / %.2f)" % (L, Lb))
     c = L * math.sin(th0) - (float(P_jaw[:, 1].min()) - piv_gear[0]) - piv_gear[0]   # 턱 안쪽 면 y(= 턱 사이 절반) = L sin(th) - c
-    # 턱 펴기: CAD 턱은 막대 끝 구멍에서 안쪽으로 c_cad + 축 자리(10) 만큼 꺾여 있어 가장 벌려도 턱 사이가 2 x (L - c) = 45 mm 다. 실물은 끝 70 mm · 관절부 90 mm 로
-    # 벌어진다 (관절부 90 은 CAD 의 구멍 사이 80 + 턱 폭과 맞는다: 막대·축은 CAD 대로). 그래서 턱만 바깥으로 기울여(끝에서 shift, 구멍에서 0) 끝 열림을 실측에 맞춘다.
-    c_cad, shift = c, 0.0
-    if open_max is not None:
-        c = L - open_max / 2.0
-        shift = c_cad - c
-        Vb = Vb.copy()
-        for k, kind, side, hs, P in parts:
-            if kind == "jaw":
-                sel = lab == k
-                Vb[sel, 1] += side * shift * np.clip((Vb[sel, 2] - end_gear[1]) / (TIP_Z0 - end_gear[1]), 0.0, 1.0)
-        parts = [(k, kind, side, hs, Vb[lab == k]) for k, kind, side, hs, P in parts]
-        P_jaw = next(P for k, kind, side, hs, P in parts if kind == "jaw" and side > 0)
-    out = dict(L=round(L, 3), th0=round(math.degrees(th0), 3), c=round(c, 3), c_cad=round(c_cad, 3), jaw_shift=round(shift, 2), tip_z=round(float(P_jaw[:, 2].max()), 2), parts=[])
-    phys = dict(L=L, th0=th0, c=c, piv=piv_gear, end=end_gear, y_in=float(P_jaw[:, 1].min()), gear={}, jaw={}, tip={})
+    # 서보6 ↔ 막대 각: link5.STL 에서 서보 축(혼 원판, 나사 구멍 4개가 오른쪽 기어 막대의 구멍과 같은 자리)이 오른쪽 막대 축과 같은 자리다 = 직결(1:1).
+    # 좌우 막대의 톱니 부채꼴은 피치 반지름 10 mm(축 사이 20 mm, 이끝 11, 톱니 간격 18°)로 같아 반대로 같은 각을 돈다. 그래서 막대 각 = A - 서보6 각.
+    # A 는 contract 두 점(40 mm 122°, 30 mm 139°)에 맞춘다: 두 점의 기울기 1.7°/mm 가 링크식의 1.75°/mm 와 맞는다.
+    A = float(np.mean([s6 + math.degrees(math.asin((w / 2.0 + c) / L)) for s6, w in GRIP_POINTS]))
+    j_out = float(P_jaw[:, 1].max())
+    tip_out = float(P_jaw[P_jaw[:, 2] > 75.0][:, 1].max())
+    grow = L * (1.0 - math.sin(th0))                                   # CAD 자세 → 가장 벌린 자세에서 턱이 바깥으로 더 가는 양
+    out = dict(L=round(L, 3), th0=round(math.degrees(th0), 3), c=round(c, 3), servo_a=round(A, 2), servo_min=round(A - 90.0, 1), servo_closed=round(A - math.degrees(math.asin(c / L)), 1),
+               outer_max=[round(2 * (tip_out + grow), 1), round(2 * (j_out + grow), 1)], tip_z=round(float(P_jaw[:, 2].max()), 2), parts=[])
+    phys = dict(L=L, th0=th0, c=c, A=A, piv=piv_gear, end=end_gear, y_in=float(P_jaw[:, 1].min()), gear={}, jaw={}, tip={})
     if tcp is not None:
         # 손가락 끝: CAD 턱은 끝이 4번 축에서 161 mm 이고 실물은 189 mm 다 (턱 끝 구멍에 다는 부품이 CAD 에 없다). 턱 안쪽 면에 맞춘 상자로 잇는다.
         th_ref = math.asin((TIP_W_REF / 2.0 + c) / L)
@@ -307,7 +296,7 @@ def grip_mjcf(root, b5, phys):
     cu = root.find("custom")
     if cu is None:
         cu = ET.SubElement(root, "custom")
-    ET.SubElement(cu, "numeric", dict(name="grip_link", data="%.4f %.4f %.5f %.3f" % (L, c, math.degrees(th0), phys["ext"])))   # 막대 길이 mm, 턱 사이 절반 = L sin(각) - c, CAD 자세 각(도), 손가락 끝 연장 mm
+    ET.SubElement(cu, "numeric", dict(name="grip_link", data="%.4f %.4f %.5f %.3f %.3f" % (L, c, math.degrees(th0), phys["ext"], phys["A"])))   # 막대 길이 mm, 턱 사이 절반 = L sin(각) - c, CAD 자세 각(도), 손가락 끝 연장 mm
 
 
 def write_stl(path, V, F):
@@ -374,14 +363,16 @@ def main():
             jaw = V[far[lab]]
             print("link5: 부품 %d개 가운데 턱·막대 %d개 제외 (CAD 자세: 턱 사이 %.1f mm, 끝 높이 %.1f mm)" % (
                 len(far), int(far.sum()), 2 * np.abs(jaw[jaw[:, 2] > 70][:, 0]).min(), jaw[:, 2].max()))
-            web["grip"] = grip_parts(V.dot((W_BASE.dot(R_link[lname])).T), F, lab, np.nonzero(far)[0], a.cell, web["unit_mm"], color[lname], tcp=tcp5, finger_w=pad_w, open_max=open_max_mm())
+            web["grip"] = grip_parts(V.dot((W_BASE.dot(R_link[lname])).T), F, lab, np.nonzero(far)[0], a.cell, web["unit_mm"], color[lname], tcp=tcp5, finger_w=pad_w)
             g = web["grip"]
             phys = g.pop("_phys")
-            print("link5 턱 펴기: 끝을 바깥으로 %.1f mm (CAD 최대 열림 %.1f → 실측 %.0f mm)" % (g["jaw_shift"], 2 * (g["L"] - g["c_cad"]), 2 * (g["L"] - g["c"])))
+            print("link5 서보6 ↔ 폭: 막대 각 = %.2f - 서보6 (직결). 턱 사이 0 mm 는 %.1f°, 최대 %.1f mm 는 %.1f° (그보다 작은 각도는 CAD 로 알 수 없음). 가장 벌렸을 때 바깥 폭: 끝 %.1f, 관절부 %.1f mm" % (
+                g["servo_a"], g["servo_closed"], 2 * (g["L"] - g["c"]), g["servo_min"], g["outer_max"][0], g["outer_max"][1]))
+            print("  서보6 → 폭 mm: " + ", ".join("%d° %.1f" % (d, 2 * (g["L"] * math.sin(math.radians(min(90.0, g["servo_a"] - d))) - g["c"])) for d in (180, 168, 156, 150, 139, 122, 110, 97, 60, 4)))
             print("link5 손가락 끝: 턱 끝에서 %.1f mm 연장 (턱 사이 %.0f mm 일 때 끝이 실측 끝점), 폭 %.0f mm" % (g["ext"], g["tip_w_ref"], g["finger_w"]))
             print("link5 집게 링크: 막대 길이 %.2f mm, CAD 자세 %.1f° (0 = 앞으로 곧게), 턱 사이 = 2 x (%.2f x sin - %.2f) → 최대 %.1f mm, 닫으면 끝이 %.1f mm 앞으로 나온다 (부품 %d개)" % (
                 g["L"], g["th0"], g["L"], g["c"], 2 * (g["L"] - g["c"]), g["L"] * (math.cos(math.asin(g["c"] / g["L"])) - math.cos(math.radians(g["th0"]))), len(g["parts"])))
-            print("  끝 자리(턱 사이 → 실측 끝점보다 뒤 mm): " + ", ".join("%d → %.1f" % (w, g["L"] * (math.cos(math.asin((g["tip_w_ref"] / 2 + g["c"]) / g["L"])) - math.cos(math.asin(min(1.0, (w / 2.0 + g["c"]) / g["L"]))))) for w in (0, 14, 25, 40, 55, 70)))
+            print("  끝 자리(턱 사이 → 실측 끝점보다 뒤 mm): " + ", ".join("%d → %.1f" % (w, g["L"] * (math.cos(math.asin((g["tip_w_ref"] / 2 + g["c"]) / g["L"])) - math.cos(math.asin(min(1.0, (w / 2.0 + g["c"]) / g["L"]))))) for w in (0, 14, 25, 40, 45)))
             F = F[~far[fl]]
             fl = lab[F[:, 0]]
         Vb = V.dot((W_BASE.dot(R_link[lname])).T)                         # 몸체 좌표 mm

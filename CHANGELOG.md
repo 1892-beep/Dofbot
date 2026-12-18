@@ -2,6 +2,8 @@
 
 ## 2026-12-18
 
+- 변경: `multiview/sim/yahboom_mesh.py`, `multiview/sim/mj_play.py`, `multiview/web/index.html` — 집게의 서보6 ↔ 폭을 CAD 링크식으로(사용자 요청: 하드웨어 없이 CAD 로 폭 추정). `link5.STL` 에서 서보가 오른쪽 기어 막대에 직결(1:1)이고 좌우 톱니가 같음을 확인했다. 턱 사이 = 2 x (30 sin(187.3° - 서보6) - 7.32), 최대 45.4 mm. 턱을 70 mm 에 맞춰 펴던 것은 되돌렸다(기록의 끝 70·관절부 90 은 CAD 의 바깥 폭 67·88 mm 와 맞는다). 서보6 97° 아래의 동작은 CAD 와 기록(4° 까지 걸림 없음)이 맞지 않아 알 수 없다. 실물 미시험.
+- 측정: 물리 49회 다시 실행 — 판정은 모두 같다(놓임 42, 못 집음 7). 종이컵 6회가 선 채로 놓이고, 04:27 지우개는 닫을 때 손가락 끝이 작업대를 5~8 N 으로 누른다.
 - 추가: `multiview/map/carry_check.py`, `multiview/map/play_plan.py`, `multiview/map/value_plan.py` — 낮게 놓기(사용자 요청). 대회 코드의 `grip_plan.place_height` 로 놓기 높이·열림을 정한다(물체 바닥이 상자 바닥 위 5 mm). 재생 검사는 놓는 자리 둘레의 내려놓기를 바닥 닿음으로 세지 않고, 격자 탐색은 상자 안으로 내려가는 목적지 열을 연다. 실물 미시험.
 - 변경: `multiview/sim/yahboom_mesh.py`, `multiview/sim/mj_play.py`, `multiview/web/index.html` — 패드를 지우고 링크 집게가 직접 쥔다(사용자 요청). CAD 턱은 최대 45 mm 라 턱만 실측 열림 70 mm 에 맞춰 펴고, CAD 에 없는 손가락 끝(폭 20 mm)을 실측 끝점에 맞춰 붙였다. 물리는 기어 막대 관절 + 턱 + 손가락 끝 상자. 실물을 재서 맞춘 것이 아닌 가정이다. 실물 미시험.
 - 수정: `multiview/sim/mj_play.py`, `multiview/sim/dofbot_measured.xml` — 물리 모델의 상자가 기본 자리 (45, ±215) 에 남아 계획기의 상자(설정 자리)와 21~23 mm 어긋나 있었다. 장면 파일의 상자 자리를 쓰고 모델 파일을 다시 만들었다.

@@ -21,7 +21,7 @@ Python 3.10 이상 + mujoco 가 있어야 한다 (Jetson 의 시스템 Python 3.
     물체는 바닥에서 집혀 명령만큼 올라가므로 든 물체 바닥의 높이는 이 차이의 영향을 거의 받지 않는다. 달라지는 것은 물체의 어디를 쥐는가(약 5 mm 위)다.
   - 집게: 닫으라는 명령이면 명령 폭까지 닫은 뒤 0.3 초에 걸쳐 더 조이고 물체에 막혀 멈춘다. 힘 한계 8 N (두 손가락이 기구로 묶여 패드 하나에 약 4 N).
     CAD 모델(yahboom_mesh.py)이면 집게는 링크 기구다: 기어 막대 관절(grip_l/r)을 위치 구동하고 턱(jaw_l/r)은 equality 로 방향을 지킨다.
-    쥐는 면은 턱에 붙인 손가락 끝 상자(pad_l/r). 턱 사이 = 2 x (L sin(막대 각) - c). yahboom_mesh 가 턱을 실측 열림(70 mm)에 맞춰 펴 둔다 (명령 폭이 한계보다 넓으면 한계까지).
+    쥐는 면은 턱에 붙인 손가락 끝 상자(pad_l/r). 턱 사이 = 2 x (L sin(막대 각) - c). 서보6 ↔ 막대 각은 직결(막대 각 = A - 서보6, A 는 yahboom_mesh 가 contract 두 점에 맞춘 값)이라 턱 사이는 최대 45 mm 다.
     토크 한계는 걸음마다 8 N x L x cos(막대 각) 으로 바꿔 옆으로 미는 힘을 같게 둔다.
     실물의 폭 식(40 + (122 - 각도)/1.8)은 근사이고 고무 패드가 눌리는 것을 이렇게 대신했다. 힘 한계 8 N 과 패드 마찰 2.0 은 원본 강의 모델의 값이다 (실측 아님).
   - 접촉: 타원 마찰 원뿔, impratio 10, noslip 5 회 (쥔 물체가 마찰 한계 안에서 천천히 미끄러지는 수치 오차를 막는다), 다중 접촉점(multiccd).
@@ -250,8 +250,15 @@ def link_of(root):
     e = root.find("custom/numeric[@name='grip_link']")
     if e is None:
         return None
-    L, c, th0, ext = [float(v) for v in e.get("data").split()]
-    return dict(L=L, c=c, th0=math.radians(th0), ext=ext, w_max=2.0 * (L - c))
+    v = [float(x) for x in e.get("data").split()]
+    L, c, th0, ext = v[:4]
+    return dict(L=L, c=c, th0=math.radians(th0), ext=ext, w_max=2.0 * (L - c), A=v[4] if len(v) > 4 else None)
+
+
+def link_width(s6, link):
+    """서보6 각도 → 턱 사이 mm (직결 링크식: 막대 각 = A - 서보6). 가장 벌어지는 각(막대 90°)보다 더 열라는 명령은 거기서 멈춘 것으로 본다."""
+    th = math.radians(min(90.0, link["A"] - s6))
+    return max(0.0, 2.0 * (link["L"] * math.sin(th) - link["c"]))
 
 
 def link_q(gap, link):
@@ -361,7 +368,7 @@ def run(S, row, kind, world, fr, trace=None):
     k_g = next(h for h in ph if h["kind"] == "grasp")["k0"]
     t_a, t_b = float(kf[k_g - 1, 0]), float(kf[k_g, 0])                # 닫기 시작 · 명령 폭에 닿는 때
     t_grasp, t_rel = float(p["t_grasp"]), float(p["t_release"])
-    w_close = grip_width(p["grip"]["close"], grip)
+    w_close = link_width(p["grip"]["close"], link) if link and link["A"] else grip_width(p["grip"]["close"], grip)
 
     def servo(t):
         return [float(np.interp(t, tr[:, 0], tr[:, c])) for c in range(1, 7)]
@@ -371,7 +378,7 @@ def run(S, row, kind, world, fr, trace=None):
         q = [math.radians(v) for v in (s[0] - 90.0, 90.0 - s[1], 90.0 - s[2], 90.0 - s[3], s[4] - 90.0)]
         gap = grip_width(s[5], grip)
         if link:
-            gap = min(gap, link["w_max"])                              # 링크가 벌어지는 한계 (명령 폭이 더 넓어도 여기까지)
+            gap = link_width(s[5], link) if link["A"] else min(gap, link["w_max"])     # CAD 링크식의 폭 (계획기의 직선식과 122~150° 에서는 3 mm 안, 그 밖에서는 다르다)
         if t_b < t < t_rel:
             gap = w_close - (w_close + SQUEEZE_MM) * min(1.0, (t - t_b) / SQUEEZE_MS)   # 명령 폭까지 닫은 뒤 더 조인다 (물체에 막혀 멈추고 힘 한계까지 민다)
         return q, (link_q(gap, link) if link else (grip["open_max"] - gap) / 2000.0)
@@ -635,7 +642,7 @@ def main():
                              masses_g=dict((k, round(v * 1000.0, 1)) for k, v in MASS_KG.items()), masses_src=MASS_SRC,
                              assume=["서보는 명령 각도를 거의 그대로 따라감 (kp %g, 토크 한계 3 N·m, 처짐·유격 없음. 끝은 실물보다 처짐 보정량 약 5 mm 높다)" % ARM_KP,
                                      "집게는 명령 폭까지 닫은 뒤 물체에 막힐 때까지 조임 (힘 한계 %g N, 패드 하나에 약 %g N, 패드 마찰 2.0)" % (GRIP_FORCE, GRIP_FORCE / 2.0),
-                                     "집게는 CAD 링크(기어 막대 관절 + 턱)와 손가락 끝 상자(CAD 에 없는 부품: 폭 20 mm, 턱 사이 30 mm 일 때 끝이 실측 끝점). 턱은 실측 열림 70 mm 에 맞춰 폈다 (CAD 그대로는 45 mm). 끝까지 벌리면 손가락 끝이 뒤로 28 mm 물러난다. 실물 집게를 재서 맞춘 것이 아니다" if MODEL["path"] != XML else
+                                     "집게는 CAD 링크(기어 막대 관절 + 턱)와 손가락 끝 상자(CAD 에 없는 부품: 폭 20 mm, 턱 사이 30 mm 일 때 끝이 실측 끝점). 서보6 ↔ 폭은 CAD 의 직결 링크식(턱 사이 최대 45 mm, 서보6 97° 아래로는 더 벌어지지 않는 것으로 봄. 계획기는 직선식·최대 70 mm). 끝까지 벌리면 손가락 끝이 뒤로 20 mm 물러난다. 실물 집게를 재서 맞춘 것이 아니다" if MODEL["path"] != XML else
                                      "집게는 실측 폭의 미끄럼 손가락 (단순 도형)",
                                      "물체는 강체 (종이컵 벽이 눌리는 것은 보지 못함), 질량은 비타500(103 g) 말고는 가정",
                                      "검출에 없는 덩어리는 움직이지 않는 상자, 작업 순서대로 장면은 먼저 옮긴 물체를 뺀 것",

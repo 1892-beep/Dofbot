@@ -178,7 +178,7 @@ details summary{cursor:pointer;font-size:.82rem;color:var(--muted);margin-top:8p
       <label for="showO"><input type="checkbox" id="showO" disabled> 다른 계획기 길도</label>
       <label for="showS"><input type="checkbox" id="showS" disabled> 값 맵 단면 (지금 높이)</label>
       <label for="showR"><input type="checkbox" id="showR" checked> 팔·상자 모델</label>
-      <label for="showC" id="showCl" hidden title="Yahboom 이 나눠 주는 DOFBOT CAD 형상. 끄면 계획기의 기구학 검사가 쓰는 단순 도형 모델을 그립니다. 집게는 CAD 의 턱·기어 막대·평행 막대를 평행 링크로 움직입니다(닫히면 턱이 앞으로 나옵니다). CAD 턱 그대로는 45 mm 까지만 벌어져, 턱 끝을 바깥으로 12 mm 펴 실측 열림 70 mm 에 맞췄습니다. 턱 끝의 어두운 부분은 손가락 끝입니다(CAD 에 없는 부품: 턱에 붙어 함께 움직이고, 턱 사이 30 mm 일 때 끝이 실측 끝점에 오도록 10 mm 이은 폭 20 mm 상자). 실물을 재서 맞춘 모양이 아닙니다. 물리 재생에서는 이 손가락 끝이 물체를 쥡니다."><input type="checkbox" id="showC" checked> 팔 CAD 형상</label>
+      <label for="showC" id="showCl" hidden title="Yahboom 이 나눠 주는 DOFBOT CAD 형상. 끄면 계획기의 기구학 검사가 쓰는 단순 도형 모델을 그립니다. 집게는 CAD 의 턱·기어 막대·평행 막대를 평행 링크로 움직입니다(닫히면 턱이 앞으로 나옵니다). 턱 사이는 CAD 대로 최대 45 mm 입니다(기록의 끝 70·관절부 90 mm 는 가장 벌렸을 때의 바깥 폭 67·88 mm 와 맞습니다). 서보6 각도 ↔ 폭은 CAD 의 직결 링크식이라 계획기의 직선식(최대 70 mm)과 다릅니다. 턱 끝의 어두운 부분은 손가락 끝입니다(CAD 에 없는 부품: 턱 사이 30 mm 일 때 끝이 실측 끝점에 오도록 18.5 mm 이은 폭 20 mm 상자). 실물을 재서 맞춘 것이 아닙니다. 물리 재생에서는 이 손가락 끝이 물체를 쥡니다."><input type="checkbox" id="showC" checked> 팔 CAD 형상</label>
       <p class="tinfo" id="tinfo"></p>
     </div>
     <div class="box" id="box">
@@ -238,7 +238,7 @@ details summary{cursor:pointer;font-size:.82rem;color:var(--muted);margin-top:8p
       <p>이름에 세움 보정이 붙은 장면은 물체 면을 품목 모양대로 세운 것입니다. 같은 시점에서 원본과 번갈아 골라 비교할 수 있습니다.</p>
       <p>이름에 "3D 맵"이 붙은 장면은 점군을 5 mm 격자에 넣어 셀마다 실측 장애물·모델로 채움·빈 곳·그림자(어느 카메라도 못 본 곳)로 가른 것입니다. 물체 뒤(팔 쪽)의 회색이 그림자입니다. 선은 기존 계획기가 낸 들고 가는 길을 든 물체의 바닥 높이에 그린 것이고, 색은 맵으로 쓸어 본 판정입니다. "작업 계획 길"을 켜면 작업 계획(아래 표)의 단계별 길이 대신 그려집니다: 주황은 잠시 치우기, 파랑은 상자로, 초록은 원래 자리로 되돌리기.</p>
       <p>3D 화면 위 둘째 줄의 "물체별 보기"에서 물체를 고르면 겹쳐 있던 길과 점군을 걷어 내고 그 물체의 길 하나만 남깁니다. DOFBOT 모델이 관측 자세 → 물체 위 → 집기 → 계획한 길 → 놓기 → 관측 자세 순서로 움직이고, 아래 "길 단면"이 같은 길을 옆에서 본 높이 그래프로 보여 줍니다. 모델은 강의의 MuJoCo 모델(calib/homography/dofbot_simple.xml)의 도형을 실측 치수로 맞춘 것입니다. 재생 방식은 두 가지입니다. "MuJoCo 물리"는 같은 명령(키프레임)을 MuJoCo 물리 시뮬레이션(sim/mj_play.py)으로 돌린 기록입니다: 팔은 명령 각도를 따라가는 위치 구동기로 움직이고, 물체는 집게 패드의 마찰로 들리며 닿으면 밀리고 넘어지고 놓으면 떨어집니다. "기구학"은 물리 없이 명령 각도대로 팔을 그리고, 든 물체를 계획기의 가정(수직 유지)이나 그리퍼에 고정한 것으로 그립니다. 두 방식 모두 팔은 처짐이 거의 없어 실물보다 끝이 약 5 mm 높습니다.</p>
-      <p>물리 시뮬레이션의 가정: 서보는 명령을 거의 그대로 따라감(토크 한계 3 N·m), 집게는 CAD 링크(기어 막대 + 턱)가 움직여 손가락 끝으로 쥠: 명령 폭까지 닫은 뒤 물체에 막힐 때까지 조임(옆으로 미는 힘 한계 8 N, 손가락 하나에 약 4 N, 마찰 2.0), 턱은 실측 열림 70 mm 에 맞춰 편 것(CAD 그대로는 45 mm), 손가락 끝은 끝까지 벌리면 뒤로 28 mm 물러남, 물체는 강체(종이컵 벽이 눌리는 것은 보지 못함), 질량은 비타500(103 g)만 기록값이고 나머지는 가정, 검출에 없는 덩어리는 움직이지 않는 상자. 실물로 확인한 것이 아닙니다.</p>
+      <p>물리 시뮬레이션의 가정: 서보는 명령을 거의 그대로 따라감(토크 한계 3 N·m), 집게는 CAD 링크(기어 막대 + 턱)가 움직여 손가락 끝으로 쥠: 명령 폭까지 닫은 뒤 물체에 막힐 때까지 조임(옆으로 미는 힘 한계 8 N, 손가락 하나에 약 4 N, 마찰 2.0), 서보6 ↔ 폭은 CAD 의 직결 링크식(턱 사이 최대 45 mm, 계획기는 직선식·최대 70 mm), 손가락 끝은 끝까지 벌리면 뒤로 20 mm 물러남, 물체는 강체(종이컵 벽이 눌리는 것은 보지 못함), 질량은 비타500(103 g)만 기록값이고 나머지는 가정, 검출에 없는 덩어리는 움직이지 않는 상자. 실물로 확인한 것이 아닙니다.</p>
       <p class="note" id="scnote"></p></div>
     <div class="card"><h2>촬영 조건</h2><dl class="kv" id="meta"></dl></div>
     <div class="card"><h2>물체별 측정</h2><div class="tw"><table id="objs"></table></div>
@@ -584,7 +584,7 @@ const catMesh = (a, b) => { const j = (x, y, T) => { const o = new T(x.length + 
 let CADG = null;
 function cadLoaded(d){ if (!d || !d.bodies) return; CAD = {}; Object.keys(d.bodies).forEach(k => { CAD[k] = { mesh:cadMesh(d.bodies[k]), keep:d.bodies[k].keep || [] }; });
   const fk = d.grip && d.finger_keep; if (fk) ["finger_l", "finger_r"].forEach(k => { CAD[k] = { mesh:{ p:new Float32Array(0), n:new Float32Array(0), c:new Uint8Array(0), nv:0 }, keep:fk }; });
-  CADG = d.grip ? { L:d.grip.L, th0:d.grip.th0, c:d.grip.c, max:2 * (d.grip.L - d.grip.c), parts:d.grip.parts.map(q => ({ kind:q.kind, side:q.side, pivot:q.pivot, mesh:cadMesh(q) })) } : null;
+  CADG = d.grip ? { L:d.grip.L, th0:d.grip.th0, c:d.grip.c, A:d.grip.servo_a, max:2 * (d.grip.L - d.grip.c), parts:d.grip.parts.map(q => ({ kind:q.kind, side:q.side, pivot:q.pivot, mesh:cadMesh(q) })) } : null;
   $("showCl").hidden = false; if (S) { prepArm(); SOLKEY = ""; draw(); } }
 function prepArm(){ ARM = null; const m = S && S.arm_model; if (!m || !m.bodies) return; const A = m.mat_from_base;
   ARM = { MB:{ r:[A[0][0], A[0][1], 0, A[1][0], A[1][1], 0, 0, 0, 1], t:[A[0][2], A[1][2], 0] }, grip:m.grip, tcp:m.tcp, look:m.look || [90,130,38,-39,90,4],
@@ -595,7 +595,8 @@ function prepArm(){ ARM = null; const m = S && S.arm_model; if (!m || !m.bodies)
 const gripW = s6 => { const g = ARM.grip; return Math.min(g.open_max, Math.max(g.w_min, g.w0 + (g.deg0 - s6) / g.deg_per_mm)); };
 const gapOf = s6 => { const g = ARM.grip; return Math.max(0, Math.min(g.open_max, g.w0 + (g.deg0 - s6) / g.deg_per_mm)); };   // 물리 기록의 집게 틈 (서보 각도로 환산해 적혀 있다. 명령 범위 밖까지 닫힌다)
 const cadOn = () => !!(CADG && $("showC").checked);
-const gapNow = (s6, raw) => { const w = raw ? gapOf(s6) : gripW(s6); return cadOn() ? Math.min(w, CADG.max) : w; };   // CAD 집게는 링크가 벌어지는 한계(약 45 mm)까지만 그린다
+const linkW = s6 => Math.max(0, 2 * (CADG.L * Math.sin(Math.min(90, CADG.A - s6) * Math.PI / 180) - CADG.c));   // CAD 직결 링크식: 막대 각 = A - 서보6
+const gapNow = (s6, raw) => { if (!cadOn()) return raw ? gapOf(s6) : gripW(s6); return raw ? Math.min(gapOf(s6), CADG.max) : (CADG.A ? linkW(s6) : Math.min(gripW(s6), CADG.max)); };   // CAD 집게는 링크가 벌어지는 한계(약 45 mm)까지만 그린다
 function gripParts(P5, w){ const th = Math.asin(Math.min(1, (w / 2 + CADG.c) / CADG.L)), t0 = CADG.th0 * Math.PI / 180, dy = CADG.L * (Math.sin(th) - Math.sin(t0)), dz = CADG.L * (Math.cos(th) - Math.cos(t0));
   return CADG.parts.map(q => { let T;
     if (q.kind === "jaw") T = { r:I3, t:[0, q.side * dy, dz] };
@@ -723,7 +724,7 @@ function info(){ const el = $("tinfo"), r = focusRow(), p = curPlay();
       " · " + nameOf(r.id) + " 바닥 높이 " + T.t[2].toFixed(0) + " mm" + (r.play.shape.kind === "sphere" ? "" : ", 기울기 " + (Math.acos(Math.max(-1, Math.min(1, T.r[8]))) * 180 / Math.PI).toFixed(0) + "°") + " · 결과: " + run.verdict; return; }
   const st = kfAt(p, T_NOW), ph = p.phases.find(h => st.i >= h.k0 && st.i <= h.k1) || p.phases[p.phases.length - 1], sim = simOf(p);
   const ca = sim.clear_arm ? sim.clear_arm[st.i] : null, arr = $("held").value === "rigid" ? sim.clear_obj : sim.clear_up, co = arr ? arr[st.i] : null;
-  el.textContent = "t " + (T_NOW / 1000).toFixed(1) + " / " + (endT(p) / 1000).toFixed(1) + " s · " + ph.label + (NOW ? " · 끝 (" + NOW.tip.map(v => v.toFixed(0)).join(", ") + ") mm" : "") + " · 집게 " + gripW(st.s[5]).toFixed(0) + " mm" +
+  el.textContent = "t " + (T_NOW / 1000).toFixed(1) + " / " + (endT(p) / 1000).toFixed(1) + " s · " + ph.label + (NOW ? " · 끝 (" + NOW.tip.map(v => v.toFixed(0)).join(", ") + ") mm" : "") + " · 집게 " + gapNow(st.s[5]).toFixed(0) + " mm" +
     " · 가장 가까운 장애물까지 팔 " + (ca == null ? "-" : ca.toFixed(0) + " mm") + (co == null ? "" : ", 든 물체 " + co.toFixed(0) + " mm"); }
 function syncFocusUI(){ const rows = ((S && S.carry) || []).filter(canFocus), r = focusRow(), p = curPlay(); $("fbar").hidden = !rows.length; $("keys").dataset.focus = r ? "1" : "0";
   ["play","tl","spd","held","showO","showS"].forEach(id => $(id).disabled = !p);
