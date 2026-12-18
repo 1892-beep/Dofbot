@@ -2,6 +2,9 @@
 
 ## 2026-12-18
 
+- 추가: `multiview/sim/yahboom_mesh.py` — Yahboom `dofbot_info` 의 URDF·STL(저장소 밖 `~/dofbot_data/yahboom_model`, 해시가 `demo/wood_cube_lift20_cad_preview.json` 기록과 같음)을 실측 치수 모델에 입힌다(사용자 요청: 팔 모델이 너무 단순). 겉모습 33.4만 → 5.7만 삼각형, 충돌은 부품별 볼록 껍질 71개, `dofbot_yahboom.xml`·`arm_mesh.json` 을 저장소 밖에 쓴다. 그리퍼 턱은 CAD(열림 41 mm, 끝 161~180 mm)가 실측(70 mm, 189 mm)과 달라 쓰지 않고 손가락·패드는 실측 도형 그대로. 실물 미시험.
+- 변경: `multiview/sim/mj_play.py` — `dofbot_yahboom.xml` 이 있으면 그 모델로 돈다(`--arm auto|cad|simple`), 결과 `meta.arm` 에 모델을 적는다. `multiview/web/index.html` — `data/arm_mesh.json` 이 있으면 팔을 CAD 형상으로 그린다("팔 CAD 형상" 체크). 없으면 이전과 같다.
+- 측정: CAD 모델로 물리 47회 재실행 — 판정 47개가 단순 도형 때와 모두 같고 새 접촉 없음(카메라·브래킷이 닿는 길 없음). 단순 도형은 실제 형상보다 최대 29 mm 작다(손목의 카메라: CAD 는 축 뒤 80 mm, 단순 모델 47 mm). 기구학 재생 검사는 여전히 단순 도형. 뷰어는 헤드리스 Chromium 에서 47개 조합 재생 확인(오류 0).
 - 추가: `multiview/map/arm_model.py`, `multiview/sim/dofbot_measured.xml` — 저장소의 DOFBOT MuJoCo 모델(`calib/homography/dofbot_simple.xml`, 읽기만)을 `dofbot_kin` 실측 값(어깨 축 117.5, 링크 83, 끝 189·옆 -7), 실제 집게 폭(최대 70 mm), 4번 관절 -90~137°, 설정의 상자 자리·크기로 바꾼 모델과 뷰어·검사용 형상. 끝점이 `dofbot_kin.fk` 와 무작위 300 자세에서 0.00 mm(원본 최대 18.7 mm). **MuJoCo 실행은 미시험**: 이 Jetson 은 Python 3.6 뿐이고 MuJoCo 가 없어 모델 파일을 불러 보지 못했다.
 - 추가: `multiview/map/play_plan.py` — 계획한 길(route_plan·value_plan)에 집기 앞뒤 동작을 붙인 '집어 옮기기 한 번' 키프레임과 기구학 재생 검사. 팔 도형 표면·든 물체 표면이 맵 실측·모델 셀, 상자 벽, 바닥에 닿는지와 여유를 구간(접근·집기 / 옮기기 / 놓기·복귀)별로 센다. 든 물체는 수직 유지(계획기 가정)·그리퍼에 고정 두 가지, 작업 계획 순서대로 앞 물체를 비운 맵으로 다시 검사(`sim_task`), 길 단면(`profile`). 물리 계산 없음, 실물 미시험.
 - 변경: `multiview/map/route_plan.py`, `multiview/map/value_plan.py` — 상자 벽을 장애물로 본다(`wall_mask`: 설정의 상자 자리로 격자 안 벽 셀을 채움). 재생 검사에서 작은 물체의 이동 높이 80 은 든 물체 바닥(60)이 벽 꼭대기(60)에 닿고 격자 길은 벽보다 낮게 넘는 것을 찾았다. 값 맵을 검증 기준(끝점 FK)에 맞춰 5 mm 낮춤(`TIP_BELOW`), 뷰어용 값 맵 덩어리(`volume`). 08:31: 탁구공 2·큐브 80 → 95·93, 비타500 185 → 187, 탁구공 1·비타500 의 격자 끝 최고 180 → 190. 모두 옮기기 총 53.6 → 55.4 s.

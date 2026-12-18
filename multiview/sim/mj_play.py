@@ -9,6 +9,8 @@ Python 3.10 이상 + mujoco 가 있어야 한다 (Jetson 의 시스템 Python 3.
 
 하는 일: 물체마다 · 계획기마다(route = 후보 길, grid = 격자 탐색) · 장면마다(scene = 그대로, task = 작업 순서대로: 먼저 옮긴 물체를 뺀 장면)
   1. sim/dofbot_measured.xml(실측 치수 DOFBOT) 에 장면의 물체(자유 몸체)와 검출에 없는 덩어리(고정 상자, 맵의 sim_static)를 넣어 모델을 만든다.
+     ~/dofbot_data/yahboom_model/mj/dofbot_yahboom.xml (sim/yahboom_mesh.py 가 Yahboom CAD 형상을 입힌 모델) 이 있으면 그것을 쓴다 (--arm simple 이면 쓰지 않는다).
+     그 모델은 베이스~그리퍼 몸체의 충돌이 CAD 부품별 볼록 껍질이고 (카메라·브래킷·서보가 실제 자리에 있다), 손가락·패드는 같다. 결과 meta.arm 에 어느 모델인지 적는다.
   2. 장면 JSON 의 carry[].play.<계획기>.kf (기구학 재생과 같은 키프레임 [t_ms, 서보 1~6])를 시간에 따라 보간해 위치 구동기 목표로 준다.
   3. 접촉(팔 ↔ 다른 물체·덩어리·상자 벽·바닥, 든 물체 ↔ 주변), 집혔는지, 옮기다 떨어뜨렸는지, 상자 안에 놓였는지, 다른 물체가 밀렸는지를 센다.
   4. 팔 관절·물체 자세를 25 Hz 로 적어 scene_<폴더>_mj.json 으로 저장한다 (뷰어의 "MuJoCo 물리" 재생이 읽는다). index.json 의 맵 항목에 "mj" 를 적는다.
@@ -41,6 +43,8 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 XML = os.path.join(HERE, "dofbot_measured.xml")
+XML_CAD = os.path.expanduser("~/dofbot_data/yahboom_model/mj/dofbot_yahboom.xml")   # sim/yahboom_mesh.py 가 만든 파일 (Yahboom CAD 형상. 저장소 밖). 있으면 이것으로 돈다
+MODEL = dict(path=XML, name="multiview/sim/dofbot_measured.xml (단순 도형)")
 
 MASS_KG = {"vita500": 0.103, "pingpong_ball": 0.0027, "wood_cube": 0.016, "battery": 0.023, "eraser": 0.019, "paper_cup": 0.004}
 MASS_SRC = "비타500 103 g 은 calib/homography/pick_yolo.py 의 기록. 나머지는 가정 (탁구공 2.7 g 은 규격, 원목 큐브 30 mm 는 밀도 0.6, AA 건전지 23 g, 지우개·종이컵은 어림)"
@@ -140,10 +144,14 @@ def compose(S, present, fr):
     """실측 치수 모델 + 장면의 물체(present: carry 행 목록) + 고정 덩어리 → MJCF 문자열"""
     am = S["arm_model"]
     grip = am["grip"]
-    root = ET.parse(XML).getroot()
+    root = ET.parse(MODEL["path"]).getroot()
+    xml_dir = os.path.dirname(MODEL["path"])
     for tex in root.find("asset").findall("texture"):
         if tex.get("file"):
-            tex.set("file", os.path.normpath(os.path.join(HERE, tex.get("file"))))
+            tex.set("file", os.path.normpath(os.path.join(xml_dir, tex.get("file"))))
+    comp = root.find("compiler")
+    if comp.get("meshdir"):                                          # 문자열로 불러오므로 형상 파일 자리를 절대 경로로
+        comp.set("meshdir", os.path.normpath(os.path.join(xml_dir, comp.get("meshdir"))))
     opt = root.find("option")
     for k, v in OPTION.items():
         opt.set(k, v)
@@ -156,6 +164,8 @@ def compose(S, present, fr):
     for b in wb.findall("body"):
         arm = b.get("name") == "base"
         for g in b.iter("geom"):                                     # 팔끼리는 충돌하지 않게 (1/2), 나머지와는 충돌 (2/3)
+            if g.get("contype") == "0":                              # 겉모습만인 형상 (CAD 모델의 vis_*)
+                continue
             g.set("contype", "1" if arm else "2")
             g.set("conaffinity", "2" if arm else "3")
         if not arm:
@@ -526,7 +536,13 @@ def main():
     ap.add_argument("--worlds", default="scene,task")
     ap.add_argument("--out", default=None, help="결과 폴더 (기본: 장면 파일이 있는 폴더)")
     ap.add_argument("--no-save", action="store_true")
+    ap.add_argument("--arm", default="auto", choices=("auto", "cad", "simple"), help="팔 모델: cad = Yahboom CAD 형상 (yahboom_mesh.py 가 만든 파일), simple = 단순 도형, auto = cad 가 있으면 cad")
     a = ap.parse_args()
+    if a.arm == "cad" and not os.path.exists(XML_CAD):
+        raise SystemExit("%s 가 없다 (sim/yahboom_mesh.py 를 먼저 돌린다)" % XML_CAD)
+    if a.arm != "simple" and os.path.exists(XML_CAD):
+        MODEL.update(path=XML_CAD, name="Yahboom CAD 형상 + 실측 치수 (multiview/sim/yahboom_mesh.py 가 만든 dofbot_yahboom.xml: 부품별 볼록 껍질 충돌, 손가락·패드는 단순 도형)")
+    print("팔 모델: %s" % MODEL["name"])
     only = set(a.only.split(",")) if a.only else None
     for path in a.scenes:
         S = json.load(open(path, encoding="utf-8"))
@@ -554,7 +570,7 @@ def main():
             continue
         out_dir = a.out or os.path.dirname(os.path.abspath(path))
         fname = "scene_%s_mj.json" % folder
-        doc = dict(meta=dict(folder=folder, made=time.strftime("%Y-%m-%d %H:%M"), mujoco=mujoco.__version__, model="multiview/sim/dofbot_measured.xml",
+        doc = dict(meta=dict(folder=folder, made=time.strftime("%Y-%m-%d %H:%M"), mujoco=mujoco.__version__, model=MODEL["name"], arm="simple" if MODEL["path"] == XML else "cad",
                              rate_ms=RATE_MS, tail_s=TAIL_S, option=OPTION, arm_kp=ARM_KP, arm_kv=ARM_KV, grip_kp=GRIP_KP, grip_force_n=GRIP_FORCE, pad_friction=PAD_FRICTION,
                              masses_g=dict((k, round(v * 1000.0, 1)) for k, v in MASS_KG.items()), masses_src=MASS_SRC,
                              assume=["서보는 명령 각도를 거의 그대로 따라감 (kp %g, 토크 한계 3 N·m, 처짐·유격 없음. 끝은 실물보다 처짐 보정량 약 5 mm 높다)" % ARM_KP,

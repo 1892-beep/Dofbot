@@ -178,6 +178,7 @@ details summary{cursor:pointer;font-size:.82rem;color:var(--muted);margin-top:8p
       <label for="showO"><input type="checkbox" id="showO" disabled> 다른 계획기 길도</label>
       <label for="showS"><input type="checkbox" id="showS" disabled> 값 맵 단면 (지금 높이)</label>
       <label for="showR"><input type="checkbox" id="showR" checked> 팔·상자 모델</label>
+      <label for="showC" id="showCl" hidden title="Yahboom 이 나눠 주는 DOFBOT CAD 형상. 끄면 계획기의 기구학 검사가 쓰는 단순 도형 모델을 그립니다. 손가락은 실측 치수 도형 그대로입니다."><input type="checkbox" id="showC" checked> 팔 CAD 형상</label>
       <p class="tinfo" id="tinfo"></p>
     </div>
     <div class="box" id="box">
@@ -571,9 +572,19 @@ function objMesh(r){ const sh = r.play.shape, c = OBJ_C[r.cls] || [200,200,200];
   return { p:new Float32Array(m.p), n:new Float32Array(m.n), c:new Uint8Array(K), nv:m.p.length / 3 }; }
 
 // 팔 모델: 몸체 나무 + 관절 (MuJoCo 와 같은 순서: 부모 · 자리 · 관절). arm_model.body_poses 와 같은 계산
+// Yahboom CAD 형상 (data/arm_mesh.json, sim/yahboom_mesh.py 가 만든다. 없으면 단순 도형만): 몸체 좌표 0.01 mm 정수 꼭짓점 + 삼각형 번호 → 면마다 법선을 준 삼각형 묶음
+let CAD = null;
+function cadMesh(b){ const q = b64(b.p, Int16Array), f = b64(b.f, b.f_bytes === 4 ? Uint32Array : Uint16Array), n = f.length, P = new Float32Array(n * 3), N = new Float32Array(n * 3), K = new Uint8Array(n * 3);
+  for (let i = 0; i < n; i += 3) { const v = [0, 1, 2].map(k => { const o = f[i+k] * 3; return [q[o] * .01, q[o+1] * .01, q[o+2] * .01]; }), a = v[0], e1 = [0,1,2].map(k => v[1][k] - a[k]), e2 = [0,1,2].map(k => v[2][k] - a[k]);
+    let nx = e1[1]*e2[2] - e1[2]*e2[1], ny = e1[2]*e2[0] - e1[0]*e2[2], nz = e1[0]*e2[1] - e1[1]*e2[0]; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    for (let k = 0; k < 3; k++) { const o = (i + k) * 3; P[o] = v[k][0]; P[o+1] = v[k][1]; P[o+2] = v[k][2]; N[o] = nx; N[o+1] = ny; N[o+2] = nz; K[o] = b.c[0]; K[o+1] = b.c[1]; K[o+2] = b.c[2]; } }
+  return { p:P, n:N, c:K, nv:n }; }
+const catMesh = (a, b) => { const j = (x, y, T) => { const o = new T(x.length + y.length); o.set(x); o.set(y, x.length); return o; }; return { p:j(a.p, b.p, Float32Array), n:j(a.n, b.n, Float32Array), c:j(a.c, b.c, Uint8Array), nv:a.nv + b.nv }; };
+function cadLoaded(d){ if (!d || !d.bodies) return; CAD = {}; Object.keys(d.bodies).forEach(k => { CAD[k] = { mesh:cadMesh(d.bodies[k]), keep:d.bodies[k].keep || [] }; }); $("showCl").hidden = false; if (S) { prepArm(); SOLKEY = ""; draw(); } }
 function prepArm(){ ARM = null; const m = S && S.arm_model; if (!m || !m.bodies) return; const A = m.mat_from_base;
   ARM = { MB:{ r:[A[0][0], A[0][1], 0, A[1][0], A[1][1], 0, 0, 0, 1], t:[A[0][2], A[1][2], 0] }, grip:m.grip, tcp:m.tcp, look:m.look || [90,130,38,-39,90,4],
-    bodies:m.bodies.map(b => ({ name:b.name, parent:b.parent, pos:b.pos, joint:b.joint, mesh:meshOf(b.geoms) })), box:meshOf(m.boxes), boxc:{} };
+    bodies:m.bodies.map(b => { const c = CAD && CAD[b.name], simple = meshOf(b.geoms);
+      return { name:b.name, parent:b.parent, pos:b.pos, joint:b.joint, simple, mesh:c ? catMesh(c.mesh, meshOf(b.geoms.filter((g, i) => c.keep.includes(i)))) : simple }; }), box:meshOf(m.boxes), boxc:{} };
   (m.boxes || []).forEach(g => { if (g.s[2] <= 5) ARM.boxc[g.box] = tpt(ARM.MB, g.p); });
   ARM.i5 = ARM.bodies.findIndex(b => b.name === "link5"); ARM.pg = [m.tcp.pos[0], m.tcp.pos[1], m.tcp.pos[2] - m.grip.grasp_back]; }
 const gripW = s6 => { const g = ARM.grip; return Math.min(g.open_max, Math.max(g.w_min, g.w0 + (g.deg0 - s6) / g.deg_per_mm)); };
@@ -616,6 +627,7 @@ function objPose(p, c, poses, s, t, mode){ if (t < p.t_grasp) return c.T0;
     const R = tmul({ r:rotAxis([0,0,1], ss[0] - c.s1g), t:[0,0,0] }, { r:c.T0.r, t:[0,0,0] }).r, G = tpt(ps[ARM.i5], ARM.pg), o = tpt({ r:R, t:[0,0,0] }, c.gobj); return { r:R, t:[G[0]-o[0], G[1]-o[1], G[2]-o[2]] }; };
   if (t <= p.t_release) return held(poses, s);
   const kr = kfAt(p, p.t_release), T = held(armPoses(kr.s), kr.s), dt = (t - p.t_release) / 1000; return { r:T.r, t:[T.t[0], T.t[1], Math.max(Math.min(2, T.t[2]), T.t[2] - 4905 * dt * dt)] }; }
+const armMesh = b => $("showC").checked ? b.mesh : b.simple;
 function pushMesh(m, T){ const n0 = SOL.n, need = (n0 + m.nv) * 3;
   if (SOL.p.length < need) { const grow = a => { const b = new a.constructor(need * 2); b.set(a); return b; }; SOL.p = grow(SOL.p); SOL.nm = grow(SOL.nm); SOL.c = grow(SOL.c); }
   const r = T.r, t = T.t, P = SOL.p, N = SOL.nm; let o = n0 * 3;
@@ -626,14 +638,14 @@ function pushMesh(m, T){ const n0 = SOL.n, need = (n0 + m.nv) * 3;
 // 지금 시각의 팔·상자·든 물체 삼각형. 물체를 고르지 않았으면 상자만 (팔은 관측 자세로 서 있으면 앞줄을 가린다)
 function buildSolids(){ SOL.n = 0; NOW = null; if (!ARM) return; const r = focusRow(), p = curPlay(), c = p ? playCache() : null, run = mjRun();
   if (run && p) { const fr = mjFrame(run, T_NOW), ps = armPoses(fr.s, true);                                                      // 물리: 팔은 시뮬레이션된 관절 각도, 물체는 모두 시뮬레이션된 자세
-    if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); ARM.bodies.forEach((b, i) => { if (b.mesh.nv) pushMesh(b.mesh, ps[i]); }); }
+    if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); ARM.bodies.forEach((b, i) => { const m = armMesh(b); if (m.nv) pushMesh(m, ps[i]); }); }
     (S.carry || []).forEach(o => { if (o.play && fr.b[o.id]) pushMesh(meshFor(o), fr.b[o.id]); });
     NOW = { i:kfAt(p, Math.min(T_NOW, endT(p))).i, s:fr.s, tip:tpt(ps[ARM.tcp.body], ARM.tcp.pos), g:tpt(ps[ARM.i5], ARM.pg), obj:fr.b[r.id] || c.T0, b:fr.b, mj:true }; return; }
   const st = p ? kfAt(p, T_NOW) : { s:ARM.look, i:0 }, poses = armPoses(st.s);
-  if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); if (r) ARM.bodies.forEach((b, i) => { if (b.mesh.nv) pushMesh(b.mesh, poses[i]); }); }
+  if ($("showR").checked) { if (ARM.box.nv) pushMesh(ARM.box, ARM.MB); if (r) ARM.bodies.forEach((b, i) => { const m = armMesh(b); if (m.nv) pushMesh(m, poses[i]); }); }
   if (p && c) { const To = objPose(p, c, poses, st.s, T_NOW, $("held").value); pushMesh(c.mesh, To);
     NOW = { i:st.i, s:st.s, tip:tpt(poses[ARM.tcp.body], ARM.tcp.pos), g:tpt(poses[ARM.i5], ARM.pg), obj:To }; } }
-function solids(){ const key = [S.meta.folder, FOCUS, PK, Math.round(T_NOW), $("held").value, $("showR").checked, $("world").value, mjRun() ? "mj" : "kin"].join("|"); if (key === SOLKEY) return; SOLKEY = key; buildSolids(); SOL.dirty = true; info(); }
+function solids(){ const key = [S.meta.folder, FOCUS, PK, Math.round(T_NOW), $("held").value, $("showR").checked, $("showC").checked, $("world").value, mjRun() ? "mj" : "kin"].join("|"); if (key === SOLKEY) return; SOLKEY = key; buildSolids(); SOL.dirty = true; info(); }
 function drawSolids(M){ if (!SOL.n || !progT) return; const { f, r, u } = basis(), l = [0,1,2].map(i => -.72*f[i] + .62*u[i] - .3*r[i]), ln = Math.hypot(l[0], l[1], l[2]), st = rgbOf("--stage");
   gl.useProgram(progT); gl.uniformMatrix4fv(locT.m, false, M); gl.uniform3f(locT.l, l[0]/ln, l[1]/ln, l[2]/ln); gl.uniform1f(locT.a, st[0] + st[1] + st[2] < 300 ? .09 : .02);
   const up = (b, a, at, type, norm) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); if (SOL.dirty) gl.bufferData(gl.ARRAY_BUFFER, a.subarray(0, SOL.n * 3), gl.DYNAMIC_DRAW); gl.vertexAttribPointer(at, 3, type, norm, 0, 0); };
@@ -835,7 +847,7 @@ $("focus").addEventListener("change", () => setFocus($("focus").value));
 $("pk").addEventListener("click", e => { const b = e.target.closest("button"); if (b && !b.disabled) setPK(b.dataset.k); });
 $("play").addEventListener("click", playToggle);
 $("tl").addEventListener("input", () => { stop(); if (curPlay()) setT(+$("tl").value / 1000 * tEnd(), true); });
-$("held").addEventListener("change", draw); ["showS","showR"].forEach(id => $(id).addEventListener("input", draw));
+$("held").addEventListener("change", draw); ["showS","showR","showC"].forEach(id => $(id).addEventListener("input", draw));
 $("world").addEventListener("change", () => { if (S) { stop(); SOLKEY = ""; syncFocusUI(); partition(); buildLines(); setT(Math.min(T_NOW, tEnd())); } });
 $("mode").addEventListener("click", e => { const b = e.target.closest("button"); if (b && !b.disabled) setMode(b.dataset.m); });
 $("showO").addEventListener("input", () => { if (S) { buildLines(); draw(); } });
@@ -880,6 +892,7 @@ new MutationObserver(retheme).observe(document.documentElement, { attributes:tru
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", retheme);
 
 if (initGL()) { seriesColors(); info(); fit();
+  fetch("data/arm_mesh.json").then(r => r.ok ? r.json() : null).then(cadLoaded).catch(() => {});   // CAD 형상은 없어도 된다 (단순 도형으로 그린다)
   fetch("data/index.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(idx => { INDEX = idx;
     if (!idx.length) { $("msg").textContent = "올라온 장면이 없습니다."; return; }
     $("scene").innerHTML = idx.map(e => '<option value="' + e.key + '">' + e.label + "</option>").join(""); show(idx[0]); })
