@@ -208,6 +208,10 @@ def grip_parts(Vb, F, lab, far, cell, unit, color, tcp=None, finger_w=20.0):
     # 좌우 막대의 톱니 부채꼴은 피치 반지름 10 mm(축 사이 20 mm, 이끝 11, 톱니 간격 18°)로 같아 반대로 같은 각을 돈다. 그래서 막대 각 = A - 서보6 각.
     # A 는 contract 두 점(40 mm 122°, 30 mm 139°)에 맞춘다: 두 점의 기울기 1.7°/mm 가 링크식의 1.75°/mm 와 맞는다.
     A = float(np.mean([s6 + math.degrees(math.asin((w / 2.0 + c) / L)) for s6, w in GRIP_POINTS]))
+    sys.path.insert(0, os.path.join(HERE, "..", "map"))
+    import grip_link                                                   # 계획기가 쓰는 값 (map/grip_link.py)과 STL 에서 다시 계산한 값을 대조한다
+    if max(abs(L - grip_link.L), abs(c - grip_link.C), abs(A - grip_link.A)) > 0.02:
+        raise SystemExit("map/grip_link.py 의 값이 STL 과 다르다: L %.3f c %.3f A %.2f" % (L, c, A))
     j_out = float(P_jaw[:, 1].max())
     tip_out = float(P_jaw[P_jaw[:, 2] > 75.0][:, 1].max())
     grow = L * (1.0 - math.sin(th0))                                   # CAD 자세 → 가장 벌린 자세에서 턱이 바깥으로 더 가는 양

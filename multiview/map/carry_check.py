@@ -38,6 +38,7 @@ import sort_core as C                         # noqa: E402
 import stereo_bridge as SB                    # noqa: E402
 import grip_plan as GP                        # noqa: E402
 from calib_bridge import mat_to_base, base_to_mat   # noqa: E402
+import grip_link                              # noqa: E402
 
 SWEEP_MARGIN = 15.0       # 든 물체 반지름에 더하는 여유 mm (grip_plan clearance.margin_mm 과 같은 값)
 SKIP_START = 8.0          # 시작점 둘레 (물체 반지름 + 이만큼) 는 자기 자신이라 쓸기에서 뺀다
@@ -66,10 +67,13 @@ def load_cfg():
     # stereo.object_r_mm: 검출 중심에서 이 거리 안의 장애물 셀은 그 물체로 본다.
     # 기본 30 은 종이컵(윗지름 72)·병 뚜껑의 바깥 셀을 "미검출 장애물" 로 떼어 놓는다 → 50 (품목 간격은 그보다 넓다).
     cfg["stereo"] = dict(cfg.get("stereo") or {}, **MAP_CFG["stereo"])
+    # grip: 집게 폭을 CAD 링크식으로 (grip_link.py). 턱 사이 최대 45.4 mm, 끝의 턱 두께 11, 관절부 여유 20.7 mm. 대회 설정은 70 / 8 / 20 이다.
+    cfg["grip"] = dict(cfg.get("grip") or {}, open_max_mm=grip_link.OPEN_MAX_MM, pad_mm=grip_link.PAD_MM, knuckle_extra_mm=grip_link.KNUCKLE_EXTRA_MM)
     return cfg
 
 
 APPLIED = []
+GRIP_ORIG = []            # 대회 코드의 원래 grip_plan.width_of, deg_for (직선식)
 C.FINE_WP_MAX = 400000    # sort_core 가 기억하는 '반올림 전 경유점' 수 (기본 5만에서 비운다): 계획기가 후보를 많이 풀어도 고른 길의 값이 남게 한다 (이 프로세스 안에서만)
 
 
@@ -89,8 +93,9 @@ def apply_agent_config():
     """vla_agent 가 시작할 때 하는 것(agent.main: C.apply_config(cfg))을 이 프로세스의 pick_yolo 에 한 번 적용한다. 바뀐 항목 목록을 돌려준다.
     이것이 없으면 원목 큐브·건전지·지우개·탁구공을 손목 90° 로 집는 계획이 나온다 (대회 코드는 270°)."""
     if not APPLIED:
-        C.load_pick()
+        P = C.load_pick()
         APPLIED.append(C.apply_config(load_cfg()))
+        GRIP_ORIG.extend(grip_link.install(GP, P))           # 폭 ↔ 서보6 을 CAD 링크식으로 (이 프로세스 안에서만)
     return APPLIED[0]
 
 

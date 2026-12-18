@@ -5,7 +5,7 @@
        - link3 자리 82.85 → 83.00 mm
        - link4 자리 82.85 → 83.00 mm
        - 끝점 4번 축에서 193.85 → 189.0 mm, 옆 -7.0 mm
-       - 집게 열림 34 → 70 mm (서보6 180° 에서 7.8 mm), 손가락 길이 85.2 mm, 옆 -7.0 mm
+       - 집게 열림 34 → 45 mm (서보6 180° 에서 0.0 mm), 손가락 길이 85.2 mm, 옆 -7.0 mm
        - 4번 관절 범위 -90~90 → -90~137°
        - 1~5번 구동기 ctrlrange 를 라디안으로 (원본은 도로 적혀 있어 MuJoCo 가 범위 없음처럼 읽는다)
        - left 상자: 중심 (22, 216), 안쪽 140 x 120, 벽 높이 60, 두께 5 mm
@@ -88,16 +88,16 @@
               <body name="link5" pos="0 0 0.07385">
                 <joint axis="0 0 1" name="joint5" range="-90 180" />
                 <geom material="black" pos="0 0 0.010" size="0.018 0.026 0.014" type="box" />
-                <geom material="black" pos="-0.007 0 0.028" size="0.01 0.051 0.004" type="box" />
-                <body name="finger_l" pos="-0.007 0.046 0.03">
-                  <joint axis="0 -1 0" damping="2" name="finger_l" range="0 0.03111" type="slide" />
+                <geom material="black" pos="-0.007 0 0.028" size="0.01 0.0417 0.004" type="box" />
+                <body name="finger_l" pos="-0.007 0.0367 0.03">
+                  <joint axis="0 -1 0" damping="2" name="finger_l" range="0 0.0227" type="slide" />
                   <geom material="black" pos="0 0 0.042575" size="0.008 0.003 0.042575" type="box" />
-                  <geom friction="2 0.05 0.001" pos="0 -0.007 0.07515" rgba="0.2 0.2 0.22 1" size="0.01 0.004 0.01" type="box" />
+                  <geom friction="2 0.05 0.001" pos="0 -0.0085 0.07515" rgba="0.2 0.2 0.22 1" size="0.01 0.0055 0.01" type="box" />
                 </body>
-                <body name="finger_r" pos="-0.007 -0.046 0.03">
-                  <joint axis="0 1 0" damping="2" name="finger_r" range="0 0.03111" type="slide" />
+                <body name="finger_r" pos="-0.007 -0.0367 0.03">
+                  <joint axis="0 1 0" damping="2" name="finger_r" range="0 0.0227" type="slide" />
                   <geom material="black" pos="0 0 0.042575" size="0.008 0.003 0.042575" type="box" />
-                  <geom friction="2 0.05 0.001" pos="0 0.007 0.07515" rgba="0.2 0.2 0.22 1" size="0.01 0.004 0.01" type="box" />
+                  <geom friction="2 0.05 0.001" pos="0 0.0085 0.07515" rgba="0.2 0.2 0.22 1" size="0.01 0.0055 0.01" type="box" />
                 </body>
                 <site group="4" name="tcp" pos="-0.007 0 0.11515" rgba="0.94 0.35 0.16 1" size="0.004" />
                 <body name="tcpframe" pos="-0.007 0 0.11515" />
@@ -134,6 +134,6 @@
     <position ctrlrange="-1.570796 1.570796" joint="joint3" name="a3" />
     <position ctrlrange="-1.570796 2.391101" joint="joint4" name="a4" />
     <position ctrlrange="-1.570796 3.141593" joint="joint5" name="a5" />
-    <position ctrlrange="0 0.03111" forcerange="-8 8" joint="finger_l" kp="200" kv="5" name="grip" />
+    <position ctrlrange="0 0.0227" forcerange="-8 8" joint="finger_l" kp="200" kv="5" name="grip" />
   </actuator>
 </mujoco>

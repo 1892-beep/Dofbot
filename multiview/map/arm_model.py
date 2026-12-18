@@ -12,7 +12,7 @@
   링크 길이      : 2→3번 축, 3→4번 축 82.85 → L2·L3 83.
   끝점(TCP)      : 4번 축에서 193.85 → L4 189, 옆으로 D4 -7 (그리퍼 휨). 손가락도 D4 만큼 옮기고 끝이 TCP 에 오게 줄인다.
                    고무 패드 가운데는 끝에서 pick_yolo.GRASP_BACK(10 mm) 뒤 = 쥐는 면 가운데.
-  집게 폭        : 원본은 34 mm 열림에 20 mm 씩 미끄러짐. 실제는 서보6 각도 → 폭 = 40 + (122 - 각도)/1.8 mm, 최대 open_max(70).
+  집게 폭        : 원본은 34 mm 열림에 20 mm 씩 미끄러짐. 서보6 각도 → 폭은 CAD 링크식(grip_link.py), 최대 open_max(45.4. 대회 코드는 직선식·70).
                    패드 안쪽 면 사이가 open_max 가 되게 손가락을 벌리고, 미끄럼 범위를 서보6 180° 의 폭까지로 잡는다.
   4번 관절 범위  : -90~90 → -90~137 (servo_ui 가 4번 서보를 -47° 까지 쓴다. 관측 자세 LOOK 의 4번이 -39°).
   구동기 범위    : 원본은 1~5번 위치 구동기의 ctrlrange 를 도(-90 90)로 적었지만 MuJoCo 는 이 값을 라디안으로 읽는다 (compiler angle="degree" 는
@@ -36,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import carry_check                                   # noqa: E402  (sys.path·빈 모듈 설정 포함)
 from calib_bridge import base_to_mat                 # noqa: E402
+import grip_link                                     # noqa: E402
 
 C, SB, GP = carry_check.C, carry_check.SB, carry_check.GP
 ROOT = carry_check.ROOT
@@ -59,15 +60,15 @@ def grip_cfg(cfg=None):
     P = C.load_pick()
     g = GP.settings(cfg or carry_check.load_cfg(), "grip", GP.GRIP)
     open_max = float(g["open_max_mm"])
-    w_min = 40.0 + (122.0 - 180.0) / P.DEG_PER_MM
-    return dict(open_max=open_max, w0=40.0, deg0=122.0, deg_per_mm=float(P.DEG_PER_MM), w_min=round(w_min, 2),
+    w_min = 0.0                                                        # 링크식: 서보6 173° 에서 턱이 맞닿는다
+    # w0·deg0·deg_per_mm 은 물리 기록(mj_play)이 실제 틈을 서보 각도로 적을 때 쓰는 환산식일 뿐이다 (뷰어 gapOf 가 같은 식으로 되돌린다)
+    return dict(open_max=open_max, w0=40.0, deg0=122.0, deg_per_mm=float(P.DEG_PER_MM), w_min=round(w_min, 2), link=grip_link.params(),
                 pad=float(g["pad_mm"]), finger_w=float(g["finger_w_mm"]), grasp_back=float(P.GRASP_BACK))
 
 
 def finger_slide(s6, grip):
     """서보6 각도 → 손가락 하나가 안쪽으로 미끄러진 거리 mm (0 = 끝까지 열림)"""
-    w = min(grip["open_max"], max(grip["w_min"], grip["w0"] + (grip["deg0"] - float(s6)) / grip["deg_per_mm"]))
-    return (grip["open_max"] - w) / 2.0
+    return (grip["open_max"] - grip_link.width(s6, grip["open_max"])) / 2.0
 
 
 # ------------------------------------------------------------ 실측 치수 MJCF

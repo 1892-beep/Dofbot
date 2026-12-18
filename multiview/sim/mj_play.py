@@ -271,6 +271,9 @@ def link_gap(q, link):
 
 
 def grip_width(s6, grip):
+    k = grip.get("link")
+    if k:                                                             # CAD 링크식 (map/grip_link.py 와 같은 식. 장면 파일에 값이 적혀 있다)
+        return max(0.0, min(grip["open_max"], 2.0 * (k["L"] * math.sin(math.radians(min(90.0, k["A"] - s6))) - k["c"])))
     return min(grip["open_max"], max(grip["w_min"], grip["w0"] + (grip["deg0"] - s6) / grip["deg_per_mm"]))
 
 
